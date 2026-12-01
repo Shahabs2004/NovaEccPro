@@ -1,9 +1,6 @@
 name: Build and Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -43,4 +40,3 @@ jobs:
         with:
           files: NovaEccPro-*-win-x64.zip
           generate_release_notes: true
-"
