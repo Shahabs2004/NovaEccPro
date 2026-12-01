@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>NOVA ECC Pro · CUCM Caller ID</title>
+    <link rel="icon" href="/logo.png">
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">
+        <img src="/logo.png" alt="NOVA ECC Pro" class="logo">
+        <div class="brand-text">
+            <h1>NOVA ECC <span>Pro</span></h1>
+            <p>CUCM External Call Control · Caller Name Provider</p>
+        </div>
+    </div>
+    <div class="topbar-right">
+        <span class="theme-icon" title="Night theme" aria-label="Night theme"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
+        <span class="status-pill" id="statusPill"><i></i><span id="statusText">Connecting…</span></span>
+        <span class="author">Programmer <strong>Shahab Sadeghi</strong></span>
+    </div>
+</header>
+
+<nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="overview">Overview</button>
+    <button class="tab" data-tab="requests">Live Requests</button>
+    <button class="tab" data-tab="numbers">Numbers DB</button>
+    <button class="tab" data-tab="rules">Routing Rules</button>
+    <button class="tab" data-tab="settings">SQL &amp; Settings</button>
+    <button class="tab" data-tab="tools">Import &amp; Test</button>
+    <button class="tab" data-tab="service">Service</button>
+</nav>
+
+<main>
+    <!-- OVERVIEW -->
+    <section class="panel active" id="panel-overview">
+        <div class="stats">
+            <div class="card stat">
+                <span class="stat-label">Requests served</span>
+                <strong id="statTotal">0</strong>
+                <span class="stat-sub" id="statTotalSub">this session</span>
+            </div>
+            <div class="card stat">
+                <span class="stat-label">Names resolved</span>
+                <strong id="statFound">0</strong>
+                <span class="stat-sub" id="statFoundSub">0% hit rate</span>
+            </div>
+            <div class="card stat">
+                <span class="stat-label">Cache hits</span>
+                <strong id="statCache">0</strong>
+                <span class="stat-sub">served without SQL</span>
+            </div>
+            <div class="card stat">
+                <span class="stat-label">Average response</span>
+                <strong id="statAvg">0<small>ms</small></strong>
+                <span class="stat-sub" id="statAvgSub">last 0 ms</span>
+            </div>
+        </div>
+
+        <div class="grid-2">
+            <div class="card">
+                <div class="card-head">
+                    <h3>CUCM endpoint</h3>
+                    <span class="chip chip-ok" id="modeChip">SQL</span>
+                </div>
+                <div class="endpoints" id="endpointList"><span class="muted">Loading…</span></div>
+                <p class="hint">Create a CUCM <strong>External Call Control Profile</strong> that posts to this URL.</p>
+            </div>
+
+            <div class="card">
+                <div class="card-head">
+                    <h3>SQL Server</h3>
+                    <span class="chip" id="dbChip">checking…</span>
+                </div>
+                <div class="kv"><span>Server</span><span id="dbServer">—</span></div>
+                <div class="kv"><span>Database</span><span id="dbName">—</span></div>
+                <div class="kv"><span>Version</span><span id="dbVersion">—</span></div>
+                <div class="kv"><span>Checked</span><span id="dbChecked">—</span></div>
+                <button class="btn btn-ghost btn-block" id="btnDbInit">Create / verify database</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <h3>Latest requests</h3>
+                <button class="btn btn-ghost btn-sm" data-goto="requests">View all</button>
+            </div>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                    <tr><th>Time</th><th>Caller</th><th>Resolved name</th><th>Result</th><th class="num">ms</th><th>Source</th></tr>
+                    </thead>
+                    <tbody id="recentBody">
+                    <tr><td colspan="6" class="empty">No requests yet. Point CUCM at the endpoint above or use the tester.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- REQUESTS -->
+    <section class="panel" id="panel-requests">
+        <div class="card">
+            <div class="card-head">
+                <h3>Requests &amp; answers</h3>
+                <div class="toolbar">
+                    <label class="switch"><input type="checkbox" id="autoRefresh" checked><span></span> Live</label>
+                    <input class="input input-sm" id="requestFilter" placeholder="Filter caller or name">
+                    <button class="btn btn-ghost btn-sm" id="btnReload">Refresh</button>
+                    <button class="btn btn-danger btn-sm" id="btnClear">Clear</button>
+                </div>
+            </div>
+            <div class="table-wrap tall">
+                <table class="table">
+                    <thead>
+                    <tr><th class="num">#</th><th>Time</th><th>Call path</th><th>Name</th><th>Result</th><th class="num">ms</th><th>Source</th><th></th></tr>
+                    </thead>
+                    <tbody id="requestsBody">
+                    <tr><td colspan="8" class="empty">No requests captured yet.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="hint">Click any row to inspect the exact XACML request CUCM sent and the answer returned. Health checks received: <strong id="healthChecks">0</strong> (last <span id="lastHealthCheck">never</span>).</p>
+        </div>
+    </section>
+
+    <!-- NUMBERS DATABASE -->
+    <section class="panel" id="panel-numbers">
+        <div class="card">
+            <div class="card-head">
+                <h3>Numbers database</h3>
+                <div class="toolbar">
+                    <input class="input input-sm" id="contactSearch" placeholder="Search number or name">
+                    <button class="btn btn-ghost btn-sm" id="btnContactRefresh">Refresh</button>
+                    <button class="btn btn-ghost btn-sm" id="btnContactNormalize">Normalize numbers</button>
+                    <a class="btn btn-ghost btn-sm" href="/api/contacts/export" download="contacts.csv">Export CSV</a>
+                    <button class="btn btn-primary btn-sm" id="btnContactNew">New contact</button>
+                </div>
+            </div>
+
+            <div class="contact-form" id="contactForm" hidden>
+                <label class="field"><span>Caller number</span>
+                    <input class="input" id="contactNumber" maxlength="64" placeholder="9121234567" autocomplete="off">
+                </label>
+                <label class="field"><span>Display name</span>
+                    <input class="input" id="contactName" maxlength="256" placeholder="Shahab Sadeghi" autocomplete="off">
+                </label>
+                <button class="btn btn-primary" id="btnContactSave">Save</button>
+                <button class="btn btn-ghost" id="btnContactCancel">Cancel</button>
+                <span class="muted" id="contactFormState"></span>
+            </div>
+
+            <div class="table-wrap tall">
+                <table class="table">
+                    <thead>
+                    <tr><th class="num">ID</th><th>Caller number</th><th>Display name</th><th>Updated (UTC)</th><th></th></tr>
+                    </thead>
+                    <tbody id="contactsBody">
+                    <tr><td colspan="5" class="empty">Loading…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="pager">
+                <span class="muted" id="contactsPageInfo">—</span>
+                <button class="btn btn-ghost btn-sm" id="btnContactsPrev">Previous</button>
+                <button class="btn btn-ghost btn-sm" id="btnContactsNext">Next</button>
+            </div>
+            <p class="hint">These rows are exactly what CUCM resolves through the lookup query. Changes invalidate the name cache immediately.</p>
+        </div>
+    </section>
+
+    <!-- ROUTING RULES -->
+    <section class="panel" id="panel-rules">
+        <div class="card">
+            <div class="card-head">
+                <h3>Routing rules</h3>
+                <div class="toolbar">
+                    <button class="btn btn-ghost btn-sm" id="btnRuleRefresh">Refresh</button>
+                    <a class="btn btn-ghost btn-sm" href="/api/rules/export" download="rules.json">Export JSON</a>
+                    <button class="btn btn-primary btn-sm" id="btnRuleNew">New rule</button>
+                </div>
+            </div>
+            <p class="hint">Rules run by priority (lowest number first); the first enabled match decides the call.
+                <strong>Permit</strong> routes normally, <strong>Deny</strong> rejects, <strong>Divert</strong> redirects.
+                When no rule matches, the default action in Settings applies.</p>
+
+            <div class="contact-form" id="ruleForm" hidden>
+                <div class="form-grid">
+                    <label class="field"><span>Rule name</span>
+                        <input class="input" id="ruleName" maxlength="128" placeholder="Block international">
+                    </label>
+                    <label class="field"><span>Priority (lower runs first)</span>
+                        <input class="input" type="number" id="rulePriority" min="0" max="100000" value="100">
+                    </label>
+                    <label class="field"><span>Match on</span>
+                        <select class="input" id="ruleMatchOn">
+                            <option value="caller">Calling number</option>
+                            <option value="called">Called number</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Match type</span>
+                        <select class="input" id="ruleMatchType">
+                            <option value="wildcard">Wildcard (* and ?)</option>
+                            <option value="exact">Exact</option>
+                            <option value="prefix">Starts with</option>
+                            <option value="regex">Regular expression</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Pattern</span>
+                        <input class="input mono" id="rulePattern" maxlength="128" placeholder="00* or 9121234567">
+                    </label>
+                    <label class="field"><span>Action</span>
+                        <select class="input" id="ruleAction">
+                            <option value="permit">Permit — route normally</option>
+                            <option value="deny">Deny — reject the call</option>
+                            <option value="divert">Divert — redirect</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Divert destination <small>(number or voicemail)</small></span>
+                        <input class="input" id="ruleDestination" maxlength="64" placeholder="2000 or voicemail">
+                    </label>
+                    <label class="field"><span>Reason <small>(logged, or "chaperone")</small></span>
+                        <input class="input" id="ruleReason" maxlength="256" placeholder="Blocked by policy">
+                    </label>
+                    <label class="field"><span>Announcement id <small>(deny, or greeting on permit)</small></span>
+                        <input class="input" id="ruleAnnouncement" maxlength="64" placeholder="50100">
+                    </label>
+                    <label class="field"><span>Reset call history <small>(divert)</small></span>
+                        <select class="input" id="ruleReset">
+                            <option value="">Do not reset</option>
+                            <option value="resetLastHop">resetLastHop</option>
+                            <option value="resetAllHops">resetAllHops</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Rewrite calling number <small>(optional)</small></span>
+                        <input class="input" id="ruleModifyCalling" maxlength="64" placeholder="9120000000">
+                    </label>
+                    <label class="field checkbox"><input type="checkbox" id="ruleEnabled" checked><span>Rule enabled</span></label>
+                </div>
+                <div class="row top-gap">
+                    <button class="btn btn-primary" id="btnRuleSave">Save rule</button>
+                    <button class="btn btn-ghost" id="btnRuleCancel">Cancel</button>
+                    <span class="muted" id="ruleFormState"></span>
+                </div>
+            </div>
+
+            <div class="table-wrap tall">
+                <table class="table">
+                    <thead>
+                    <tr><th class="num">Prio</th><th>Rule</th><th>Match</th><th>Action</th><th>Target / reason</th><th>On</th><th></th></tr>
+                    </thead>
+                    <tbody id="rulesBody">
+                    <tr><td colspan="7" class="empty">Loading…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="hint" id="rulesSummary">—</p>
+        </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="panel" id="panel-settings">
+        <div class="card">
+            <div class="card-head">
+                <h3>Listening port &amp; endpoint</h3>
+                <span class="chip" id="listenChip">—</span>
+            </div>
+            <div class="form-grid">
+                <label class="field"><span>Listening port number</span>
+                    <input class="input" type="number" min="1" max="65535" data-path="http.port">
+                </label>
+                <label class="field"><span>Bind address</span>
+                    <input class="input" data-path="http.bindAddress" placeholder="0.0.0.0 (all interfaces)">
+                </label>
+                <label class="field"><span>CUCM endpoint path</span>
+                    <input class="input" data-path="http.eccPath" placeholder="/ecc">
+                </label>
+            </div>
+            <p class="hint">CUCM posts to <code>http://&lt;server&gt;:&lt;port&gt;&lt;path&gt;</code>. A new port, bind address or path is applied after the service (or the console app) restarts — save, then restart.</p>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <h3>SQL Server</h3>
+                <button class="btn btn-ghost btn-sm" id="btnTestConn">Test connection</button>
+            </div>
+            <div class="form-grid">
+                <label class="field"><span>Server <small>(host or host\instance)</small></span>
+                    <input class="input" data-path="sql.server" placeholder="localhost or 10.7.7.52">
+                </label>
+                <label class="field"><span>Database</span>
+                    <input class="input" data-path="sql.database" placeholder="PhoneBook">
+                </label>
+                <label class="field"><span>SQL login</span>
+                    <input class="input" data-path="sql.user" placeholder="eccpuser" autocomplete="off">
+                </label>
+                <label class="field"><span>SQL password <small id="pwState"></small></span>
+                    <input class="input" type="password" data-path="sql.password" placeholder="Leave blank to keep the saved password" autocomplete="new-password">
+                </label>
+                <label class="field checkbox"><input type="checkbox" data-path="sql.integratedSecurity"><span>Windows authentication</span></label>
+                <label class="field checkbox"><input type="checkbox" data-path="sql.trustServerCertificate"><span>Trust server certificate</span></label>
+                <label class="field checkbox"><input type="checkbox" data-path="sql.encrypt"><span>Encrypt connection</span></label>
+                <label class="field checkbox"><input type="checkbox" id="clearPassword"><span>Clear the saved password</span></label>
+                <label class="field"><span>Connect timeout (seconds)</span>
+                    <input class="input" type="number" min="1" max="120" data-path="sql.connectTimeoutSeconds">
+                </label>
+            </div>
+            <p class="hint">On first run the app creates the database and the <code>dbo.PhoneBook</code> table automatically. The password is stored with Windows DPAPI, not in plain text.</p>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><h3>Lookup</h3></div>
+            <div class="form-grid">
+                <label class="field wide"><span>Lookup statement <small>(must contain @number)</small></span>
+                    <textarea class="input mono" rows="3" data-path="lookup.query"></textarea>
+                </label>
+                <label class="field"><span>Cache (seconds, 0 = off)</span>
+                    <input class="input" type="number" min="0" max="86400" data-path="lookup.cacheSeconds">
+                </label>
+                <label class="field"><span>Command timeout (seconds)</span>
+                    <input class="input" type="number" min="1" max="300" data-path="lookup.commandTimeoutSeconds">
+                </label>
+                <label class="field"><span>Country code <small>stripped when followed by a full number</small></span>
+                    <input class="input" data-path="lookup.countryCode" placeholder="98">
+                </label>
+                <label class="field"><span>Trunk prefix <small>single leading digit</small></span>
+                    <input class="input" data-path="lookup.trunkPrefix" placeholder="0">
+                </label>
+                <label class="field"><span>International prefix <small>leading digits</small></span>
+                    <input class="input" data-path="lookup.internationalPrefix" placeholder="00">
+                </label>
+                <label class="field"><span>Mode</span>
+                    <select class="input" data-path="mode">
+                        <option value="SQL">SQL — read names from the database</option>
+                        <option value="TEST">TEST — answer only the test caller</option>
+                    </select>
+                </label>
+                <label class="field checkbox"><input type="checkbox" data-path="logRequests"><span>Log every request to the log file</span></label>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><h3>Routing defaults</h3></div>
+            <div class="form-grid">
+                <label class="field"><span>When no rule matches</span>
+                    <select class="input" data-path="routing.defaultDecision">
+                        <option value="Permit">Permit the call</option>
+                        <option value="Deny">Deny the call</option>
+                    </select>
+                </label>
+                <label class="field checkbox"><input type="checkbox" data-path="routing.modifyCallingName"><span>Show the name from the phone book</span></label>
+            </div>
+            <p class="hint">Denying by default blocks every call that matches no permit rule — use it only with a complete permit rule set. Lookup errors never block a call.</p>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><h3>Security</h3></div>
+            <div class="form-grid">
+                <label class="field"><span>ECC API key <small>(optional, header X-Api-Key)</small></span>
+                    <input class="input" data-path="security.apiKey" placeholder="Blank = not required">
+                </label>
+                <label class="field"><span>Dashboard token <small>(optional)</small></span>
+                    <input class="input" data-path="security.dashboardToken" placeholder="Blank = open dashboard">
+                </label>
+                <label class="field"><span>Allowed CUCM addresses <small>(comma separated, 10.7.7.* allowed)</small></span>
+                    <input class="input" data-path="security.allowedIpPatterns" placeholder="Blank = allow all">
+                </label>
+                <label class="field"><span>Registration code</span>
+                    <input class="input mono" data-path="registration.code" placeholder="Leave blank to run on localhost only">
+                </label>
+            </div>
+            <p class="hint">Security, lookup and SQL settings apply immediately. CUCM cannot send an <code>X-Api-Key</code> header, so prefer the address allow list when the endpoint is protected.</p>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><h3>TEST mode values</h3></div>
+            <div class="form-grid">
+                <label class="field"><span>Test caller ID</span>
+                    <input class="input" data-path="testMode.callerId" placeholder="e.g. 5001">
+                </label>
+                <label class="field"><span>Display name</span>
+                    <input class="input" data-path="testMode.displayName" placeholder="NOVA ECC Pro">
+                </label>
+            </div>
+        </div>
+
+        <div class="savebar">
+            <button class="btn btn-primary" id="btnSave">Save settings</button>
+            <button class="btn btn-ghost" id="btnInitDb">Create / verify database</button>
+            <span class="muted" id="saveState"></span>
+        </div>
+    </section>
+
+    <!-- TOOLS -->
+    <section class="panel" id="panel-tools">
+        <div class="grid-2">
+            <div class="card">
+                <div class="card-head"><h3>Lookup tester</h3></div>
+                <div class="row">
+                    <input class="input" id="testNumber" placeholder="Caller number, e.g. 9121234567">
+                    <input class="input" id="testCalled" placeholder="Called number (optional)">
+                    <button class="btn btn-primary" id="btnLookup">Simulate</button>
+                </div>
+                <div id="lookupResult" class="result-box muted">Run a lookup to see the name CUCM would receive.</div>
+            </div>
+
+            <div class="card">
+                <div class="card-head"><h3>Import contacts</h3></div>
+                <p class="hint">CSV or TSV with two columns, <code>Number,Name</code>. A header row is optional and the order is detected automatically. Existing numbers are updated.</p>
+                <input class="input" type="file" id="importFile" accept=".csv,.tsv,.txt">
+                <div class="row top-gap">
+                    <button class="btn btn-primary" id="btnImport">Import</button>
+                    <a class="btn btn-ghost" href="/sample-contacts.csv" download>Download sample</a>
+                </div>
+                <div id="importResult" class="result-box muted">No file imported yet.</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- SERVICE -->
+    <section class="panel" id="panel-service">
+        <div class="card">
+            <div class="card-head">
+                <h3>Windows Service</h3>
+                <span class="chip" id="serviceChip">checking…</span>
+            </div>
+            <div class="kv"><span>Service name</span><span id="serviceName">NovaEccPro</span></div>
+            <div class="kv"><span>Current process</span><span id="serviceProcess">—</span></div>
+            <div class="kv"><span>Administrator</span><span id="serviceElevated">—</span></div>
+            <div class="row top-gap">
+                <button class="btn btn-primary" id="btnInstall">Install &amp; start service</button>
+                <button class="btn btn-danger" id="btnUninstall">Uninstall service</button>
+                <button class="btn btn-ghost" id="btnServiceRefresh">Refresh</button>
+            </div>
+            <div id="serviceResult" class="result-box muted">The app runs as a Windows Service or as a console app from the same executable.</div>
+            <p class="hint">Installation needs an elevated process. The service starts automatically with Windows and restarts itself if it ever stops.</p>
+        </div>
+    </section>
+</main>
+
+<footer>
+    NOVA ECC Pro <span id="appVersion">1.0.0</span> · Programmer <strong>Shahab Sadeghi</strong> ·
+    self-hosted HTTP, no IIS required
+</footer>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

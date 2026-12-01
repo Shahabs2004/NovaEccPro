@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+publish/
+*.zip
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Freebuff / cloud attachments
+.freebuff/
+.cloud-attachments/
+
+# Logs
+*.log
+
+# NuGet
+*.nupkg
+"

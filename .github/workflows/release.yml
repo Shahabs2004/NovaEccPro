@@ -1,0 +1,47 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content NovaEccPro/version.txt).Trim()
+          echo "patch=$v" >> $env:GITHUB_OUTPUT
+          echo "version=1.0.$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publish (self-contained)
+        run: dotnet publish NovaEccPro/NovaEccPro.csproj -c Release -r win-x64 --self-contained true -o NovaEccPro/publish
+
+      - name: Zip release
+        shell: pwsh
+        run: |
+          $zip = "NovaEccPro-${{ steps.ver.outputs.version }}-win-x64.zip"
+          Compress-Archive -Path 'NovaEccPro/publish/*' -DestinationPath $zip
+          echo "ZIP=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: NovaEccPro-*-win-x64.zip
+          generate_release_notes: true
+"

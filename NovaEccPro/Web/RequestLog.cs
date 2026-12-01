@@ -1,0 +1,105 @@
+namespace NovaEccPro.Web;
+
+public sealed record RequestRecord(
+    long Id,
+    DateTimeOffset TimeUtc,
+    string CallerNumber,
+    string CalledNumber,
+    string? TransformedCalledNumber,
+    string? Name,
+    string Decision,
+    string Action,
+    string? Rule,
+    bool FromCache,
+    double DurationMs,
+    string RemoteAddress,
+    int StatusCode,
+    string? Error,
+    string RequestXml,
+    string ResponseXml);
+
+public sealed record RequestStats(
+    long Total,
+    long Found,
+    long NotFound,
+    long CacheHits,
+    long Errors,
+    double LastMs,
+    double AverageMs,
+    long HealthChecks,
+    DateTimeOffset? LastHealthCheckUtc);
+
+public sealed class RequestLog
+{
+    private const int Capacity = 200;
+    private readonly object _gate = new();
+    private readonly LinkedList<RequestRecord> _items = new();
+    private long _nextId;
+    private long _total;
+    private long _found;
+    private long _cacheHits;
+    private long _errors;
+    private double _sumMs;
+    private double _lastMs;
+    private long _healthChecks;
+    private DateTimeOffset? _lastHealthCheckUtc;
+
+    public RequestRecord Add(RequestRecord record)
+    {
+        lock (_gate)
+        {
+            var stored = record with { Id = ++_nextId };
+            _items.AddFirst(stored);
+            while (_items.Count > Capacity) _items.RemoveLast();
+            _total++;
+            if (!string.IsNullOrWhiteSpace(stored.Name)) _found++;
+            if (stored.FromCache) _cacheHits++;
+            if (!string.IsNullOrWhiteSpace(stored.Error)) _errors++;
+            _lastMs = stored.DurationMs;
+            _sumMs += stored.DurationMs;
+            return stored;
+        }
+    }
+
+    public void RecordHealthCheck()
+    {
+        lock (_gate)
+        {
+            _healthChecks++;
+            _lastHealthCheckUtc = DateTimeOffset.UtcNow;
+        }
+    }
+
+    public RequestRecord[] Snapshot()
+    {
+        lock (_gate) return _items.ToArray();
+    }
+
+    public RequestStats GetStats()
+    {
+        lock (_gate)
+        {
+            return new RequestStats(
+                _total,
+                _found,
+                _total - _found,
+                _cacheHits,
+                _errors,
+                Math.Round(_lastMs, 1),
+                _total == 0 ? 0 : Math.Round(_sumMs / _total, 1),
+                _healthChecks,
+                _lastHealthCheckUtc);
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _items.Clear();
+            _total = _found = _cacheHits = _errors = _healthChecks = 0;
+            _sumMs = _lastMs = 0;
+            _lastHealthCheckUtc = null;
+        }
+    }
+}
