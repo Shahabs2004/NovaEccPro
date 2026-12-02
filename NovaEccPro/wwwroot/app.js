@@ -717,6 +717,11 @@
             $('#serviceName').textContent = `${info.displayName} · ${info.serviceName}`;
             $('#serviceProcess').textContent = info.runningAsService ? 'running as a Windows Service' : 'console session';
             $('#serviceElevated').textContent = info.elevated ? 'yes' : 'no — install needs elevated rights';
+
+            const running = info.installed && info.state === 'RUNNING';
+            $('#btnServiceStart').disabled = running;
+            $('#btnServiceStop').disabled = !running;
+            $('#btnServiceRestart').disabled = !running;
         } catch (error) {
             if (error.message !== 'unauthorized') toast(error.message, 'error');
         }
@@ -864,6 +869,9 @@
         });
 
         $('#btnImport').addEventListener('click', importContacts);
+        $('#btnServiceStart').addEventListener('click', () => serviceAction('start'));
+        $('#btnServiceStop').addEventListener('click', () => serviceAction('stop'));
+        $('#btnServiceRestart').addEventListener('click', () => serviceAction('restart'));
         $('#btnInstall').addEventListener('click', () => serviceAction('install'));
         $('#btnUninstall').addEventListener('click', () => serviceAction('uninstall'));
         $('#btnServiceRefresh').addEventListener('click', loadService);

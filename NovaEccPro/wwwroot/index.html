@@ -187,58 +187,81 @@
                 <strong>Permit</strong> routes normally, <strong>Deny</strong> rejects, <strong>Divert</strong> redirects.
                 When no rule matches, the default action in Settings applies.</p>
 
-            <div class="contact-form" id="ruleForm" hidden>
-                <div class="form-grid">
-                    <label class="field"><span>Rule name</span>
-                        <input class="input" id="ruleName" maxlength="128" placeholder="Block international">
-                    </label>
-                    <label class="field"><span>Priority (lower runs first)</span>
-                        <input class="input" type="number" id="rulePriority" min="0" max="100000" value="100">
-                    </label>
-                    <label class="field"><span>Match on</span>
-                        <select class="input" id="ruleMatchOn">
-                            <option value="caller">Calling number</option>
-                            <option value="called">Called number</option>
-                        </select>
-                    </label>
-                    <label class="field"><span>Match type</span>
-                        <select class="input" id="ruleMatchType">
-                            <option value="wildcard">Wildcard (* and ?)</option>
-                            <option value="exact">Exact</option>
-                            <option value="prefix">Starts with</option>
-                            <option value="regex">Regular expression</option>
-                        </select>
-                    </label>
-                    <label class="field"><span>Pattern</span>
-                        <input class="input mono" id="rulePattern" maxlength="128" placeholder="00* or 9121234567">
-                    </label>
-                    <label class="field"><span>Action</span>
-                        <select class="input" id="ruleAction">
-                            <option value="permit">Permit — route normally</option>
-                            <option value="deny">Deny — reject the call</option>
-                            <option value="divert">Divert — redirect</option>
-                        </select>
-                    </label>
-                    <label class="field"><span>Divert destination <small>(number or voicemail)</small></span>
-                        <input class="input" id="ruleDestination" maxlength="64" placeholder="2000 or voicemail">
-                    </label>
-                    <label class="field"><span>Reason <small>(logged, or "chaperone")</small></span>
-                        <input class="input" id="ruleReason" maxlength="256" placeholder="Blocked by policy">
-                    </label>
-                    <label class="field"><span>Announcement id <small>(deny, or greeting on permit)</small></span>
-                        <input class="input" id="ruleAnnouncement" maxlength="64" placeholder="50100">
-                    </label>
-                    <label class="field"><span>Reset call history <small>(divert)</small></span>
-                        <select class="input" id="ruleReset">
-                            <option value="">Do not reset</option>
-                            <option value="resetLastHop">resetLastHop</option>
-                            <option value="resetAllHops">resetAllHops</option>
-                        </select>
-                    </label>
-                    <label class="field"><span>Rewrite calling number <small>(optional)</small></span>
-                        <input class="input" id="ruleModifyCalling" maxlength="64" placeholder="9120000000">
-                    </label>
-                    <label class="field checkbox"><input type="checkbox" id="ruleEnabled" checked><span>Rule enabled</span></label>
+            <div class="rule-form" id="ruleForm" hidden>
+                <div class="form-sections">
+                    <section class="form-section">
+                        <h4>Identity</h4>
+                        <div class="form-grid">
+                            <label class="field wide"><span>Rule name</span>
+                                <input class="input" id="ruleName" maxlength="128" placeholder="Block international">
+                            </label>
+                            <label class="field"><span>Priority <small>(lower runs first)</small></span>
+                                <input class="input" type="number" id="rulePriority" min="0" max="100000" value="100">
+                            </label>
+                            <label class="field checkbox"><input type="checkbox" id="ruleEnabled" checked><span>Rule enabled</span></label>
+                        </div>
+                    </section>
+
+                    <section class="form-section">
+                        <h4>Match condition</h4>
+                        <div class="form-grid">
+                            <label class="field"><span>Match on</span>
+                                <select class="input" id="ruleMatchOn">
+                                    <option value="caller">Calling number</option>
+                                    <option value="called">Called number</option>
+                                </select>
+                            </label>
+                            <label class="field"><span>Match type</span>
+                                <select class="input" id="ruleMatchType">
+                                    <option value="wildcard">Wildcard (* and ?)</option>
+                                    <option value="exact">Exact</option>
+                                    <option value="prefix">Starts with</option>
+                                    <option value="regex">Regular expression</option>
+                                </select>
+                            </label>
+                            <label class="field wide"><span>Pattern</span>
+                                <input class="input mono" id="rulePattern" maxlength="128" placeholder="00* or 9121234567">
+                            </label>
+                        </div>
+                    </section>
+
+                    <section class="form-section">
+                        <h4>Action</h4>
+                        <div class="form-grid">
+                            <label class="field wide"><span>Action</span>
+                                <select class="input" id="ruleAction">
+                                    <option value="permit">Permit — route normally</option>
+                                    <option value="deny">Deny — reject the call</option>
+                                    <option value="divert">Divert — redirect</option>
+                                </select>
+                            </label>
+                            <label class="field"><span>Divert destination <small>(number or voicemail)</small></span>
+                                <input class="input" id="ruleDestination" maxlength="64" placeholder="2000 or voicemail">
+                            </label>
+                            <label class="field"><span>Announcement id <small>(deny, or greeting on permit)</small></span>
+                                <input class="input" id="ruleAnnouncement" maxlength="64" placeholder="50100">
+                            </label>
+                            <label class="field"><span>Reset call history <small>(divert)</small></span>
+                                <select class="input" id="ruleReset">
+                                    <option value="">Do not reset</option>
+                                    <option value="resetLastHop">resetLastHop</option>
+                                    <option value="resetAllHops">resetAllHops</option>
+                                </select>
+                            </label>
+                        </div>
+                    </section>
+
+                    <section class="form-section">
+                        <h4>Advanced</h4>
+                        <div class="form-grid">
+                            <label class="field wide"><span>Reason <small>(logged, or "chaperone")</small></span>
+                                <input class="input" id="ruleReason" maxlength="256" placeholder="Blocked by policy">
+                            </label>
+                            <label class="field wide"><span>Rewrite calling number <small>(optional)</small></span>
+                                <input class="input" id="ruleModifyCalling" maxlength="64" placeholder="9120000000">
+                            </label>
+                        </div>
+                    </section>
                 </div>
                 <div class="row top-gap">
                     <button class="btn btn-primary" id="btnRuleSave">Save rule</button>
@@ -431,7 +454,12 @@
             <div class="kv"><span>Current process</span><span id="serviceProcess">—</span></div>
             <div class="kv"><span>Administrator</span><span id="serviceElevated">—</span></div>
             <div class="row top-gap">
-                <button class="btn btn-primary" id="btnInstall">Install &amp; start service</button>
+                <button class="btn btn-primary" id="btnServiceStart">Start</button>
+                <button class="btn btn-ghost" id="btnServiceStop">Stop</button>
+                <button class="btn btn-ghost" id="btnServiceRestart">Restart</button>
+            </div>
+            <div class="row top-gap">
+                <button class="btn btn-ghost" id="btnInstall">Install &amp; start service</button>
                 <button class="btn btn-danger" id="btnUninstall">Uninstall service</button>
                 <button class="btn btn-ghost" id="btnServiceRefresh">Refresh</button>
             </div>

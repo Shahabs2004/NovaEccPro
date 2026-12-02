@@ -431,5 +431,30 @@ public static class ApiEndpoints
             var (ok, message) = await ServiceManager.ControlAsync("stop");
             return Results.Ok(new { ok, message });
         });
+
+        app.MapPost("/api/service/restart", async () =>
+        {
+            // When the dashboard is served by the service itself, the restart runs after the reply.
+            if (runtime.IsService)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1500);
+                    await ServiceManager.ControlAsync("stop");
+                    await Task.Delay(2000);
+                    await ServiceManager.ControlAsync("start");
+                });
+
+                return Results.Ok(new { ok = true, message = "Restarting the service… this page reconnects in a few seconds." });
+            }
+
+            var (stopped, stopMessage) = await ServiceManager.ControlAsync("stop");
+            if (!stopped) return Results.Ok(new { ok = false, message = stopMessage });
+
+            await Task.Delay(1500);
+
+            var (ok, message) = await ServiceManager.ControlAsync("start");
+            return Results.Ok(new { ok, message });
+        });
     }
 }

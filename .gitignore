@@ -13,6 +13,9 @@ publish/
 .freebuff/
 .cloud-attachments/
 
+# Local data
+numbers.csv
+
 # Logs
 *.log
 
