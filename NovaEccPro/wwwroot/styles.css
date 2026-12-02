@@ -40,6 +40,8 @@
     --stat-gradient: linear-gradient(96deg, #fff, #b9cdf7);
     --radius: 16px;
     --shadow: 0 24px 50px -30px rgba(0, 0, 0, .95);
+    --shadow-savebar: 0 20px 40px -24px rgba(0, 0, 0, .9);
+    --shadow-toast: 0 24px 50px -20px rgba(0, 0, 0, .85);
 }
 
 html[data-theme="light"] {
@@ -83,6 +85,8 @@ html[data-theme="light"] {
         linear-gradient(180deg, #f8fafd 0%, #eef3fb 100%);
     --stat-gradient: linear-gradient(96deg, #14203a, #2f6bff);
     --shadow: 0 20px 40px -32px rgba(23, 43, 84, .45);
+    --shadow-savebar: 0 16px 34px -26px rgba(23, 43, 84, .4);
+    --shadow-toast: 0 18px 38px -24px rgba(23, 43, 84, .38);
 }
 
 * { box-sizing: border-box; }
@@ -638,7 +642,7 @@ html[data-theme="light"] .btn-danger:hover { background: rgba(248, 113, 113, .2)
     border-radius: 14px;
     border: 1px solid var(--line);
     background: var(--bar-solid);
-    box-shadow: 0 20px 40px -24px #000;
+    box-shadow: var(--shadow-savebar);
     backdrop-filter: blur(12px);
 }
 
@@ -664,7 +668,7 @@ footer strong { color: var(--code); font-weight: 600; }
     background: var(--panel-solid);
     color: var(--text);
     font-size: 13px;
-    box-shadow: 0 24px 50px -20px #000;
+    box-shadow: var(--shadow-toast);
     opacity: 0;
     transform: translateY(10px);
     pointer-events: none;
