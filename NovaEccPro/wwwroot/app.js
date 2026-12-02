@@ -719,7 +719,7 @@
             $('#serviceElevated').textContent = info.elevated ? 'yes' : 'no — install needs elevated rights';
 
             const running = info.installed && info.state === 'RUNNING';
-            $('#btnServiceStart').disabled = running;
+            $('#btnServiceStart').disabled = !info.installed || running;
             $('#btnServiceStop').disabled = !running;
             $('#btnServiceRestart').disabled = !running;
         } catch (error) {
