@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in · NOVA ECC Pro</title>
+    <link rel="icon" href="/logo.png">
+    <link rel="stylesheet" href="/styles.css">
+    <script>
+        // Match the saved day/night choice before the first paint.
+        try {
+            var savedTheme = localStorage.getItem('nova.theme');
+            if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+        } catch (error) { }
+    </script>
+</head>
+<body class="login">
+<main class="login-shell">
+    <form class="card login-card" id="loginForm" autocomplete="off">
+        <img src="/logo.png" alt="NOVA ECC Pro" class="logo">
+        <h1>NOVA ECC <span>Pro</span></h1>
+        <p class="sub">CUCM External Call Control · Caller Name Provider</p>
+
+        <label class="field" for="loginPassword">
+            Dashboard password
+            <input class="input" id="loginPassword" type="password" placeholder="Enter password" autocomplete="current-password" autofocus>
+        </label>
+
+        <p class="login-error" id="loginError">Wrong password. Try again.</p>
+
+        <button class="btn btn-primary" id="btnLogin" type="submit">Sign in</button>
+    </form>
+</main>
+
+<script>
+    (function () {
+        'use strict';
+
+        // Hard-coded dashboard password.
+        var PASSWORD = 'P@ssw0rd';
+
+        var form = document.getElementById('loginForm');
+        var password = document.getElementById('loginPassword');
+        var error = document.getElementById('loginError');
+
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+
+            if (password.value !== PASSWORD) {
+                error.classList.add('show');
+                password.select();
+                return;
+            }
+
+            try {
+                localStorage.setItem('nova.auth', '1');
+            } catch (storageError) {
+                // Private mode can refuse storage; the dashboard gate still accepts this session.
+            }
+
+            window.location.replace('/');
+        });
+
+        password.addEventListener('input', function () {
+            error.classList.remove('show');
+        });
+    })();
+</script>
+</body>
+</html>

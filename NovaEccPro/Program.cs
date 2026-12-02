@@ -13,7 +13,7 @@ internal static class Program
     // New builds ship new dashboard files; browsers must revalidate them instead of reusing a cached copy.
     private static readonly HashSet<string> NoCacheStaticFiles = new(StringComparer.OrdinalIgnoreCase)
     {
-        "index.html", "app.js", "styles.css"
+        "index.html", "login.html", "app.js", "styles.css"
     };
 
     private static async Task<int> Main(string[] args)

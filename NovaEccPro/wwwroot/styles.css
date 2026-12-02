@@ -677,6 +677,41 @@ footer strong { color: var(--code); font-weight: 600; }
 .toast.error { border-color: rgba(248, 113, 113, .55); }
 .toast.ok { border-color: rgba(52, 211, 153, .55); }
 
+/* ---------- login ---------- */
+body.login {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 24px;
+}
+
+.login-shell { width: 100%; max-width: 400px; padding: 0; }
+
+.login-card { width: 100%; }
+.login-card .logo { display: block; margin-bottom: 16px; }
+
+.login-card h1 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -.2px;
+}
+
+.login-card h1 span {
+    background: linear-gradient(92deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.login-card .sub { margin: 5px 0 18px; font-size: 12.5px; color: var(--muted); }
+.login-card .field { margin-bottom: 12px; }
+.login-card .btn { width: 100%; }
+
+.login-error { display: none; margin: 0 0 12px; color: var(--err-text); font-size: 12.5px; }
+.login-error.show { display: block; }
+
 @media (max-width: 640px) {
     .topbar { padding: 18px 16px 12px; }
     .tabs { width: calc(100% - 32px); }
