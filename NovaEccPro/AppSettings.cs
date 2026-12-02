@@ -47,6 +47,9 @@ public sealed class SecuritySettings
     public string ApiKey { get; set; } = string.Empty;
     public string DashboardToken { get; set; } = string.Empty;
     public string AllowedIpPatterns { get; set; } = string.Empty;
+
+    /// <summary>PBKDF2 hash of the dashboard password; empty means the built-in default.</summary>
+    public string DashboardPasswordHash { get; set; } = string.Empty;
 }
 
 public sealed class RoutingSettings

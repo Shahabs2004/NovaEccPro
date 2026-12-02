@@ -82,6 +82,8 @@ It targets .NET 8 (`net8.0-windows`) because it uses Windows DPAPI and the Windo
 
 ### Security & deployment
 - ECC API key (`X-Api-Key`), dashboard token, CUCM address allow list (`10.7.7.*` supported).
+- Dashboard password (salted PBKDF2 hash, never plain text) is set from SQL & Settings; a fresh
+  install uses the built-in default `P@ssw0rd` until it is changed.
 - Registration lock: code is validated against all local IPs; app binds to the matching adapter,
   otherwise localhost only.
 - SQL password stored with Windows DPAPI (machine scope), never plain text.
@@ -151,7 +153,7 @@ Settings live in `%ProgramData%\NovaEccPro\settings.json`.
 | SQL Server | server, database, Windows/SQL auth, user, password, encrypt, trust certificate, connect timeout |
 | Lookup | parameterised statement (`@number`), cache seconds, command timeout, SQL/TEST mode |
 | Endpoint | HTTP port, bind address, ECC path |
-| Security | ECC API key (`X-Api-Key`), dashboard token, CUCM address allow list (`10.7.7.*` supported) |
+| Security | ECC API key (`X-Api-Key`), dashboard token, CUCM address allow list (`10.7.7.*` supported), dashboard password |
 | TEST mode | test caller ID + display name |
 
 `Port`, `BindAddress` and `EccPath` changes need a restart; everything else applies immediately.

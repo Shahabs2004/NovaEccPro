@@ -62,7 +62,7 @@ public static class ApiEndpoints
 
         app.MapPost("/api/login", (HttpContext context, LoginRequest request) =>
         {
-            if (!DashboardAuth.PasswordMatches(request.Password))
+            if (!DashboardAuth.PasswordMatches(request.Password, store.Current.Security))
                 return Results.Json(
                     new { ok = false, message = "Wrong password." },
                     statusCode: StatusCodes.Status401Unauthorized);
@@ -187,7 +187,7 @@ public static class ApiEndpoints
 
         app.MapGet("/api/settings", () => Results.Ok(SettingsDto.From(store.Current)));
 
-        app.MapPost("/api/settings", (SettingsDto dto) =>
+        app.MapPost("/api/settings", (HttpContext context, SettingsDto dto) =>
         {
             if (!dto.Validate(out var error))
                 return Results.BadRequest(new { ok = false, message = error });
@@ -199,18 +199,35 @@ public static class ApiEndpoints
             EccHandler.InvalidateCache();
             database.ResetStatusCache();
 
+            var passwordChanged = !string.Equals(
+                updated.Security.DashboardPasswordHash,
+                before.Security.DashboardPasswordHash,
+                StringComparison.Ordinal);
+
+            if (passwordChanged)
+            {
+                // Everyone signed in with the old password has to sign in again; keep this browser.
+                DashboardAuth.ResetSessions();
+                DashboardAuth.SignIn(context.Response);
+            }
+
             var restartRequired =
                 updated.Http.Port != before.Http.Port ||
                 !string.Equals(updated.Http.BindAddress, before.Http.BindAddress, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(updated.Http.EccPath, before.Http.EccPath, StringComparison.Ordinal);
 
+            var restartMessage = restartRequired
+                ? "Saved. Restart the service (or close and reopen the console app) to apply the new port, bind address or endpoint path."
+                : "Settings saved and applied.";
+
             return Results.Ok(new
             {
                 ok = true,
                 restartRequired,
-                message = restartRequired
-                    ? "Saved. Restart the service (or close and reopen the console app) to apply the new port, bind address or endpoint path."
-                    : "Settings saved and applied."
+                passwordChanged,
+                message = passwordChanged
+                    ? restartMessage + " The dashboard password was changed; other signed-in browsers were signed out."
+                    : restartMessage
             });
         });
 

@@ -399,6 +399,10 @@
         <div class="card">
             <div class="card-head"><h3>Security</h3></div>
             <div class="form-grid">
+                <label class="field"><span>Dashboard password <small>(used by the sign-in page)</small></span>
+                    <input class="input" type="password" data-path="security.dashboardPassword" autocomplete="new-password">
+                </label>
+                <label class="field checkbox"><input type="checkbox" data-path="security.clearDashboardPassword"><span>Reset the dashboard password to the built-in default</span></label>
                 <label class="field"><span>ECC API key <small>(optional, header X-Api-Key)</small></span>
                     <input class="input" data-path="security.apiKey" placeholder="Blank = not required">
                 </label>

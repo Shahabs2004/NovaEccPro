@@ -549,6 +549,15 @@
         $('#clearPassword').checked = false;
         const passwordInput = $('[data-path="sql.password"]');
         if (passwordInput) passwordInput.value = '';
+
+        // The dashboard password is write-only: the server never sends it back.
+        const dashboardPassword = $('[data-path="security.dashboardPassword"]');
+        if (dashboardPassword) {
+            dashboardPassword.value = '';
+            dashboardPassword.placeholder = settings.security?.dashboardPasswordSet
+                ? 'Saved — leave blank to keep it'
+                : 'Not set — using the built-in default';
+        }
     }
 
     function collectForm() {

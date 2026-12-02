@@ -46,7 +46,8 @@ public sealed class SettingsDto
         {
             ApiKey = settings.Security.ApiKey,
             DashboardToken = settings.Security.DashboardToken,
-            AllowedIpPatterns = settings.Security.AllowedIpPatterns
+            AllowedIpPatterns = settings.Security.AllowedIpPatterns,
+            DashboardPasswordSet = !string.IsNullOrEmpty(settings.Security.DashboardPasswordHash)
         },
         Routing = new RoutingDto
         {
@@ -74,6 +75,17 @@ public sealed class SettingsDto
         if (!Sql.IntegratedSecurity && string.IsNullOrWhiteSpace(Sql.User)) { error = "SQL login is required when Windows authentication is off."; return false; }
         if (Lookup.CacheSeconds < 0) { error = "Cache seconds cannot be negative."; return false; }
         if (Lookup.CommandTimeoutSeconds < 1) { error = "Command timeout must be at least 1 second."; return false; }
+        if (!string.IsNullOrEmpty(Security.DashboardPassword) && Security.DashboardPassword.Length < 6)
+        {
+            error = "The dashboard password must be at least 6 characters.";
+            return false;
+        }
+
+        if (Security.DashboardPassword?.Length > 128)
+        {
+            error = "The dashboard password must be 128 characters or fewer.";
+            return false;
+        }
         error = string.Empty;
         return true;
     }
@@ -83,6 +95,12 @@ public sealed class SettingsDto
         var password = Sql.ClearPassword
             ? string.Empty
             : !string.IsNullOrEmpty(Sql.Password) ? Sql.Password : current.Sql.Password;
+
+        var dashboardPasswordHash = Security.ClearDashboardPassword
+            ? string.Empty
+            : !string.IsNullOrEmpty(Security.DashboardPassword)
+                ? DashboardAuth.HashPassword(Security.DashboardPassword)
+                : current.Security.DashboardPasswordHash;
 
         return new AppSettings
         {
@@ -118,7 +136,8 @@ public sealed class SettingsDto
             {
                 ApiKey = Security.ApiKey?.Trim() ?? string.Empty,
                 DashboardToken = Security.DashboardToken?.Trim() ?? string.Empty,
-                AllowedIpPatterns = Security.AllowedIpPatterns?.Trim() ?? string.Empty
+                AllowedIpPatterns = Security.AllowedIpPatterns?.Trim() ?? string.Empty,
+                DashboardPasswordHash = dashboardPasswordHash ?? string.Empty
             },
             Routing = new RoutingSettings
             {
@@ -175,6 +194,14 @@ public sealed class SettingsDto
         public string ApiKey { get; set; } = string.Empty;
         public string DashboardToken { get; set; } = string.Empty;
         public string AllowedIpPatterns { get; set; } = string.Empty;
+
+        /// <summary>Write-only: a new dashboard password. Blank keeps the saved one.</summary>
+        public string DashboardPassword { get; set; } = string.Empty;
+
+        /// <summary>True when a non-default password is saved. The hash never leaves the server.</summary>
+        public bool DashboardPasswordSet { get; set; }
+
+        public bool ClearDashboardPassword { get; set; }
     }
 
     public sealed class RoutingDto
