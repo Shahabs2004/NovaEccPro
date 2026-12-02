@@ -10,6 +10,12 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 
 internal static class Program
 {
+    // New builds ship new dashboard files; browsers must revalidate them instead of reusing a cached copy.
+    private static readonly HashSet<string> NoCacheStaticFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "index.html", "app.js", "styles.css"
+    };
+
     private static async Task<int> Main(string[] args)
     {
         AppPaths.EnsureFolders();
@@ -116,7 +122,17 @@ internal static class Program
         if (!runtime.IsService) PrintBanner(settings, runtime);
 
         app.UseDefaultFiles();
-        app.UseStaticFiles();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = context =>
+            {
+                if (!NoCacheStaticFiles.Contains(context.File.Name)) return;
+
+                context.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                context.Context.Response.Headers.Pragma = "no-cache";
+                context.Context.Response.Headers.Expires = "0";
+            }
+        });
         app.Use(RequireDashboardTokenAsync);
 
         ApiEndpoints.Map(app);

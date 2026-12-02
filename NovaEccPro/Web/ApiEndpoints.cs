@@ -439,19 +439,17 @@ public static class ApiEndpoints
             {
                 _ = Task.Run(async () =>
                 {
+                    // Give the response time to reach the browser, then stop and wait for the real state.
                     await Task.Delay(1500);
-                    await ServiceManager.ControlAsync("stop");
-                    await Task.Delay(2000);
+                    await ServiceManager.StopAndWaitAsync(TimeSpan.FromSeconds(30));
                     await ServiceManager.ControlAsync("start");
                 });
 
                 return Results.Ok(new { ok = true, message = "Restarting the service… this page reconnects in a few seconds." });
             }
 
-            var (stopped, stopMessage) = await ServiceManager.ControlAsync("stop");
+            var (stopped, stopMessage) = await ServiceManager.StopAndWaitAsync(TimeSpan.FromSeconds(30));
             if (!stopped) return Results.Ok(new { ok = false, message = stopMessage });
-
-            await Task.Delay(1500);
 
             var (ok, message) = await ServiceManager.ControlAsync("start");
             return Results.Ok(new { ok, message });

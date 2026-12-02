@@ -124,6 +124,38 @@ public static class ServiceManager
         return (ok, output);
     }
 
+    /// <summary>
+    /// Stops the service and waits until Windows reports it as stopped, so a following start
+    /// never races the process that is still shutting down.
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> StopAndWaitAsync(TimeSpan timeout)
+    {
+        var (code, output) = await ScAsync("stop", ServiceName);
+
+        // 1056: already stopping/started, 1062: not started (nothing to stop).
+        var accepted = code == 0 ||
+                       output.Contains("1056", StringComparison.Ordinal) ||
+                       output.Contains("1062", StringComparison.Ordinal);
+
+        if (!accepted) return (false, output);
+
+        var deadline = DateTime.UtcNow + timeout;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            var status = await GetStatusAsync();
+
+            if (!status.Installed) return (false, status.Message ?? "The service is no longer installed.");
+
+            if (string.Equals(status.State, "Stopped", StringComparison.OrdinalIgnoreCase))
+                return (true, "Service stopped.");
+
+            await Task.Delay(300);
+        }
+
+        return (false, $"The service did not report a stopped state within {timeout.TotalSeconds:0} seconds.");
+    }
+
     private static async Task<(int Code, string Output)> ScAsync(params string[] arguments)
     {
         var startInfo = new ProcessStartInfo("sc.exe")
