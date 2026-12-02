@@ -650,7 +650,7 @@
                 <div class="muted" style="margin-top:6px">
                     Decision ${escapeHtml(result.decision)} · rule ${escapeHtml(result.rule || 'default')}
                     ${result.fromCache ? ' · name from cache' : ''}
-                    ${result.error ? ` · <span style="color:#ffd5d5">${escapeHtml(result.error)}</span>` : ''}
+                    ${result.error ? ` · <span class="text-error">${escapeHtml(result.error)}</span>` : ''}
                 </div>
                 <pre>${escapeHtml(result.responseXml)}</pre>`;
         } catch (error) {
@@ -749,6 +749,36 @@
     document.addEventListener('DOMContentLoaded', () => {
         $$('.tab').forEach(tab => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
         $$('[data-goto]').forEach(button => button.addEventListener('click', () => showTab(button.dataset.goto)));
+
+        // Day/night theme: the badge in the header flips it, and the choice survives a reload.
+        const themeRoot = document.documentElement;
+        const themeToggle = $('#themeToggle');
+
+        const applyTheme = (theme, persist) => {
+            themeRoot.dataset.theme = theme;
+
+            if (persist) {
+                try {
+                    localStorage.setItem('nova.theme', theme);
+                } catch (error) {
+                    // Private mode can refuse storage; the theme still applies to this page.
+                }
+            }
+
+            if (!themeToggle) return;
+
+            const light = theme === 'light';
+            const label = light ? 'Switch to night theme' : 'Switch to day theme';
+            themeToggle.setAttribute('aria-pressed', String(light));
+            themeToggle.title = label;
+            themeToggle.setAttribute('aria-label', label);
+        };
+
+        applyTheme(themeRoot.dataset.theme === 'light' ? 'light' : 'dark', false);
+
+        themeToggle?.addEventListener('click', () => {
+            applyTheme(themeRoot.dataset.theme === 'light' ? 'dark' : 'light', true);
+        });
 
         $('#requestsBody').addEventListener('click', event => {
             const row = event.target.closest('tr.req-row');
