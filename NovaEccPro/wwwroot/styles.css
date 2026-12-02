@@ -259,6 +259,18 @@ html[data-theme="light"] .theme-icon .icon-sun { display: block; }
 
 .tab:hover { color: var(--text); }
 
+/* Settings is the gear icon, pushed to the far right of the bar. */
+.tab-settings {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    padding: 9px 0;
+}
+
+.tab-settings svg { display: block; }
+
 .tab.active {
     color: #fff;
     background: linear-gradient(120deg, rgba(91, 140, 255, .95), rgba(34, 211, 238, .85));
