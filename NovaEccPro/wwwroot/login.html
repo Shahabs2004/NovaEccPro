@@ -36,29 +36,41 @@
     (function () {
         'use strict';
 
-        // Hard-coded dashboard password.
-        var PASSWORD = 'P@ssw0rd';
-
         var form = document.getElementById('loginForm');
         var password = document.getElementById('loginPassword');
         var error = document.getElementById('loginError');
+        var button = document.getElementById('btnLogin');
 
-        form.addEventListener('submit', function (event) {
+        function fail(message) {
+            error.textContent = message;
+            error.classList.add('show');
+            button.disabled = false;
+            password.select();
+        }
+
+        // The password is verified by the server; a signed cookie then unlocks the dashboard and /api.
+        form.addEventListener('submit', async function (event) {
             event.preventDefault();
-
-            if (password.value !== PASSWORD) {
-                error.classList.add('show');
-                password.select();
-                return;
-            }
+            error.classList.remove('show');
+            button.disabled = true;
 
             try {
-                localStorage.setItem('nova.auth', '1');
-            } catch (storageError) {
-                // Private mode can refuse storage; the dashboard gate still accepts this session.
-            }
+                var response = await fetch('/api/login', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: password.value })
+                });
 
-            window.location.replace('/');
+                if (response.ok) {
+                    window.location.replace('/');
+                    return;
+                }
+
+                fail(response.status === 401 ? 'Wrong password. Try again.' : 'Sign in failed. Try again.');
+            } catch (networkError) {
+                fail('Cannot reach the server. Try again.');
+            }
         });
 
         password.addEventListener('input', function () {

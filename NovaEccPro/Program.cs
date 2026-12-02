@@ -122,6 +122,7 @@ internal static class Program
         if (!runtime.IsService) PrintBanner(settings, runtime);
 
         app.UseDefaultFiles();
+        app.Use(RequireDashboardLoginAsync);
         app.UseStaticFiles(new StaticFileOptions
         {
             OnPrepareResponse = context =>
@@ -165,6 +166,51 @@ internal static class Program
         });
 
         await app.RunAsync();
+    }
+
+    /// <summary>
+    /// Gates the dashboard and every /api route behind the sign-in cookie. The CUCM endpoint
+    /// path from settings and the sign-in page itself stay public.
+    /// </summary>
+    private static async Task RequireDashboardLoginAsync(HttpContext context, Func<Task> next)
+    {
+        if (IsPublicRequest(context) || DashboardAuth.HasSession(context.Request))
+        {
+            await next();
+            return;
+        }
+
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { ok = false, error = "Sign in required." });
+            return;
+        }
+
+        context.Response.Redirect("/login.html");
+    }
+
+    private static bool IsPublicRequest(HttpContext context)
+    {
+        var path = context.Request.Path;
+
+        if (path.StartsWithSegments("/login.html") ||
+            path.StartsWithSegments("/styles.css") ||
+            path.StartsWithSegments("/logo.png") ||
+            path.StartsWithSegments("/favicon.ico") ||
+            path.StartsWithSegments("/api/login") ||
+            path.StartsWithSegments("/api/logout"))
+            return true;
+
+        // CUCM posts to the path from settings; the phones must reach it without signing in.
+        var settings = context.RequestServices.GetRequiredService<SettingsStore>().Current;
+        var eccPath = string.IsNullOrWhiteSpace(settings.Http.EccPath) ? "/ecc" : settings.Http.EccPath.Trim();
+        if (!eccPath.StartsWith('/')) eccPath = "/" + eccPath;
+        eccPath = eccPath.TrimEnd('/');
+        if (eccPath.Length == 0) return false;
+
+        var requestPath = (path.Value ?? string.Empty).TrimEnd('/');
+        return string.Equals(requestPath, eccPath, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task RequireDashboardTokenAsync(HttpContext context, Func<Task> next)

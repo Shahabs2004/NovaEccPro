@@ -8,9 +8,7 @@
     <link rel="stylesheet" href="/styles.css">
     <script>
         try {
-            // Simple password gate: login.html sets the flag this page requires.
-            if (localStorage.getItem('nova.auth') !== '1') window.location.replace('/login.html');
-
+            // The server redirects signed-out visitors to /login.html; this only restores the theme.
             // Apply the saved day/night choice before the first paint, so a reload never flashes.
             var savedTheme = localStorage.getItem('nova.theme');
             if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
@@ -30,6 +28,10 @@
         <button type="button" class="theme-icon" id="themeToggle" title="Switch to day theme" aria-label="Switch to day theme" aria-pressed="false">
             <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>
+        </button>
+        <button type="button" class="signout" id="btnSignOut" title="Sign out of the dashboard">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6"/></svg>
+            <span>Sign out</span>
         </button>
         <span class="status-pill" id="statusPill"><i></i><span id="statusText">Connecting…</span></span>
         <span class="author">Programmer <strong>Shahab Sadeghi</strong></span>

@@ -45,6 +45,12 @@
         const payload = type.includes('json') ? await response.json() : await response.text();
 
         if (response.status === 401) {
+            // The sign-in cookie expired or was dropped: go back to the password page.
+            if (payload && payload.error === 'Sign in required.') {
+                window.location.replace('/login.html');
+                throw new Error('unauthorized');
+            }
+
             toast('Dashboard token required — enter it under SQL & Settings.', 'error');
             showTab('settings');
             throw new Error('unauthorized');
@@ -778,6 +784,17 @@
 
         themeToggle?.addEventListener('click', () => {
             applyTheme(themeRoot.dataset.theme === 'light' ? 'dark' : 'light', true);
+        });
+
+        // Sign out: drop the server session cookie, then show the password page.
+        $('#btnSignOut')?.addEventListener('click', async () => {
+            try {
+                await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+            } catch (error) {
+                // The cookie is cleared server-side when the request lands; leave anyway.
+            }
+
+            window.location.replace('/login.html');
         });
 
         $('#requestsBody').addEventListener('click', event => {

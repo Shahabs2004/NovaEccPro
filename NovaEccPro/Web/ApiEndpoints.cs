@@ -7,6 +7,7 @@ namespace NovaEccPro.Web;
 public static class ApiEndpoints
 {
     public sealed record LookupRequest(string? Number, string? Called);
+    public sealed record LoginRequest(string? Password);
     public sealed record ImportRequest(string? Csv);
     public sealed record ContactRequest(string? Number, string? Name);
 
@@ -58,6 +59,23 @@ public static class ApiEndpoints
         var ecc = app.Services.GetRequiredService<EccHandler>();
         var ruleStore = app.Services.GetRequiredService<CallRuleStore>();
         var runtime = app.Services.GetRequiredService<AppRuntime>();
+
+        app.MapPost("/api/login", (HttpContext context, LoginRequest request) =>
+        {
+            if (!DashboardAuth.PasswordMatches(request.Password))
+                return Results.Json(
+                    new { ok = false, message = "Wrong password." },
+                    statusCode: StatusCodes.Status401Unauthorized);
+
+            DashboardAuth.SignIn(context.Response);
+            return Results.Ok(new { ok = true });
+        });
+
+        app.MapPost("/api/logout", (HttpContext context) =>
+        {
+            DashboardAuth.SignOut(context.Response);
+            return Results.Ok(new { ok = true });
+        });
 
         app.MapGet("/api/ping", () => Results.Ok(new
         {

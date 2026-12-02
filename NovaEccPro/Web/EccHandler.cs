@@ -190,7 +190,7 @@ public sealed class EccHandler
             }
         }
 
-        if (!IsAddressAllowed(remote, settings.Security.AllowedIpPatterns))
+        if (!AddressAllowList.IsAllowed(remote, settings.Security.AllowedIpPatterns))
         {
             await WriteTextAsync(context, StatusCodes.Status403Forbidden, "Forbidden");
             Record(context, stopwatch, "-", "-", "-", null, "Deny", "reject", null, false,
@@ -341,29 +341,6 @@ public sealed class EccHandler
 
     private static string CacheKey(string number) =>
         $"gen{Volatile.Read(ref _cacheGeneration)}:{number}";
-
-    /// <summary>Empty list allows everything; supports exact addresses and trailing wildcards (10.7.7.*).</summary>
-    private static bool IsAddressAllowed(string address, string patterns)
-    {
-        if (string.IsNullOrWhiteSpace(patterns)) return true;
-
-        foreach (var raw in patterns.Split(new[] { ',', ';', ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var pattern = raw.Trim();
-            if (pattern == "*") return true;
-
-            if (pattern.EndsWith('*'))
-            {
-                if (address.StartsWith(pattern[..^1], StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            else if (string.Equals(address, pattern, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private sealed record CachedName(string? Name);
 }
