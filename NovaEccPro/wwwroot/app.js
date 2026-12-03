@@ -1026,8 +1026,22 @@
             box.textContent = 'Testing AXL…';
 
             try {
-                const dto = collectForm();
-                const result = await api('/api/cucm/axl/test', { json: dto.cucm });
+                // Build a CucmDto from the form, using the freshly typed password.
+                const form = collectForm();
+                const dto = {
+                    axlEnabled: form.cucm.axlEnabled,
+                    axlHost: form.cucm.axlHost,
+                    axlPort: form.cucm.axlPort,
+                    axlVersion: form.cucm.axlVersion,
+                    axlUser: form.cucm.axlUser,
+                    axlPassword: form.cucm.axlPassword || '',
+                    axlPasswordSet: !!form.cucm.axlPassword,
+                    axlTimeoutSeconds: form.cucm.axlTimeoutSeconds,
+                    axlQuery: form.cucm.axlQuery || '',
+                    tlsValidateCertificates: form.cucm.tlsValidateCertificates,
+                    tlsTrustedThumbprint: form.cucm.tlsTrustedThumbprint || ''
+                };
+                const result = await api('/api/cucm/axl/test', { json: dto });
                 box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
                 box.textContent = result.message || (result.ok ? 'AXL test passed.' : 'AXL test failed.');
             } catch (error) {
@@ -1038,8 +1052,8 @@
 
         $('#btnAxlResetQuery').addEventListener('click', () => {
             const queryInput = $('[data-path="cucm.axlQuery"]');
-            if (queryInput) queryInput.value = '';
-            toast('AXL query cleared. Save to restore the default, or paste your own query.', 'info');
+            if (queryInput) queryInput.value = NovaEccPro.CucmDefaultQuery;
+            toast('AXL query reset to default.', 'info');
         });
 
         $('#btnAxlRefresh').addEventListener('click', async () => {
@@ -1063,8 +1077,19 @@
             box.textContent = 'Testing UDS…';
 
             try {
-                const dto = collectForm();
-                const result = await api('/api/cucm/uds/test', { json: dto.cucm });
+                const form = collectForm();
+                const dto = {
+                    udsEnabled: form.cucm.udsEnabled,
+                    udsHost: form.cucm.udsHost,
+                    udsPort: form.cucm.udsPort || 8443,
+                    udsUser: form.cucm.udsUser || '',
+                    udsPassword: form.cucm.udsPassword || '',
+                    udsPasswordSet: !!form.cucm.udsPassword,
+                    udsTimeoutSeconds: form.cucm.udsTimeoutSeconds,
+                    tlsValidateCertificates: form.cucm.tlsValidateCertificates,
+                    tlsTrustedThumbprint: form.cucm.tlsTrustedThumbprint || ''
+                };
+                const result = await api('/api/cucm/uds/test', { json: dto });
                 box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
                 box.textContent = result.message || (result.ok ? 'UDS test passed.' : 'UDS test failed.');
             } catch (error) {

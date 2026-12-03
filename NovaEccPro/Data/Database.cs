@@ -311,15 +311,15 @@ public class Database
     }
 
     /// <summary>Resolves a display name for a calling number using the configured statement.</summary>
-    public virtual async Task<string?> LookupAsync(string number, CancellationToken cancellationToken = default)
+    public virtual async Task<(string? Name, string? Error)> LookupAsync(string number, CancellationToken cancellationToken = default)
     {
         var settings = _settings.Current;
         var query = settings.Lookup.Query;
 
         if (string.IsNullOrWhiteSpace(query))
-            throw new InvalidOperationException("The lookup query is not configured.");
+            return (null, "The lookup query is not configured.");
         if (!query.Contains("@number", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The lookup query must contain the @number parameter.");
+            return (null, "The lookup query must contain the @number parameter.");
 
         var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
         if (candidates.Count == 0) candidates.Add((number ?? string.Empty).Trim());
@@ -339,15 +339,16 @@ public class Database
             {
                 var value = await command.ExecuteScalarAsync(cancellationToken);
                 if (value is not null and not DBNull)
-                    return Convert.ToString(value)?.Trim();
+                    return (Convert.ToString(value)?.Trim(), null);
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogWarning(ex, "Lookup failed for candidate {Candidate} (number {Number})", candidate, number);
                 // Try the next candidate form.
             }
         }
 
-        return null;
+        return (null, null);
     }
 
     public async Task<(bool Ok, string Message)> TestAsync(SqlSettings sql, CancellationToken cancellationToken = default)

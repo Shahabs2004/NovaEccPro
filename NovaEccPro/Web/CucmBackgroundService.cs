@@ -35,10 +35,12 @@ public sealed class CucmBackgroundService : BackgroundService
                 _logger.LogWarning(ex, "AXL background refresh failed");
             }
 
-            // Wait for the configured interval, but check the token frequently.
+            // Wait for the configured refresh interval, but check the token frequently.
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                var settings = GetCucmSettings();
+                var delay = Math.Max(10, settings.AxlRefreshSeconds);
+                await Task.Delay(TimeSpan.FromSeconds(delay), stoppingToken);
             }
             catch (TaskCanceledException)
             {

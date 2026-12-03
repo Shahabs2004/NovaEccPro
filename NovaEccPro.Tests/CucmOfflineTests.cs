@@ -34,7 +34,7 @@ public class CucmOfflineTests
             new Mock<ILogger<NovaEccPro.Data.Database>>().Object);
         databaseMock
             .Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Shahab Sadeghi");
+            .ReturnsAsync(new ValueTuple<string?, string?>("Shahab Sadeghi", null));
 
         var resolver = new CucmCalledNameResolver(
             databaseMock.Object,
@@ -90,7 +90,7 @@ public class CucmOfflineTests
             new Mock<ILogger<NovaEccPro.Data.Database>>().Object);
         databaseMock
             .Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(new ValueTuple<string?, string?>(null, null));
 
         var udsMock = new Mock<CucmUdsClient>(new Mock<ILogger<CucmUdsClient>>().Object);
         udsMock
@@ -149,7 +149,7 @@ public class CucmOfflineTests
             new Mock<ILogger<NovaEccPro.Data.Database>>().Object);
         databaseMock
             .Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(new ValueTuple<string?, string?>(null, null));
 
         var udsMock = new Mock<CucmUdsClient>(new Mock<ILogger<CucmUdsClient>>().Object);
         udsMock

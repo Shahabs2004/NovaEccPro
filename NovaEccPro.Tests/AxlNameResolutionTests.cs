@@ -381,7 +381,7 @@ public class AxlNameResolutionTests
             new Mock<ILogger<NovaEccPro.Data.Database>>().Object);
         databaseMock
             .Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(new ValueTuple<string?, string?>(null, null));
 
         return new CucmCalledNameResolver(
             databaseMock.Object,

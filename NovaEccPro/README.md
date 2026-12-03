@@ -176,6 +176,93 @@ Existing numbers are updated, new ones inserted. A sample file is served at `/sa
 CUCM health checks use HTTP `HEAD`, which the app answers with `200 OK`.
 If you protect the endpoint with an API key, CUCM cannot send a header — use the IP allow list instead.
 
+## CUCM Directory
+
+NOVA ECC Pro can resolve called names from Cisco Unified Communications Manager (CUCM) directory
+sources in addition to the SQL phone book. This is configured under **SQL & Settings → CUCM Directory**.
+
+### Sources
+
+| Source | Protocol | Notes |
+|---|---|---|
+| PhoneBook (SQL) | SQL query | Existing phone book lookup |
+| AXL | SOAP over HTTPS | Cisco AXL Web Service `executeSQLQuery` |
+| UDS | HTTPS GET | Cisco User Directory API `/cucm-uds/users` |
+
+Source priority is configurable: the first source that returns a name wins. Within a source,
+**Name field priority** determines which field to use (first non-empty wins).
+
+### AXL
+
+- POST to `https://{host}:{port}/axl/axl/{version}/executeSQLQuery`
+- SOAPAction: `CUCM:DB ver={version} executeSQLQuery`
+- Namespace: `http://www.cisco.com/AXL/API/{version}`
+- The default query targets Unified CM 15 `numplan` joined with `devicenumplanmap`,
+  `endusernumplanmap`, and `enduser`. Verified against live CUCM 15: DN 400 linked to
+  enduser Shahab Sadeghi returns firstname="Shahab", lastname="Sadeghi".
+- TLS validation: when a trusted thumbprint is configured, a certificate matching that
+  thumbprint is accepted even if chain validation fails.
+- AXL queries run only in the background (periodic refresh) or on demand via "Refresh now" /
+  "Test AXL". Lookups always read the in-memory cache.
+- The "Test AXL" button uses the freshly typed password and reports the real CUCM error.
+- "Reset to default" restores the default AXL query.
+
+### UDS
+
+- GET `https://{host}:{port}/cucm-uds/users?number={URL-encoded}`
+- UDS has its own port setting (falls back to AXL port if not configured).
+- Matches all normalized forms on both sides (PhoneNormalizer.NormalizeCandidates).
+- Single exact match only (phoneNumber/homeNumber/mobileNumber); ambiguous results rejected.
+- JSON parsed first, then XML as fallback. First+last preferred, displayName fallback.
+- "Test UDS" uses the freshly typed password and reports real errors.
+
+### Name resolution
+
+1. TransformedCalledNumber is used first (if present and different from CalledNumber).
+2. PhoneBook checked for the original DID.
+3. DID mappings applied (full DID → extension, normalized on both sides).
+4. Remaining sources checked in `SourcePriority` order.
+5. Within a source, `NameFieldPriority` determines the field.
+
+AXL first+last requires BOTH firstname AND lastname. When the name format is set
+(e.g. `{FirstName} {LastName}`), it is applied; otherwise first+last is used directly.
+
+### Name cleanup
+
+An optional regex/replacement pair cleans resolved names after name field priority.
+Default: empty (no cleanup). Example: pattern `\s*@.*$` turns "Sadeghi @ IT(400)" into "Sadeghi".
+The "Resolve a number" tool shows both raw and cleaned values.
+
+### Called name in the dashboard
+
+The Overview and Live Requests tables show **CallingName → CalledName**. Called names are
+resolved after the CUCM response is sent (outside the request lock) via a bounded queue
+and a hosted background service. The column includes the called name in filters,
+`/api/lookup`, and Import & Test results.
+
+### Send names to phones
+
+When enabled, AXL/UDS names resolved for the called number are sent to phones as the
+caller name. Names come from the cache only; they never delay the CUCM response.
+
+### Settings
+
+| Setting | Description |
+|---|---|
+| AXL host/port/version/user/password | AXL Web Service connection |
+| AXL query | Editable SQL SELECT (default provided) |
+| AXL refresh interval | Seconds between background refreshes |
+| UDS host/port/user/password | UDS API connection |
+| TLS validate / trusted thumbprint | Certificate validation |
+| Source priority | Comma-separated: PhoneBook, Axl, Uds |
+| Name field priority | Comma-separated: FirstLast, AlertingName, Display, Description |
+| Name format | `{FirstName} {LastName}` template |
+| Name cleanup regex / replacement | Optional regex cleanup |
+| DID mappings | `fullDID=extension` per line |
+| Send called name to phone | When on, AXL/UDS names sent as caller name |
+
+Passwords (AXL, UDS) are stored with Windows DPAPI (machine scope).
+
 ## Project layout
 
 ```
@@ -193,6 +280,12 @@ NovaEccPro/
   Web/RequestLog.cs          rolling in-memory request history
   Web/SettingsDto.cs         dashboard settings model
   Web/ApiEndpoints.cs        dashboard API
+  Web/CucmAxlClient.cs       AXL Web Service client
+  Web/CucmUdsClient.cs       UDS API client
+  Web/CucmDirectoryCache.cs  in-memory directory cache
+  Web/CucmCalledNameResolver.cs  called/caller name resolution
+  Web/CucmBackgroundService.cs   hosted background refresh + queue processor
+  Web/CalledNameResolutionQueue.cs  bounded queue for post-response resolution
   wwwroot/                   dashboard UI + logo + sample CSV
   app.ico                    application icon
 ```
@@ -205,3 +298,5 @@ Logs: `%ProgramData%\NovaEccPro\logs\app-YYYYMMDD.log` (kept 30 days).
 - HTTPS is not terminated by the app; keep the ECC endpoint on the management network, use the
   address allow list / API key, and place it behind a reverse proxy if TLS is required.
 - `decision` is always `Permit` by design — this is a caller-name service, not a call blocker.
+- AXL query tables/columns verified against live CUCM 15 for the linked-DN case.
+  Unlinked DNs fall back to alertingname/display/description.

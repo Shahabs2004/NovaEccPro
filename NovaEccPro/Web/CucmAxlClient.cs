@@ -30,7 +30,8 @@ public class CucmAxlClient
         if (string.IsNullOrWhiteSpace(settings.AxlHost)) return null;
 
         var url = BuildAxlUrl(settings);
-        var requestBody = BuildExecuteSqlQueryRequest(settings.AxlQuery);
+        var soapAction = $"CUCM:DB ver={settings.AxlVersion} executeSQLQuery";
+        var requestBody = BuildExecuteSqlQueryRequest(settings.AxlQuery, soapAction);
 
         try
         {
@@ -41,6 +42,7 @@ public class CucmAxlClient
             client.DefaultRequestHeaders.UserAgent.ParseAdd("NOVA ECC Pro");
 
             var content = new StringContent(requestBody, Encoding.UTF8, "text/xml");
+            client.DefaultRequestHeaders.Add("SOAPAction", soapAction);
             if (!string.IsNullOrEmpty(settings.AxlUser))
             {
                 var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes(settings.AxlUser + ":" + settings.AxlPassword));
@@ -79,7 +81,13 @@ public class CucmAxlClient
         return $"https://{host}:{port}/axl/axl/{version}/executeSQLQuery";
     }
 
-    private static string BuildExecuteSqlQueryRequest(string sql)
+    private static string BuildAxlNamespace(CucmSettings settings)
+    {
+        var version = settings.AxlVersion.Replace("/", "_");
+        return $"http://www.cisco.com/AXL/API/{version}";
+    }
+
+    private static string BuildExecuteSqlQueryRequest(string sql, string soapAction)
     {
         sql = sql.Trim();
         if (!sql.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
@@ -93,7 +101,7 @@ public class CucmAxlClient
             throw new ArgumentException("AXL queries must contain exactly one SELECT statement.");
 
         return $@"<?xml version=""1.0"" encoding=""UTF-8""?>
-<soapenv:Envelope xmlns:soapenv=""http://schemas.xmlsoap.org/soap/envelope/"" xmlns:axl=""http://www.cisco.com/AXL/soap/"">
+<soapenv:Envelope xmlns:soapenv=""http://schemas.xmlsoap.org/soap/envelope/"" xmlns:axl=""http://www.cisco.com/AXL/API/15.0"">
   <soapenv:Header/>
   <soapenv:Body>
     <axl:executeSQLQuery>
@@ -120,17 +128,14 @@ public class CucmAxlClient
             var document = XDocument.Parse(body);
             var rows = new List<AxlRow>();
 
-            // AXL response: <soapenv:Body><axl:executeSQLQueryResponse><return><row><col>...</col>...</row>...</return></axl:executeSQLQueryResponse></soapenv:Body>
+            // AXL response: rows contain named elements, e.g. <dnorpattern>400</dnorpattern>
             var rowElements = document.Descendants()
                 .Where(e => string.Equals(e.Name.LocalName, "row", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             foreach (var rowElement in rowElements)
             {
-                var cols = rowElement.Elements()
-                    .Where(e => string.Equals(e.Name.LocalName, "col", StringComparison.OrdinalIgnoreCase))
-                    .Select(e => e.Value)
-                    .ToArray();
+                var cols = ParseAxlRow(rowElement);
                 rows.Add(new AxlRow(cols));
             }
 
@@ -141,6 +146,26 @@ public class CucmAxlClient
             // Don't throw: the caller needs the call to work even if parsing fails.
             return Array.Empty<AxlRow>();
         }
+    }
+
+    private static IReadOnlyList<string> ParseAxlRow(XElement rowElement)
+    {
+        // Map by element name. Columns are in the query's SELECT order.
+        var columnNames = new[]
+        {
+            "dnorpattern", "alertingname", "alertingnameascii", "description",
+            "display", "displayascii", "label", "firstname", "lastname"
+        };
+
+        var cols = new string[columnNames.Length];
+        for (var i = 0; i < columnNames.Length; i++)
+        {
+            var el = rowElement.Elements()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, columnNames[i], StringComparison.OrdinalIgnoreCase));
+            cols[i] = el?.Value ?? string.Empty;
+        }
+
+        return cols;
     }
 
     private static HttpClientHandler BuildHandler(CucmSettings settings)
@@ -171,13 +196,15 @@ public class CucmAxlClient
 
         return (req, cert, chain, errors) =>
         {
-            if (errors == SslPolicyErrors.None && cert is not null)
+            if (cert is not null)
             {
                 var certThumb = cert.Thumbprint?.ToUpperInvariant() ?? string.Empty;
-                return string.Equals(certThumb, thumbprint.ToUpperInvariant(), StringComparison.Ordinal);
+                if (string.Equals(certThumb, thumbprint.ToUpperInvariant(), StringComparison.Ordinal))
+                    return true;
             }
 
-            return false;
+            // Fall back to default chain validation when thumbprint doesn't match.
+            return errors == SslPolicyErrors.None;
         };
     }
 

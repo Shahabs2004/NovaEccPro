@@ -152,6 +152,18 @@ public sealed class EccHandler
         number = PhoneNormalizer.Normalize(number);
         var settings = _settings.Current;
 
+        // Try CUCM directory sources first (AXL/UDS/PhoneBook) if configured.
+        if (settings.Cucm.AxlEnabled || settings.Cucm.UdsEnabled || !string.IsNullOrEmpty(settings.Cucm.DidMappings))
+        {
+            var cucmResult = await _calledNameResolver.ResolveAsync(
+                settings.Cucm, null, number, cancellationToken);
+            if (!string.IsNullOrEmpty(cucmResult.name))
+            {
+                return (cucmResult.name, false, null);
+            }
+        }
+
+        // Fall back to PhoneBook (SQL).
         if (settings.Lookup.CacheSeconds > 0 &&
             _cache.TryGetValue(CacheKey(number), out CachedName? cached) && cached is not null)
         {
@@ -160,7 +172,13 @@ public sealed class EccHandler
 
         try
         {
-            var name = await _database.LookupAsync(number, cancellationToken);
+            var (name, error) = await _database.LookupAsync(number, cancellationToken);
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                _logger.LogWarning("Lookup error for caller {Caller}: {Error}", number, error);
+                return (null, false, error);
+            }
 
             if (settings.Lookup.CacheSeconds > 0)
             {

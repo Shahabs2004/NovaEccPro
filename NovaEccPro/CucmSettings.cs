@@ -15,6 +15,7 @@ public sealed class CucmSettings
 
     public bool UdsEnabled { get; set; }
     public string UdsHost { get; set; } = string.Empty;
+    public int UdsPort { get; set; } = 8443;
     public string UdsUser { get; set; } = string.Empty;
     public string UdsPassword { get; set; } = string.Empty;
     public int UdsTimeoutSeconds { get; set; } = 10;

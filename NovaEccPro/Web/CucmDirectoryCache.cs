@@ -59,6 +59,20 @@ public sealed class CucmDirectoryCache
     }
 
     /// <summary>
+    /// Returns the raw (pre-cleanup) name for a number, if cached.
+    /// </summary>
+    public string? GetRawName(string number)
+    {
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(number, out var entry) && !entry.Expired)
+                return entry.RawName;
+            _entries.Remove(number);
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Applies the configured name cleanup regex to a raw name.
     /// When the regex is empty, returns the raw name unchanged.
     /// </summary>

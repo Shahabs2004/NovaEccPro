@@ -33,7 +33,7 @@ public class UdsNameResolutionTests
             new Mock<ILogger<NovaEccPro.Data.Database>>().Object);
         databaseMock
             .Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(new ValueTuple<string?, string?>(null, null));
 
         var resolver = new CucmCalledNameResolver(
             databaseMock.Object,
@@ -78,7 +78,7 @@ public class UdsNameResolutionTests
             new Mock<ILogger<NovaEccPro.Data.Database>>().Object);
         databaseMock
             .Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(new ValueTuple<string?, string?>(null, null));
 
         var axlMock = new Mock<CucmAxlClient>(new Mock<ILogger<CucmAxlClient>>().Object);
         axlMock

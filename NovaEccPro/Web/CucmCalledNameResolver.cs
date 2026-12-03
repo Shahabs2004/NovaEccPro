@@ -84,25 +84,36 @@ public sealed class CucmCalledNameResolver
         // Check PhoneBook for the original DID (transformedCalledNumber, or calledNumber if no transform).
         if (!string.IsNullOrEmpty(primaryNumber))
         {
-            var phoneBookName = await LookupPhoneBookAsync(primaryNumber, cancellationToken);
+            var (phoneBookName, phoneBookError) = await LookupPhoneBookAsync(primaryNumber, cancellationToken);
             if (!string.IsNullOrEmpty(phoneBookName))
             {
                 CacheIfNeeded(settings, primaryNumber, phoneBookName, "PhoneBook", null);
-                            return new CucmResolutionResult(
-                normalizedNumber: primaryNumber,
-                source: "PhoneBook",
-                matchedField: "CallerNumber",
-                name: phoneBookName,
-                ElapsedMs: 0,
-                error: null,
-                rawName: phoneBookName);
+                return new CucmResolutionResult(
+                    normalizedNumber: primaryNumber,
+                    source: "PhoneBook",
+                    matchedField: "CallerNumber",
+                    name: phoneBookName,
+                    ElapsedMs: 0,
+                    error: null,
+                    rawName: phoneBookName);
+            }
+            if (!string.IsNullOrEmpty(phoneBookError))
+            {
+                return new CucmResolutionResult(
+                    normalizedNumber: primaryNumber,
+                    source: "Error",
+                    matchedField: "CallerNumber",
+                    name: null,
+                    ElapsedMs: 0,
+                    error: phoneBookError,
+                    rawName: null);
             }
 
             // Check DID mapping: look up the mapped extension.
             var mapped = ResolveDidMapping(settings, primaryNumber);
             if (!string.IsNullOrEmpty(mapped))
             {
-                                var (mappedName, mappedSource, mappedRawName) = await ResolveFromSourcesAsync(settings, mapped, cancellationToken);
+                                var (mappedName, mappedSource, mappedRawName, _) = await ResolveFromSourcesAsync(settings, mapped, cancellationToken);
                 if (!string.IsNullOrEmpty(mappedName))
                 {
                     CacheIfNeeded(settings, primaryNumber, mappedName, "PhoneBook", mappedRawName);
@@ -121,7 +132,7 @@ public sealed class CucmCalledNameResolver
         // Fall back to AXL/UDS for the called number (or DID if no mapping).
         if (!string.IsNullOrEmpty(primaryNumber))
         {
-                        var (cucmName, cucmSource, cucmRawName) = await ResolveFromSourcesAsync(settings, primaryNumber, cancellationToken);
+                        var (cucmName, cucmSource, cucmRawName, cucmError) = await ResolveFromSourcesAsync(settings, primaryNumber, cancellationToken);
             if (!string.IsNullOrEmpty(cucmName))
             {
                 CacheIfNeeded(settings, primaryNumber, cucmName, cucmSource, cucmRawName);
@@ -133,6 +144,17 @@ public sealed class CucmCalledNameResolver
                     ElapsedMs: 0,
                     error: null,
                     rawName: cucmRawName);
+            }
+            if (!string.IsNullOrEmpty(cucmError))
+            {
+                return new CucmResolutionResult(
+                    normalizedNumber: primaryNumber,
+                    source: "Error",
+                    matchedField: GetMatchedFieldForDisplay(settings),
+                    name: null,
+                    ElapsedMs: 0,
+                    error: cucmError,
+                    rawName: null);
             }
         }
 
@@ -147,7 +169,7 @@ public sealed class CucmCalledNameResolver
             rawName: null);
     }
 
-    private async Task<string?> LookupPhoneBookAsync(string number, CancellationToken cancellationToken)
+    private async Task<(string? name, string? error)> LookupPhoneBookAsync(string number, CancellationToken cancellationToken)
     {
         var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
         if (candidates.Count == 0) candidates.Add(number);
@@ -156,8 +178,9 @@ public sealed class CucmCalledNameResolver
         {
             try
             {
-                var name = await _database.LookupAsync(candidate, cancellationToken);
-                if (!string.IsNullOrEmpty(name)) return name;
+                var (name, error) = await _database.LookupAsync(candidate, cancellationToken);
+                if (!string.IsNullOrEmpty(name)) return (name, null);
+                if (!string.IsNullOrEmpty(error)) return (null, error);
             }
             catch
             {
@@ -165,115 +188,173 @@ public sealed class CucmCalledNameResolver
             }
         }
 
-        return null;
+        return (null, null);
     }
 
     /// <summary>
-    /// Resolves the called name using the priority: PhoneBook, AXL first+last, UDS first+last
-    /// (single exact match), then AXL alertingname/display/description. Lines with no linked user
-    /// still resolve through the AXL alertingname/display/description fallbacks.
+    /// Resolves a name using the configured source priority. First source in SourcePriority
+    /// that returns a name wins. Within each source, NameFieldPriority determines which field to use.
     /// </summary>
-    private async Task<(string? name, string source, string? rawName)> ResolveFromSourcesAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromSourcesAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
     {
-        // 1. PhoneBook
-        var phoneBookName = await LookupPhoneBookAsync(number, cancellationToken);
+        var sources = ParseSourcePriority(settings.SourcePriority);
+
+        foreach (var source in sources)
+        {
+            var (name, resolvedSource, rawName, error) = await ResolveFromSingleSourceAsync(settings, source, number, cancellationToken);
+            if (!string.IsNullOrEmpty(name))
+                return (name, resolvedSource, rawName, null);
+            if (!string.IsNullOrEmpty(error))
+                return (null, "Error", null, error);
+        }
+
+        return (null, "", null, null);
+    }
+
+    private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromSingleSourceAsync(CucmSettings settings, string source, string number, CancellationToken cancellationToken)
+    {
+        return source.ToLowerInvariant() switch
+        {
+            "phonebook" => await ResolveFromPhoneBookSourceAsync(settings, number, cancellationToken),
+            "axl" => await ResolveFromAxlSourceAsync(settings, number, cancellationToken),
+            "uds" => await ResolveFromUdsSourceAsync(settings, number, cancellationToken),
+            _ => (null, "", null, null)
+        };
+    }
+
+    private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromPhoneBookSourceAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    {
+        var (phoneBookName, phoneBookError) = await LookupPhoneBookAsync(number, cancellationToken);
         if (!string.IsNullOrEmpty(phoneBookName))
         {
             CacheIfNeeded(settings, number, phoneBookName, "PhoneBook", null);
-            return (phoneBookName, "PhoneBook", phoneBookName);
+            return (phoneBookName, "PhoneBook", phoneBookName, null);
         }
-
-        // 2. AXL first+last only (firstname + lastname).
-        if (settings.AxlEnabled && settings.AxlHost is not null)
-        {
-            var (axlFirstLast, axlRaw) = await ResolveAxlFirstNameLastAsync(settings, number, cancellationToken);
-            if (!string.IsNullOrEmpty(axlFirstLast))
-            {
-                CacheIfNeeded(settings, number, axlFirstLast, "Axl", axlRaw);
-                return (axlFirstLast, "Axl", axlRaw);
-            }
-        }
-
-        // 3. UDS first+last (single exact match only).
-        if (settings.UdsEnabled && settings.UdsHost is not null)
-        {
-            var udsName = await ResolveFromUdsAsync(settings, number, cancellationToken);
-            if (!string.IsNullOrEmpty(udsName))
-            {
-                CacheIfNeeded(settings, number, udsName, "Uds", udsName);
-                return (udsName, "Uds", udsName);
-            }
-        }
-
-        // 4. AXL alertingname, display, description (for DNs with no linked user).
-        if (settings.AxlEnabled && settings.AxlHost is not null)
-        {
-            var (axlFallback, axlRaw) = await ResolveAxlFallbackAsync(settings, number, cancellationToken);
-            if (!string.IsNullOrEmpty(axlFallback))
-            {
-                CacheIfNeeded(settings, number, axlFallback, "Axl", axlRaw);
-                return (axlFallback, "Axl", axlRaw);
-            }
-        }
-
-        return (null, "", null);
+        return (null, "", null, phoneBookError);
     }
 
-    /// <summary>
-    /// Resolves AXL firstname + lastname only (not the full NameFieldPriority).
-    /// Uses the bulk-loaded AXL rows; loads from AXL if needed.
-    /// </summary>
-    private async Task<(string? cleanedName, string? rawName)> ResolveAxlFirstNameLastAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromAxlSourceAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
     {
-        var rows = await GetAxlRowsAsync(settings, cancellationToken);
-        if (rows is null) return (null, null);
-
+        // Look in the cache first (bulk-loaded by background service).
         var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
         if (candidates.Count == 0) candidates.Add(number);
 
         foreach (var candidate in candidates)
         {
-            var (cleaned, raw) = ResolveAxlFirstLastFromRowsWithRaw(rows, candidate, settings);
-            if (!string.IsNullOrEmpty(cleaned)) return (cleaned, raw);
+            if (_cache.TryGet(candidate, out var cachedName, out var _) && !string.IsNullOrEmpty(cachedName))
+            {
+                var rawName = _cache.GetRawName(candidate);
+                return (cachedName, "Axl", rawName, null);
+            }
         }
 
-        return (null, null);
+        // Bulk-load from AXL if enabled.
+        if (settings.AxlEnabled && settings.AxlHost is not null)
+        {
+            var rows = await GetAxlRowsAsync(settings, cancellationToken);
+            if (rows is not null && rows.Count > 0)
+            {
+                var (name, rawName) = ResolveFromAxlRows(settings, rows, number);
+                if (!string.IsNullOrEmpty(name))
+                    return (name, "Axl", rawName, null);
+            }
+        }
+
+        return (null, "", null, null);
     }
 
-    private (string? cleaned, string? raw) ResolveAxlFirstLastFromRowsWithRaw(IReadOnlyList<CucmAxlClient.AxlRow> rows, string number, CucmSettings settings)
+    private (string? name, string? rawName) ResolveFromAxlRows(CucmSettings settings, IReadOnlyList<CucmAxlClient.AxlRow> rows, string number)
     {
-        foreach (var row in rows)
+        var nameFields = ParseNameFieldPriority(settings.NameFieldPriority);
+
+        static IReadOnlyList<string> ParseNameFieldPriority(string priority)
         {
-            var rowNumber = PhoneNormalizer.Normalize(row[0]);
-            if (string.Equals(rowNumber, number, StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(priority)) return Array.Empty<string>();
+            return priority.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => !string.IsNullOrEmpty(s))
+                .ToList();
+        }
+        var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
+        if (candidates.Count == 0) candidates.Add(number);
+
+        foreach (var candidate in candidates)
+        {
+            foreach (var row in rows)
             {
-                var (cleaned, raw) = BuildAxlFirstLast(row, settings);
-                return (cleaned, raw);
+                var rowNumber = PhoneNormalizer.Normalize(row[0]);
+                if (!string.Equals(rowNumber, candidate, StringComparison.Ordinal)) continue;
+
+                var (name, raw) = ResolveNameFromRowCache(settings, row, nameFields);
+                if (!string.IsNullOrEmpty(name)) return (name, raw);
             }
         }
 
         return (null, null);
     }
 
-    /// <summary>
-    /// Resolves AXL alertingname/display/description (the fallbacks for DNs with no linked user).
-    /// Uses the bulk-loaded AXL rows; loads from AXL if needed.
-    /// </summary>
-    private async Task<(string? cleanedName, string? rawName)> ResolveAxlFallbackAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    private (string? name, string? rawName) ResolveNameFromRowCache(CucmSettings settings, CucmAxlClient.AxlRow row, IReadOnlyList<string> nameFields)
     {
-        var rows = await GetAxlRowsAsync(settings, cancellationToken);
-        if (rows is null) return (null, null);
-
-        var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
-        if (candidates.Count == 0) candidates.Add(number);
-
-        foreach (var candidate in candidates)
+        var colIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
-            var (cleaned, raw) = ResolveAxlFallbackFromRows(rows, candidate, settings);
-            if (!string.IsNullOrEmpty(cleaned)) return (cleaned, raw);
+            ["dnorpattern"] = 0,
+            ["alertingname"] = 1,
+            ["alertingnameascii"] = 2,
+            ["description"] = 3,
+            ["display"] = 4,
+            ["displayascii"] = 5,
+            ["label"] = 6,
+            ["firstname"] = 7,
+            ["lastname"] = 8
+        };
+
+        foreach (var field in nameFields)
+        {
+            var f = field.Trim();
+            if (string.IsNullOrEmpty(f)) continue;
+
+            if (f.Equals("FirstLast", StringComparison.OrdinalIgnoreCase))
+            {
+                var first = colIndex.TryGetValue("firstname", out var fi) && fi < row.Count ? row[fi] : null;
+                var last = colIndex.TryGetValue("lastname", out var li) && li < row.Count ? row[li] : null;
+                var firstT = first?.Trim();
+                var lastT = last?.Trim();
+
+                if (string.IsNullOrEmpty(firstT) || string.IsNullOrEmpty(lastT)) continue;
+
+                var rawName = !string.IsNullOrWhiteSpace(settings.NameFormat)
+                    ? settings.NameFormat.Replace("{FirstName}", firstT, StringComparison.Ordinal).Replace("{LastName}", lastT, StringComparison.Ordinal)
+                    : $"{firstT} {lastT}";
+
+                if (rawName.Contains("{FirstName}") || rawName.Contains("{LastName}"))
+                    rawName = $"{firstT} {lastT}";
+
+                var cleaned = _cache.ApplyNameCleanup(rawName, settings);
+                if (!string.IsNullOrEmpty(cleaned)) return (cleaned, rawName);
+            }
+            else if (colIndex.TryGetValue(f, out var idx) && idx < row.Count)
+            {
+                var rawValue = row[idx];
+                if (!string.IsNullOrEmpty(rawValue))
+                {
+                    var cleaned = _cache.ApplyNameCleanup(rawValue, settings);
+                    if (!string.IsNullOrEmpty(cleaned)) return (cleaned, rawValue);
+                }
+            }
         }
 
         return (null, null);
+    }
+
+    private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromUdsSourceAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    {
+        var udsName = await ResolveFromUdsAsync(settings, number, cancellationToken);
+        if (!string.IsNullOrEmpty(udsName))
+        {
+            CacheIfNeeded(settings, number, udsName, "Uds", udsName);
+            return (udsName, "Uds", udsName, null);
+        }
+        return (null, "", null, null);
     }
 
     /// <summary>
@@ -309,101 +390,6 @@ public sealed class CucmCalledNameResolver
 
         // Also populate the resolved-name cache via the standard LoadFromAxl.
         _cache.LoadFromAxl(rows, settings);
-    }
-
-    private (string? cleanedName, string? rawName) BuildAxlFirstLast(CucmAxlClient.AxlRow row, CucmSettings settings)
-    {
-        var first = row[7]; // firstname
-        var last = row[8];  // lastname
-        var firstT = first?.Trim();
-        var lastT = last?.Trim();
-
-        // FirstLast requires BOTH firstname AND lastname to be present.
-        if (string.IsNullOrEmpty(firstT) || string.IsNullOrEmpty(lastT)) return (null, null);
-
-        // Apply the configured name format if provided.
-        string rawName;
-        if (!string.IsNullOrWhiteSpace(settings.NameFormat))
-        {
-            var format = settings.NameFormat;
-            rawName = format
-                .Replace("{FirstName}", firstT, StringComparison.Ordinal)
-                .Replace("{LastName}", lastT, StringComparison.Ordinal);
-
-            if (rawName.Contains("{FirstName}") || rawName.Contains("{LastName}"))
-                rawName = $"{firstT} {lastT}";
-        }
-        else
-        {
-            rawName = $"{firstT} {lastT}";
-        }
-
-        // Apply name cleanup regex.
-        var cleanedName = _cache.ApplyNameCleanup(rawName, settings);
-        return (cleanedName, rawName);
-    }
-
-    private (string? cleaned, string? raw) ResolveAxlFallbackFromRows(IReadOnlyList<CucmAxlClient.AxlRow> rows, string number, CucmSettings settings)
-    {
-        foreach (var row in rows)
-        {
-            var rowNumber = PhoneNormalizer.Normalize(row[0]);
-            if (string.Equals(rowNumber, number, StringComparison.Ordinal))
-            {
-                // alertingname (col 1), display (col 4), description (col 3)
-                var alertingName = row[1]?.Trim();
-                var display = row[4]?.Trim();
-                var description = row[3]?.Trim();
-
-                if (!string.IsNullOrEmpty(alertingName))
-                {
-                    var cleaned = _cache.ApplyNameCleanup(alertingName, settings);
-                    return (cleaned, alertingName);
-                }
-                if (!string.IsNullOrEmpty(display))
-                {
-                    var cleaned = _cache.ApplyNameCleanup(display, settings);
-                    return (cleaned, display);
-                }
-                if (!string.IsNullOrEmpty(description))
-                {
-                    var cleaned = _cache.ApplyNameCleanup(description, settings);
-                    return (cleaned, description);
-                }
-            }
-        }
-
-        return (null, null);
-    }
-
-    private async Task<string?> ResolveFromAxlCacheAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
-    {
-        var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
-        if (candidates.Count == 0) candidates.Add(number);
-
-        foreach (var candidate in candidates)
-        {
-            if (_cache.TryGet(candidate, out var name, out var source) && !string.IsNullOrEmpty(name))
-                return name;
-        }
-
-        // Bulk-load from AXL if the source is enabled and the cache is empty.
-        if (settings.AxlEnabled && settings.AxlHost is not null)
-        {
-            var rows = await _axl.QueryAsync(settings, cancellationToken);
-            if (rows is not null && rows.Count > 0)
-            {
-                _cache.LoadFromAxl(rows, settings);
-
-                foreach (var candidate in candidates)
-                {
-                    if (_cache.TryGet(candidate, out var name, out var source) && !string.IsNullOrEmpty(name))
-                        return name;
-                }
-            }
-        }
-
-        return null;
     }
 
     private async Task<string?> ResolveFromUdsAsync(CucmSettings settings, string number, CancellationToken cancellationToken)

@@ -63,12 +63,15 @@ public class CucmUdsClient
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
 
+            var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
+            if (candidates.Count == 0) candidates.Add(number);
+
             // UDS returns JSON by default. Try JSON first.
-            var jsonName = TryParseUdsJson(body, number);
+            var jsonName = TryParseUdsJson(body, number, candidates);
             if (jsonName is not null) return jsonName;
 
             // Some UDS deployments return XML.
-            var xmlName = TryParseUdsXml(body, number);
+            var xmlName = TryParseUdsXml(body, number, candidates);
             if (xmlName is not null) return xmlName;
 
             _logger.LogWarning("UDS response from {Url} was neither JSON nor XML: {Snippet}",
@@ -89,8 +92,9 @@ public class CucmUdsClient
 
     private static string BuildUdsUrl(CucmSettings settings, string number)
     {
+        var port = settings.UdsPort > 0 ? settings.UdsPort : settings.AxlPort;
         var encoded = Uri.EscapeDataString(number);
-        return $"https://{settings.UdsHost}:{settings.AxlPort}/cucm-uds/users?number={encoded}";
+        return $"https://{settings.UdsHost}:{port}/cucm-uds/users?number={encoded}";
     }
 
     /// <summary>
@@ -98,7 +102,7 @@ public class CucmUdsClient
     /// UDS may return users whose phoneNumber differs from the requested number; we check
     /// phoneNumber, homeNumber and mobileNumber, and reject when more than one user matches.
     /// </summary>
-    private static string? TryParseUdsJson(string body, string requestedNumber)
+    private static string? TryParseUdsJson(string body, string requestedNumber, List<string> candidates)
     {
         try
         {
@@ -108,7 +112,7 @@ public class CucmUdsClient
             // Try the common shape: { "users": [ { "phoneNumber": "...", "displayName": "..." } ] }
             if (root.TryGetProperty("users", out var users) && users.ValueKind == JsonValueKind.Array)
             {
-                return ResolveFromUdsUsers(users.EnumerateArray(), requestedNumber);
+                return ResolveFromUdsUsers(users.EnumerateArray(), requestedNumber, candidates);
             }
 
             // Try array at root.
@@ -116,7 +120,7 @@ public class CucmUdsClient
             {
                 var list = new List<JsonElement>();
                 foreach (var item in root.EnumerateArray()) list.Add(item);
-                return ResolveFromUdsUsers(list, requestedNumber);
+                return ResolveFromUdsUsers(list, requestedNumber, candidates);
             }
 
             return null;
@@ -129,10 +133,10 @@ public class CucmUdsClient
 
     /// <summary>
     /// Resolves a UDS user list. Only a single exact match (phoneNumber/homeNumber/mobileNumber equal
-    /// to requestedNumber) is accepted. The name is built as firstname + lastname when present,
+    /// to requestedNumber in any normalized form) is accepted. The name is built as firstname + lastname when present,
     /// otherwise displayName. Ambiguous matches (more than one user matching the same number) are rejected.
     /// </summary>
-    private static string? ResolveFromUdsUsers(IEnumerable<JsonElement> users, string requestedNumber)
+    private static string? ResolveFromUdsUsers(IEnumerable<JsonElement> users, string requestedNumber, List<string> candidates)
     {
         var matchedUser = (JsonElement?)null;
         var matchedCount = 0;
@@ -146,7 +150,7 @@ public class CucmUdsClient
                 GetOptionalString(u, "mobileNumber")
             };
 
-            if (numbers.Any(n => !string.IsNullOrWhiteSpace(n) && string.Equals(n, requestedNumber, StringComparison.OrdinalIgnoreCase)))
+            if (numbers.Any(n => !string.IsNullOrWhiteSpace(n) && candidates.Any(c => string.Equals(n, c, StringComparison.OrdinalIgnoreCase))))
             {
                 matchedCount++;
                 matchedUser = u;
@@ -179,7 +183,7 @@ public class CucmUdsClient
         return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
     }
 
-    private static string? TryParseUdsXml(string body, string requestedNumber)
+    private static string? TryParseUdsXml(string body, string requestedNumber, List<string> candidates)
     {
         try
         {
@@ -200,7 +204,7 @@ public class CucmUdsClient
                     GetElementValue(userElement, "mobileNumber")
                 };
 
-                if (numbers.Any(n => !string.IsNullOrWhiteSpace(n) && string.Equals(n, requestedNumber, StringComparison.OrdinalIgnoreCase)))
+                if (numbers.Any(n => !string.IsNullOrWhiteSpace(n) && candidates.Any(c => string.Equals(n, c, StringComparison.OrdinalIgnoreCase))))
                 {
                     matchedCount++;
                     matchedUser = userElement;

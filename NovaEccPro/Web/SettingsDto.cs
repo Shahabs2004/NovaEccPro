@@ -190,6 +190,7 @@ public sealed class SettingsDto
 
             UdsEnabled = c.UdsEnabled,
             UdsHost = c.UdsHost?.Trim() ?? string.Empty,
+            UdsPort = c.UdsPort,
             UdsUser = c.UdsUser?.Trim() ?? string.Empty,
             UdsPassword = udsPassword,
             UdsTimeoutSeconds = Math.Clamp(c.UdsTimeoutSeconds, 1, 120),
@@ -293,6 +294,7 @@ public sealed class SettingsDto
         // UDS
         public bool UdsEnabled { get; set; }
         public string UdsHost { get; set; } = string.Empty;
+        public int UdsPort { get; set; } = 8443;
         public string UdsUser { get; set; } = string.Empty;
         public string UdsPassword { get; set; } = string.Empty;
         public bool UdsPasswordSet { get; set; }
@@ -334,6 +336,7 @@ public sealed class SettingsDto
 
             UdsEnabled = settings.UdsEnabled,
             UdsHost = settings.UdsHost,
+            UdsPort = settings.UdsPort,
             UdsUser = settings.UdsUser,
             UdsPasswordSet = !string.IsNullOrEmpty(settings.UdsPassword),
             UdsTimeoutSeconds = settings.UdsTimeoutSeconds,

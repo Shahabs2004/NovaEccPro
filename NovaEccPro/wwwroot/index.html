@@ -13,6 +13,10 @@
             var savedTheme = localStorage.getItem('nova.theme');
             if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
         } catch (error) { }
+
+        // Default AXL query for the "Reset to default" button.
+        var NovaEccPro = NovaEccPro || {};
+        NovaEccPro.CucmDefaultQuery = "SELECT n.dnorpattern, n.alertingname, n.alertingnameascii, n.description,\n       m.display, m.displayascii, m.label, e.firstname, e.lastname\nFROM numplan n\nLEFT OUTER JOIN devicenumplanmap m ON m.fknumplan = n.pkid\nLEFT OUTER JOIN endusernumplanmap um ON um.fknumplan = n.pkid\nLEFT OUTER JOIN enduser e ON e.pkid = um.fkenduser\nWHERE n.tkpatternusage = 2";
     </script>
 </head>
 <body>
@@ -456,6 +460,9 @@
                 <label class="field checkbox"><input type="checkbox" data-path="cucm.udsEnabled"><span>Enable UDS</span></label>
                 <label class="field"><span>UDS host</span>
                     <input class="input" data-path="cucm.udsHost" placeholder="10.7.7.52">
+                </label>
+                <label class="field"><span>UDS port</span>
+                    <input class="input" type="number" min="1" max="65535" data-path="cucm.udsPort">
                 </label>
                 <label class="field"><span>UDS username <small>(optional)</small></span>
                     <input class="input" data-path="cucm.udsUser" placeholder="Leave blank for anonymous">
