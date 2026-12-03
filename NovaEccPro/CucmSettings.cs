@@ -42,6 +42,13 @@ public sealed class CucmSettings
     /// (only from cache, never during the CUCM request). Off by default.</summary>
     public bool SendCalledNameToPhone { get; set; }
 
+    /// <summary>Regex to clean resolved names. Applied after name field priority.
+    /// Default: empty (no cleanup). Example: \"\\s*@.*$\" turns \"Sadeghi @ IT(400)\" into \"Sadeghi\".</summary>
+    public string NameCleanupRegex { get; set; } = string.Empty;
+
+    /// <summary>Replacement for NameCleanupRegex. Default: empty string.</summary>
+    public string NameCleanupReplacement { get; set; } = string.Empty;
+
     public static string AxlDefaultQuery = @"SELECT n.dnorpattern, n.alertingname, n.alertingnameascii, n.description,
        m.display, m.displayascii, m.label, e.firstname, e.lastname
 FROM numplan n

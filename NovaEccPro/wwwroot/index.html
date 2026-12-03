@@ -500,6 +500,12 @@
                 <label class="field wide"><span>Name format <small>{FirstName} {LastName} — empty uses the first field directly</small></span>
                     <input class="input" data-path="cucm.nameFormat" placeholder="{FirstName} {LastName}">
                 </label>
+                <label class="field wide"><span>Name cleanup regex <small>regex to clean names, e.g. \\s*@.*$ turns "Sadeghi @ IT(400)" into "Sadeghi"</small></span>
+                    <input class="input" data-path="cucm.nameCleanupRegex" placeholder="(leave empty to disable)">
+                </label>
+                <label class="field wide"><span>Name cleanup replacement <small>replacement for the regex, default empty</small></span>
+                    <input class="input" data-path="cucm.nameCleanupReplacement" placeholder="(leave empty for empty string)">
+                </label>
                 <label class="field"><span>CUCM name cache (seconds, 0 = off)</span>
                     <input class="input" type="number" min="0" max="86400" data-path="cucm.cacheSeconds">
                 </label>

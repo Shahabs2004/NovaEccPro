@@ -421,6 +421,7 @@ public static class ApiEndpoints
                 source = result.source,
                 matchedField = result.matchedField,
                 name = result.DisplayName,
+                rawName = result.rawName,
                 found = !string.IsNullOrEmpty(result.name),
                 elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1)
             });

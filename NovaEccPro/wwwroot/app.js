@@ -745,8 +745,11 @@
             const name = result.name || null;
             const elapsed = result.elapsedMs != null ? `${result.elapsedMs} ms` : '—';
 
+            const rawName = result.rawName != null ? result.rawName : null;
             const nameHtml = name
-                ? `<span class="chip chip-ok">${escapeHtml(name)}</span>`
+                ? (rawName && rawName !== name
+                    ? `<span class="chip chip-ok">${escapeHtml(name)}</span> <span class="muted">(raw: ${escapeHtml(rawName)})</span>`
+                    : `<span class="chip chip-ok">${escapeHtml(name)}</span>`)
                 : `<span class="muted">${escapeHtml(normalized)} (no name found)</span>`;
 
             box.className = 'result-box ok';
