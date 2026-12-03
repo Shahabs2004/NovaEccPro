@@ -550,6 +550,14 @@
         const passwordInput = $('[data-path="sql.password"]');
         if (passwordInput) passwordInput.value = '';
 
+        $('#clearAxlPassword').checked = false;
+        const axlPasswordInput = $('[data-path="cucm.axlPassword"]');
+        if (axlPasswordInput) axlPasswordInput.value = '';
+
+        $('#clearUdsPassword').checked = false;
+        const udsPasswordInput = $('[data-path="cucm.udsPassword"]');
+        if (udsPasswordInput) udsPasswordInput.value = '';
+
         // The dashboard password is write-only: the server never sends it back.
         const dashboardPassword = $('[data-path="security.dashboardPassword"]');
         if (dashboardPassword) {
@@ -557,6 +565,35 @@
             dashboardPassword.placeholder = settings.security?.dashboardPasswordSet
                 ? 'Saved — leave blank to keep it'
                 : 'Not set — using the built-in default';
+        }
+
+        // AXL/UDS passwords are write-only: the server never sends them back.
+        const axlPassword = $('[data-path="cucm.axlPassword"]');
+        if (axlPassword) {
+            axlPassword.value = '';
+            axlPassword.placeholder = settings.cucm?.axlPasswordSet
+                ? 'Saved — leave blank to keep it'
+                : 'Not set';
+        }
+
+        const udsPassword = $('[data-path="cucm.udsPassword"]');
+        if (udsPassword) {
+            udsPassword.value = '';
+            udsPassword.placeholder = settings.cucm?.udsPasswordSet
+                ? 'Saved — leave blank to keep it'
+                : 'Not set';
+        }
+
+        // Show defaults for new fields when not present in saved settings.
+        if (settings.cucm) {
+            if (!settings.cucm.axlQuery) {
+                const axlQuery = $('[data-path="cucm.axlQuery"]');
+                if (axlQuery) axlQuery.value = '';
+            }
+            if (!settings.cucm.didMappings) {
+                const didMappings = $('[data-path="cucm.didMappings"]');
+                if (didMappings) didMappings.value = '';
+            }
         }
     }
 
@@ -581,6 +618,12 @@
         });
 
         dto.sql.clearPassword = $('#clearPassword').checked;
+        dto.cucm.clearAxlPassword = $('#clearAxlPassword').checked;
+        dto.cucm.clearUdsPassword = $('#clearUdsPassword').checked;
+
+        // Ensure the cucm object exists in the DTO.
+        if (!dto.cucm) dto.cucm = {};
+
         return dto;
     }
 
@@ -668,6 +711,51 @@
                     ${result.error ? ` · <span class="text-error">${escapeHtml(result.error)}</span>` : ''}
                 </div>
                 <pre>${escapeHtml(result.responseXml)}</pre>`;
+        } catch (error) {
+            box.className = 'result-box bad';
+            box.textContent = error.message;
+        }
+    }
+
+    async function resolveCucmNumber() {
+        const input = $('#cucmResolveNumber');
+        const box = $('#cucmResolveResult');
+        const number = input.value.trim();
+
+        if (!number) {
+            toast('Enter a number first.', 'error');
+            return;
+        }
+
+        box.className = 'result-box muted';
+        box.textContent = 'Resolving…';
+
+        try {
+            const result = await api('/api/cucm/resolve', { json: { number } });
+
+            if (!result.ok) {
+                box.className = 'result-box bad';
+                box.textContent = result.message || 'Resolution failed.';
+                return;
+            }
+
+            const normalized = result.normalized || number;
+            const source = result.source || '—';
+            const matchedField = result.matchedField || '—';
+            const name = result.name || null;
+            const elapsed = result.elapsedMs != null ? `${result.elapsedMs} ms` : '—';
+
+            const nameHtml = name
+                ? `<span class="chip chip-ok">${escapeHtml(name)}</span>`
+                : `<span class="muted">${escapeHtml(normalized)} (no name found)</span>`;
+
+            box.className = 'result-box ok';
+            box.innerHTML = `
+                <div><strong>${escapeHtml(number)}</strong> → normalized <strong>${escapeHtml(normalized)}</strong></div>
+                <div style="margin-top:6px">
+                    Source: ${escapeHtml(source)} · matched field: ${escapeHtml(matchedField)}<br>
+                    Name: ${nameHtml} · ${escapeHtml(elapsed)}
+                </div>`;
         } catch (error) {
             box.className = 'result-box bad';
             box.textContent = error.message;
@@ -922,6 +1010,64 @@
         $('#btnLookup').addEventListener('click', runLookup);
         $('#testNumber').addEventListener('keydown', event => {
             if (event.key === 'Enter') runLookup();
+        });
+
+        $('#btnCucmResolve').addEventListener('click', resolveCucmNumber);
+        $('#cucmResolveNumber').addEventListener('keydown', event => {
+            if (event.key === 'Enter') resolveCucmNumber();
+        });
+
+        $('#btnAxlTest').addEventListener('click', async () => {
+            const box = $('#cucmResolveResult');
+            box.className = 'result-box muted';
+            box.textContent = 'Testing AXL…';
+
+            try {
+                const dto = collectForm();
+                const result = await api('/api/cucm/axl/test', { json: dto.cucm });
+                box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
+                box.textContent = result.message || (result.ok ? 'AXL test passed.' : 'AXL test failed.');
+            } catch (error) {
+                box.className = 'result-box bad';
+                box.textContent = error.message;
+            }
+        });
+
+        $('#btnAxlResetQuery').addEventListener('click', () => {
+            const queryInput = $('[data-path="cucm.axlQuery"]');
+            if (queryInput) queryInput.value = '';
+            toast('AXL query cleared. Save to restore the default, or paste your own query.', 'info');
+        });
+
+        $('#btnAxlRefresh').addEventListener('click', async () => {
+            const box = $('#cucmResolveResult');
+            box.className = 'result-box muted';
+            box.textContent = 'Refreshing AXL directory…';
+
+            try {
+                const result = await api('/api/cucm/axl/refresh', { method: 'POST', json: {} });
+                box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
+                box.textContent = result.message || (result.ok ? 'AXL directory refreshed.' : 'Refresh failed.');
+            } catch (error) {
+                box.className = 'result-box bad';
+                box.textContent = error.message;
+            }
+        });
+
+        $('#btnUdsTest').addEventListener('click', async () => {
+            const box = $('#cucmResolveResult');
+            box.className = 'result-box muted';
+            box.textContent = 'Testing UDS…';
+
+            try {
+                const dto = collectForm();
+                const result = await api('/api/cucm/uds/test', { json: dto.cucm });
+                box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
+                box.textContent = result.message || (result.ok ? 'UDS test passed.' : 'UDS test failed.');
+            } catch (error) {
+                box.className = 'result-box bad';
+                box.textContent = error.message;
+            }
         });
 
         $('#btnImport').addEventListener('click', importContacts);

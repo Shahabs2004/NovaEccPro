@@ -397,6 +397,137 @@
         </div>
 
         <div class="card">
+            <div class="card-head"><h3>CUCM Directory</h3><button class="btn btn-ghost btn-sm" id="btnCucmResolve">Resolve a number</button></div>
+            <div class="muted" id="cucmResolveResult" style="margin-top:6px">Enter a number below and click Resolve to see the matched name and source.</div>
+            <div class="form-grid">
+                <label class="field wide"><span>Resolve number</span>
+                    <input class="input" id="cucmResolveNumber" maxlength="64" placeholder="e.g. 07132921400 or 400">
+                </label>
+            </div>
+
+            <hr class="card-sep">
+
+            <div class="form-grid">
+                <label class="field"><span>AXL section title</span><span class="muted">— Cisco AXL Web Service integration</span></label>
+            </div>
+            <div class="form-grid">
+                <label class="field checkbox"><input type="checkbox" data-path="cucm.axlEnabled"><span>Enable AXL</span></label>
+                <label class="field"><span>AXL host</span>
+                    <input class="input" data-path="cucm.axlHost" placeholder="10.7.7.52">
+                </label>
+                <label class="field"><span>AXL port</span>
+                    <input class="input" type="number" min="1" max="65535" data-path="cucm.axlPort">
+                </label>
+                <label class="field"><span>AXL version</span>
+                    <input class="input" data-path="cucm.axlVersion" placeholder="15.0">
+                </label>
+                <label class="field"><span>AXL username</span>
+                    <input class="input" data-path="cucm.axlUser" placeholder="axluser">
+                </label>
+                <label class="field"><span>AXL password</span>
+                    <input class="input" type="password" data-path="cucm.axlPassword" placeholder="Leave blank to keep the saved password" autocomplete="new-password">
+                </label>
+                <label class="field"><span>AXL timeout (seconds)</span>
+                    <input class="input" type="number" min="1" max="120" data-path="cucm.axlTimeoutSeconds">
+                </label>
+                <label class="field"><span>AXL refresh interval (seconds)</span>
+                    <input class="input" type="number" min="1" max="86400" data-path="cucm.axlRefreshSeconds">
+                </label>
+                <label class="field checkbox"><input type="checkbox" id="clearAxlPassword"><span>Clear the saved AXL password</span></label>
+            </div>
+            <div class="form-grid">
+                <label class="field wide"><span>AXL SQL query</span>
+                    <textarea class="input mono" rows="4" data-path="cucm.axlQuery"></textarea>
+                </label>
+            </div>
+            <div class="form-grid">
+                <button class="btn btn-ghost" id="btnAxlTest">Test AXL</button>
+                <button class="btn btn-ghost" id="btnAxlResetQuery">Reset to default</button>
+                <button class="btn btn-ghost" id="btnAxlRefresh">Refresh now</button>
+            </div>
+            <p class="hint">The default query targets Unified CM 15 numplan / devicenumplanmap / endusernumplanmap / enduser. The Test button runs the query and shows the exact CUCM error so you can correct it. The Refresh now button reloads the directory cache immediately.</p>
+
+            <hr class="card-sep">
+
+            <div class="form-grid">
+                <label class="field"><span>UDS section title</span><span class="muted">— Cisco User Directory API integration</span></label>
+            </div>
+            <div class="form-grid">
+                <label class="field checkbox"><input type="checkbox" data-path="cucm.udsEnabled"><span>Enable UDS</span></label>
+                <label class="field"><span>UDS host</span>
+                    <input class="input" data-path="cucm.udsHost" placeholder="10.7.7.52">
+                </label>
+                <label class="field"><span>UDS username <small>(optional)</small></span>
+                    <input class="input" data-path="cucm.udsUser" placeholder="Leave blank for anonymous">
+                </label>
+                <label class="field"><span>UDS password</span>
+                    <input class="input" type="password" data-path="cucm.udsPassword" placeholder="Leave blank to keep the saved password" autocomplete="new-password">
+                </label>
+                <label class="field"><span>UDS timeout (seconds)</span>
+                    <input class="input" type="number" min="1" max="120" data-path="cucm.udsTimeoutSeconds">
+                </label>
+                <label class="field checkbox"><input type="checkbox" id="clearUdsPassword"><span>Clear the saved UDS password</span></label>
+            </div>
+            <div class="form-grid">
+                <button class="btn btn-ghost" id="btnUdsTest">Test UDS</button>
+            </div>
+            <p class="hint">UDS uses <code>/cucm-uds/users?number={number}</code>. The number is URL-encoded. Only unambiguous results are used.</p>
+
+            <hr class="card-sep">
+
+            <div class="form-grid">
+                <label class="field"><span>TLS section title</span><span class="muted">— certificate validation</span></label>
+            </div>
+            <div class="form-grid">
+                <label class="field checkbox"><input type="checkbox" data-path="cucm.tlsValidateCertificates"><span>Validate TLS certificates</span></label>
+                <label class="field"><span>Trusted thumbprint <small>(optional, hex)</small></span>
+                    <input class="input mono" data-path="cucm.tlsTrustedThumbprint" placeholder="A1B2C3…">
+                </label>
+            </div>
+
+            <hr class="card-sep">
+
+            <div class="form-grid">
+                <label class="field"><span>Resolution section title</span><span class="muted">— source and name priority</span></label>
+            </div>
+            <div class="form-grid">
+                <label class="field wide"><span>Source priority <small>comma separated, first wins</small></span>
+                    <input class="input" data-path="cucm.sourcePriority" placeholder="PhoneBook,Axl,Uds">
+                </label>
+                <label class="field wide"><span>Name field priority <small>comma separated, first non-empty wins</small></span>
+                    <input class="input" data-path="cucm.nameFieldPriority" placeholder="FirstLast,AlertingName,Display,Description">
+                </label>
+                <label class="field wide"><span>Name format <small>{FirstName} {LastName} — empty uses the first field directly</small></span>
+                    <input class="input" data-path="cucm.nameFormat" placeholder="{FirstName} {LastName}">
+                </label>
+                <label class="field"><span>CUCM name cache (seconds, 0 = off)</span>
+                    <input class="input" type="number" min="0" max="86400" data-path="cucm.cacheSeconds">
+                </label>
+                <label class="field"><span>CUCM negative cache (seconds)</span>
+                    <input class="input" type="number" min="0" max="86400" data-path="cucm.negativeCacheSeconds">
+                </label>
+            </div>
+
+            <hr class="card-sep">
+
+            <div class="form-grid">
+                <label class="field"><span>DID mappings section title</span><span class="muted">— full DID to extension, one per line, e.g. 7132921400=400</span></label>
+            </div>
+            <div class="form-grid">
+                <label class="field wide"><span>DID-to-extension mappings</span>
+                    <textarea class="input mono" rows="3" data-path="cucm.didMappings" placeholder="7132921400=400"></textarea>
+                </label>
+            </div>
+
+            <hr class="card-sep">
+
+            <div class="form-grid">
+                <label class="field checkbox"><input type="checkbox" data-path="cucm.sendCalledNameToPhone"><span>Send AXL/UDS names to phones as caller name</span></label>
+            </div>
+            <p class="hint">When on, AXL/UDS names for the called number are sent to the phone as the caller name. Names come from the cache only; they never delay the CUCM response.</p>
+        </div>
+
+        <div class="card">
             <div class="card-head"><h3>Security</h3></div>
             <div class="form-grid">
                 <label class="field"><span>Dashboard password <small>(used by the sign-in page)</small></span>

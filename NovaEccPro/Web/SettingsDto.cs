@@ -11,6 +11,7 @@ public sealed class SettingsDto
     public RoutingDto Routing { get; set; } = new();
     public TestModeDto TestMode { get; set; } = new();
     public RegistrationDto Registration { get; set; } = new();
+    public CucmDto Cucm { get; set; } = new();
 
     public static SettingsDto From(AppSettings settings) => new()
     {
@@ -62,7 +63,8 @@ public sealed class SettingsDto
         Registration = new RegistrationDto
         {
             Code = settings.Registration.Code
-        }
+        },
+        Cucm = CucmDto.From(settings.Cucm)
     };
 
     public bool Validate(out string error)
@@ -152,7 +154,55 @@ public sealed class SettingsDto
             Registration = new RegistrationSettings
             {
                 Code = Registration.Code?.Trim() ?? string.Empty
-            }
+            },
+            Cucm = ApplyCucm(current.Cucm)
+        };
+    }
+
+    private CucmSettings ApplyCucm(CucmSettings current)
+    {
+        var c = Cucm;
+        var axlPassword = c.ClearAxlPassword
+            ? string.Empty
+            : !string.IsNullOrEmpty(c.AxlPassword) ? c.AxlPassword : current.AxlPassword;
+
+        var udsPassword = c.ClearUdsPassword
+            ? string.Empty
+            : !string.IsNullOrEmpty(c.UdsPassword) ? c.UdsPassword : current.UdsPassword;
+
+        var sourcePriority = string.IsNullOrWhiteSpace(c.SourcePriority) ? current.SourcePriority : c.SourcePriority;
+        var nameFieldPriority = string.IsNullOrWhiteSpace(c.NameFieldPriority) ? current.NameFieldPriority : c.NameFieldPriority;
+        var nameFormat = string.IsNullOrWhiteSpace(c.NameFormat) ? current.NameFormat : c.NameFormat;
+
+        return new CucmSettings
+        {
+            AxlEnabled = c.AxlEnabled,
+            AxlHost = c.AxlHost?.Trim() ?? string.Empty,
+            AxlPort = c.AxlPort,
+            AxlVersion = c.AxlVersion?.Trim() ?? string.Empty,
+            AxlUser = c.AxlUser?.Trim() ?? string.Empty,
+            AxlPassword = axlPassword,
+            AxlTimeoutSeconds = Math.Clamp(c.AxlTimeoutSeconds, 1, 120),
+            AxlQuery = c.AxlQuery?.Trim() ?? string.Empty,
+            AxlRefreshSeconds = Math.Clamp(c.AxlRefreshSeconds, 1, 86400),
+
+            UdsEnabled = c.UdsEnabled,
+            UdsHost = c.UdsHost?.Trim() ?? string.Empty,
+            UdsUser = c.UdsUser?.Trim() ?? string.Empty,
+            UdsPassword = udsPassword,
+            UdsTimeoutSeconds = Math.Clamp(c.UdsTimeoutSeconds, 1, 120),
+
+            TlsValidateCertificates = c.TlsValidateCertificates,
+            TlsTrustedThumbprint = c.TlsTrustedThumbprint?.Trim() ?? string.Empty,
+
+            SourcePriority = sourcePriority,
+            NameFieldPriority = nameFieldPriority,
+            NameFormat = nameFormat,
+            CacheSeconds = Math.Clamp(c.CacheSeconds, 0, 86400),
+            NegativeCacheSeconds = Math.Clamp(c.NegativeCacheSeconds, 0, 86400),
+
+            DidMappings = c.DidMappings ?? string.Empty,
+            SendCalledNameToPhone = c.SendCalledNameToPhone
         };
     }
 
@@ -219,5 +269,103 @@ public sealed class SettingsDto
     public sealed class RegistrationDto
     {
         public string Code { get; set; } = string.Empty;
+    }
+
+    public sealed class CucmDto
+    {
+        // AXL
+        public bool AxlEnabled { get; set; }
+        public string AxlHost { get; set; } = string.Empty;
+        public int AxlPort { get; set; } = 8443;
+        public string AxlVersion { get; set; } = "15.0";
+        public string AxlUser { get; set; } = string.Empty;
+        public string AxlPassword { get; set; } = string.Empty;
+        public bool AxlPasswordSet { get; set; }
+        public bool ClearAxlPassword { get; set; }
+        public int AxlTimeoutSeconds { get; set; } = 10;
+        public string AxlQuery { get; set; } = string.Empty;
+        public int AxlRefreshSeconds { get; set; } = 300;
+
+        // UDS
+        public bool UdsEnabled { get; set; }
+        public string UdsHost { get; set; } = string.Empty;
+        public string UdsUser { get; set; } = string.Empty;
+        public string UdsPassword { get; set; } = string.Empty;
+        public bool UdsPasswordSet { get; set; }
+        public bool ClearUdsPassword { get; set; }
+        public int UdsTimeoutSeconds { get; set; } = 10;
+
+        // TLS
+        public bool TlsValidateCertificates { get; set; } = true;
+        public string TlsTrustedThumbprint { get; set; } = string.Empty;
+
+        // Priority / format
+        public string SourcePriority { get; set; } = string.Empty;
+        public string NameFieldPriority { get; set; } = string.Empty;
+        public string NameFormat { get; set; } = string.Empty;
+        public int CacheSeconds { get; set; } = 300;
+        public int NegativeCacheSeconds { get; set; } = 60;
+
+        // DID mappings (newline-separated, e.g. "7132921400=400")
+        public string DidMappings { get; set; } = string.Empty;
+
+        // Send called name to phone
+        public bool SendCalledNameToPhone { get; set; }
+
+        public static CucmDto From(CucmSettings settings) => new()
+        {
+            AxlEnabled = settings.AxlEnabled,
+            AxlHost = settings.AxlHost,
+            AxlPort = settings.AxlPort,
+            AxlVersion = settings.AxlVersion,
+            AxlUser = settings.AxlUser,
+            AxlPasswordSet = !string.IsNullOrEmpty(settings.AxlPassword),
+            AxlTimeoutSeconds = settings.AxlTimeoutSeconds,
+            AxlQuery = settings.AxlQuery,
+            AxlRefreshSeconds = settings.AxlRefreshSeconds,
+
+            UdsEnabled = settings.UdsEnabled,
+            UdsHost = settings.UdsHost,
+            UdsUser = settings.UdsUser,
+            UdsPasswordSet = !string.IsNullOrEmpty(settings.UdsPassword),
+            UdsTimeoutSeconds = settings.UdsTimeoutSeconds,
+
+            TlsValidateCertificates = settings.TlsValidateCertificates,
+            TlsTrustedThumbprint = settings.TlsTrustedThumbprint,
+
+            SourcePriority = settings.SourcePriority,
+            NameFieldPriority = settings.NameFieldPriority,
+            NameFormat = settings.NameFormat,
+            CacheSeconds = settings.CacheSeconds,
+            NegativeCacheSeconds = settings.NegativeCacheSeconds,
+
+            DidMappings = settings.DidMappings,
+            SendCalledNameToPhone = settings.SendCalledNameToPhone
+        };
+
+        public bool Validate(out string error)
+        {
+            if (AxlEnabled)
+            {
+                if (string.IsNullOrWhiteSpace(AxlHost)) { error = "AXL host is required when AXL is enabled."; return false; }
+                if (AxlPort is < 1 or > 65535) { error = "AXL port must be between 1 and 65535."; return false; }
+                if (string.IsNullOrWhiteSpace(AxlVersion)) { error = "AXL version is required."; return false; }
+                if (string.IsNullOrWhiteSpace(AxlQuery)) { error = "AXL query is required."; return false; }
+                if (AxlRefreshSeconds < 1) { error = "AXL refresh interval must be at least 1 second."; return false; }
+                if (AxlTimeoutSeconds < 1) { error = "AXL timeout must be at least 1 second."; return false; }
+            }
+
+            if (UdsEnabled)
+            {
+                if (string.IsNullOrWhiteSpace(UdsHost)) { error = "UDS host is required when UDS is enabled."; return false; }
+                if (UdsTimeoutSeconds < 1) { error = "UDS timeout must be at least 1 second."; return false; }
+            }
+
+            if (CacheSeconds < 0) { error = "CUCM name cache seconds cannot be negative."; return false; }
+            if (NegativeCacheSeconds < 0) { error = "CUCM negative-cache seconds cannot be negative."; return false; }
+
+            error = string.Empty;
+            return true;
+        }
     }
 }

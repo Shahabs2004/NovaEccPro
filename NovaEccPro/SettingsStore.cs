@@ -42,6 +42,8 @@ public sealed class SettingsStore
                                File.ReadAllText(AppPaths.SettingsFile), JsonOptions)
                            ?? new AppSettings();
                 settings.Sql.Password = Unprotect(settings.Sql.Password);
+                settings.Cucm.AxlPassword = Unprotect(settings.Cucm.AxlPassword);
+                settings.Cucm.UdsPassword = Unprotect(settings.Cucm.UdsPassword);
             }
             else
             {
@@ -68,6 +70,8 @@ public sealed class SettingsStore
 
             var onDisk = Clone(settings);
             onDisk.Sql.Password = Protect(settings.Sql.Password);
+            onDisk.Cucm.AxlPassword = Protect(settings.Cucm.AxlPassword);
+            onDisk.Cucm.UdsPassword = Protect(settings.Cucm.UdsPassword);
 
             AppPaths.EnsureFolders();
             File.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(onDisk, JsonOptions));

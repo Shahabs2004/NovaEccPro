@@ -11,6 +11,7 @@ public sealed class AppSettings
     public RoutingSettings Routing { get; set; } = new();
     public TestModeSettings TestMode { get; set; } = new();
     public RegistrationSettings Registration { get; set; } = new();
+    public CucmSettings Cucm { get; set; } = new();
 }
 
 public sealed class SqlSettings
