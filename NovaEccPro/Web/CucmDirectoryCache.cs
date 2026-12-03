@@ -58,15 +58,30 @@ public sealed class CucmDirectoryCache
         }
     }
 
-    public string? GetRawName(string number)
+    /// <summary>
+    /// Applies the configured name cleanup regex to a raw name.
+    /// When the regex is empty, returns the raw name unchanged.
+    /// </summary>
+    public string? ApplyNameCleanup(string? rawName, CucmSettings settings) => ApplyNameCleanupStatic(rawName, settings);
+
+    /// <summary>
+    /// Applies the configured name cleanup regex to a raw name (static version).
+    /// When the regex is empty, returns the raw name unchanged.
+    /// </summary>
+    private static string? ApplyNameCleanupStatic(string? rawName, CucmSettings settings)
     {
-        lock (_gate)
+        if (string.IsNullOrEmpty(rawName) || string.IsNullOrEmpty(settings.NameCleanupRegex))
+            return rawName;
+
+        try
         {
-            if (_entries.TryGetValue(number, out var entry) && !entry.Expired)
-                return entry.RawName;
-            _entries.Remove(number);
+            var cleaned = Regex.Replace(rawName, settings.NameCleanupRegex, settings.NameCleanupReplacement, RegexOptions.None);
+            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned.Trim();
         }
-        return null;
+        catch
+        {
+            return rawName;
+        }
     }
 
     public void Clear()
@@ -120,7 +135,7 @@ public sealed class CucmDirectoryCache
                 var first = colIndex.TryGetValue("firstname", out var fi) && fi < row.Count ? row[fi] : null;
                 var last = colIndex.TryGetValue("lastname", out var li) && li < row.Count ? row[li] : null;
                 rawValue = BuildName(first, last, null);
-                cleanedName = ApplyNameCleanup(rawValue, settings);
+                cleanedName = ApplyNameCleanupStatic(rawValue, settings);
                 if (!string.IsNullOrEmpty(cleanedName)) return (cleanedName, rawValue);
             }
             else if (colIndex.TryGetValue(f, out var idx) && idx < row.Count)
@@ -128,33 +143,13 @@ public sealed class CucmDirectoryCache
                 rawValue = row[idx];
                 if (!string.IsNullOrEmpty(rawValue))
                 {
-                    cleanedName = ApplyNameCleanup(rawValue, settings);
+                    cleanedName = ApplyNameCleanupStatic(rawValue, settings);
                     return (cleanedName, rawValue);
                 }
             }
         }
 
         return (null, null);
-    }
-
-    /// <summary>
-    /// Applies the configured name cleanup regex to the raw name.
-    /// When the regex is empty, returns the raw name unchanged.
-    /// </summary>
-    private static string? ApplyNameCleanup(string? rawName, CucmSettings settings)
-    {
-        if (string.IsNullOrEmpty(rawName) || string.IsNullOrEmpty(settings.NameCleanupRegex))
-            return rawName;
-
-        try
-        {
-            var cleaned = Regex.Replace(rawName, settings.NameCleanupRegex, settings.NameCleanupReplacement, RegexOptions.None);
-            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned.Trim();
-        }
-        catch
-        {
-            return rawName;
-        }
     }
 
     private static string? BuildName(string? first, string? last, string? nameFormat)

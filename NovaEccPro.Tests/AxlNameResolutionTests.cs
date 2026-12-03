@@ -273,6 +273,75 @@ public class AxlNameResolutionTests
         Assert.Equal("Sadeghi @ IT(400)", result.name);
     }
 
+    [Fact]
+    public async Task AxlNameCleanupRegex_RemovesSuffix()
+    {
+        // DN 400 with alertingname "Sadeghi @ IT(400)" and cleanup regex \\s*@.*$
+        // should return "Sadeghi" (raw name is "Sadeghi @ IT(400)").
+        var rows = new List<CucmAxlClient.AxlRow>
+        {
+            new(new List<string>
+            {
+                "400",
+                "Sadeghi @ IT(400)",
+                "Sadeghi @ IT(400)",
+                "IT extension 400",
+                "",
+                "",
+                "",
+                "",
+                ""
+            })
+        };
+
+        ConfigureAxlToReturn(rows);
+
+        var settings = CreateSettings(axlEnabled: true);
+        settings.NameFieldPriority = "AlertingName";
+        settings.NameCleanupRegex = @"\s*@.*$";
+        settings.NameCleanupReplacement = string.Empty;
+
+        var resolver = CreateResolver();
+        var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
+
+        Assert.Equal("Sadeghi", result.name);
+        Assert.Equal("Sadeghi @ IT(400)", result.rawName);
+    }
+
+    [Fact]
+    public async Task AxlNameCleanupRegex_EmptyRegex_NoCleanup()
+    {
+        // With no cleanup regex, the raw name is returned as-is.
+        var rows = new List<CucmAxlClient.AxlRow>
+        {
+            new(new List<string>
+            {
+                "400",
+                "Sadeghi @ IT(400)",
+                "Sadeghi @ IT(400)",
+                "IT extension 400",
+                "",
+                "",
+                "",
+                "",
+                ""
+            })
+        };
+
+        ConfigureAxlToReturn(rows);
+
+        var settings = CreateSettings(axlEnabled: true);
+        settings.NameFieldPriority = "AlertingName";
+        settings.NameCleanupRegex = string.Empty;
+        settings.NameCleanupReplacement = string.Empty;
+
+        var resolver = CreateResolver();
+        var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
+
+        Assert.Equal("Sadeghi @ IT(400)", result.name);
+        Assert.Equal("Sadeghi @ IT(400)", result.rawName);
+    }
+
     private void ConfigureAxlToReturn(IReadOnlyList<CucmAxlClient.AxlRow> rows)
     {
         _axlMock

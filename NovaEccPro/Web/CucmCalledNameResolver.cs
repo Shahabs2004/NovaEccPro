@@ -339,25 +339,8 @@ public sealed class CucmCalledNameResolver
         }
 
         // Apply name cleanup regex.
-        var cleanedName = ApplyNameCleanup(rawName, settings);
+        var cleanedName = _cache.ApplyNameCleanup(rawName, settings);
         return (cleanedName, rawName);
-    }
-
-    private static string? ApplyNameCleanup(string? rawName, CucmSettings settings)
-    {
-        if (string.IsNullOrEmpty(rawName) || string.IsNullOrEmpty(settings.NameCleanupRegex))
-            return rawName;
-
-        try
-        {
-            var cleaned = System.Text.RegularExpressions.Regex.Replace(
-                rawName, settings.NameCleanupRegex, settings.NameCleanupReplacement);
-            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned.Trim();
-        }
-        catch
-        {
-            return rawName;
-        }
     }
 
     private (string? cleaned, string? raw) ResolveAxlFallbackFromRows(IReadOnlyList<CucmAxlClient.AxlRow> rows, string number, CucmSettings settings)
@@ -374,17 +357,17 @@ public sealed class CucmCalledNameResolver
 
                 if (!string.IsNullOrEmpty(alertingName))
                 {
-                    var cleaned = ApplyNameCleanup(alertingName, settings);
+                    var cleaned = _cache.ApplyNameCleanup(alertingName, settings);
                     return (cleaned, alertingName);
                 }
                 if (!string.IsNullOrEmpty(display))
                 {
-                    var cleaned = ApplyNameCleanup(display, settings);
+                    var cleaned = _cache.ApplyNameCleanup(display, settings);
                     return (cleaned, display);
                 }
                 if (!string.IsNullOrEmpty(description))
                 {
-                    var cleaned = ApplyNameCleanup(description, settings);
+                    var cleaned = _cache.ApplyNameCleanup(description, settings);
                     return (cleaned, description);
                 }
             }

@@ -173,6 +173,8 @@ public sealed class SettingsDto
         var sourcePriority = string.IsNullOrWhiteSpace(c.SourcePriority) ? current.SourcePriority : c.SourcePriority;
         var nameFieldPriority = string.IsNullOrWhiteSpace(c.NameFieldPriority) ? current.NameFieldPriority : c.NameFieldPriority;
         var nameFormat = string.IsNullOrWhiteSpace(c.NameFormat) ? current.NameFormat : c.NameFormat;
+        var nameCleanupRegex = string.IsNullOrWhiteSpace(c.NameCleanupRegex) ? current.NameCleanupRegex : c.NameCleanupRegex;
+        var nameCleanupReplacement = string.IsNullOrWhiteSpace(c.NameCleanupReplacement) ? current.NameCleanupReplacement : c.NameCleanupReplacement;
 
         return new CucmSettings
         {
@@ -198,6 +200,8 @@ public sealed class SettingsDto
             SourcePriority = sourcePriority,
             NameFieldPriority = nameFieldPriority,
             NameFormat = nameFormat,
+            NameCleanupRegex = nameCleanupRegex,
+            NameCleanupReplacement = nameCleanupReplacement,
             CacheSeconds = Math.Clamp(c.CacheSeconds, 0, 86400),
             NegativeCacheSeconds = Math.Clamp(c.NegativeCacheSeconds, 0, 86400),
 
@@ -306,6 +310,10 @@ public sealed class SettingsDto
         public int CacheSeconds { get; set; } = 300;
         public int NegativeCacheSeconds { get; set; } = 60;
 
+        // Name cleanup
+        public string NameCleanupRegex { get; set; } = string.Empty;
+        public string NameCleanupReplacement { get; set; } = string.Empty;
+
         // DID mappings (newline-separated, e.g. "7132921400=400")
         public string DidMappings { get; set; } = string.Empty;
 
@@ -336,6 +344,8 @@ public sealed class SettingsDto
             SourcePriority = settings.SourcePriority,
             NameFieldPriority = settings.NameFieldPriority,
             NameFormat = settings.NameFormat,
+            NameCleanupRegex = settings.NameCleanupRegex,
+            NameCleanupReplacement = settings.NameCleanupReplacement,
             CacheSeconds = settings.CacheSeconds,
             NegativeCacheSeconds = settings.NegativeCacheSeconds,
 
