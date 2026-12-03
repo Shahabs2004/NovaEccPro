@@ -7,6 +7,8 @@ public sealed record RequestRecord(
     string CalledNumber,
     string? TransformedCalledNumber,
     string? Name,
+    string? CalledName,
+    string? CalledNameSource,
     string Decision,
     string Action,
     string? Rule,
@@ -100,6 +102,29 @@ public sealed class RequestLog
             _total = _found = _cacheHits = _errors = _healthChecks = 0;
             _sumMs = _lastMs = 0;
             _lastHealthCheckUtc = null;
+        }
+    }
+
+    internal void SetCalledName(long recordId, string calledName, string source)
+    {
+        lock (_gate)
+        {
+            var node = _items.First;
+            while (node is not null)
+            {
+                if (node.Value.Id == recordId)
+                {
+                    _items.Remove(node);
+                    var updated = node.Value with
+                    {
+                        CalledName = calledName,
+                        CalledNameSource = source
+                    };
+                    _items.AddFirst(updated);
+                    return;
+                }
+                node = node.Next;
+            }
         }
     }
 }

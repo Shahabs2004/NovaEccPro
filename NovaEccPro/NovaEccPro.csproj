@@ -20,6 +20,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="NovaEccPro.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Self-hosted Kestrel app: ship the dashboard next to the executable. -->
     <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

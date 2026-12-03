@@ -107,6 +107,12 @@ internal static class Program
         builder.Services.AddSingleton<RequestLog>();
         builder.Services.AddSingleton<CallRuleStore>();
         builder.Services.AddSingleton<EccHandler>();
+        builder.Services.AddSingleton<CucmAxlClient>();
+        builder.Services.AddSingleton<CucmUdsClient>();
+        builder.Services.AddSingleton<CucmDirectoryCache>();
+        builder.Services.AddSingleton<CucmCalledNameResolver>();
+        builder.Services.AddSingleton<CalledNameResolutionQueue>();
+        builder.Services.AddHostedService<CucmBackgroundService>();
         builder.Services.AddMemoryCache();
 
         var app = builder.Build();

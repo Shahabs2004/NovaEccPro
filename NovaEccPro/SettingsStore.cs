@@ -22,7 +22,7 @@ public sealed class SettingsStore
     private readonly object _gate = new();
     private AppSettings _current;
 
-    private SettingsStore(AppSettings settings) => _current = settings;
+    internal SettingsStore(AppSettings settings) => _current = settings;
 
     public AppSettings Current
     {

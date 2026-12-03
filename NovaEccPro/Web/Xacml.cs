@@ -99,7 +99,7 @@ public static class Xacml
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    internal static string Escape(string value) => value
+    public static string Escape(string value) => value
         .Replace("&", "&amp;", StringComparison.Ordinal)
         .Replace("<", "&lt;", StringComparison.Ordinal)
         .Replace(">", "&gt;", StringComparison.Ordinal)

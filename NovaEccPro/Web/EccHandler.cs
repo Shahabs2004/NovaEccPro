@@ -41,6 +41,8 @@ public sealed class EccHandler
         CallRuleStore rules,
         IMemoryCache cache,
         RequestLog log,
+        CucmCalledNameResolver calledNameResolver,
+        CalledNameResolutionQueue resolutionQueue,
         ILogger<EccHandler> logger)
     {
         _settings = settings;
@@ -48,8 +50,13 @@ public sealed class EccHandler
         _rules = rules;
         _cache = cache;
         _log = log;
+        _calledNameResolver = calledNameResolver;
+        _resolutionQueue = resolutionQueue;
         _logger = logger;
     }
+
+    private readonly CucmCalledNameResolver _calledNameResolver;
+    private readonly CalledNameResolutionQueue _resolutionQueue;
 
     /// <summary>Drops every cached name (used after imports, edits or settings changes).</summary>
     public static void InvalidateCache() => Interlocked.Increment(ref _cacheGeneration);
@@ -185,7 +192,7 @@ public sealed class EccHandler
             {
                 await WriteTextAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized");
                 Record(context, stopwatch, "-", "-", "-", null, "Deny", "reject", null, false,
-                    StatusCodes.Status401Unauthorized, "Invalid or missing X-Api-Key header.", remote, "", "");
+                    StatusCodes.Status401Unauthorized, "Invalid or missing X-Api-Key header.", remote, "", "", "", "");
                 return;
             }
         }
@@ -194,7 +201,7 @@ public sealed class EccHandler
         {
             await WriteTextAsync(context, StatusCodes.Status403Forbidden, "Forbidden");
             Record(context, stopwatch, "-", "-", "-", null, "Deny", "reject", null, false,
-                StatusCodes.Status403Forbidden, $"Address {remote} is not in the allow list.", remote, "", "");
+                StatusCodes.Status403Forbidden, $"Address {remote} is not in the allow list.", remote, "", "", "", "");
             return;
         }
 
@@ -249,7 +256,7 @@ public sealed class EccHandler
                 body.Length > 200 ? body[..200] : body);
             await WriteTextAsync(context, StatusCodes.Status400BadRequest, "Invalid XACML payload");
             Record(context, stopwatch, "-", "-", "-", null, "Permit", "none", null, false,
-                StatusCodes.Status400BadRequest, "Request body is not valid XML.", remote, Limit(body), "");
+                StatusCodes.Status400BadRequest, "Request body is not valid XML.", remote, Limit(body), "", "", "");
             return;
         }
 
@@ -266,7 +273,7 @@ public sealed class EccHandler
             var continueXml = Xacml.Build("Permit", new CallDirective());
             await WriteXmlAsync(context, continueXml);
             Record(context, stopwatch, "-", call.RawCalled, call.Called, null, "Permit", "continue", null, false, StatusCodes.Status200OK,
-                "No calling number attribute found in the request.", remote, Limit(body), continueXml);
+                "No calling number attribute found in the request.", remote, Limit(body), continueXml, call.Called, call.RawCalled);
             return;
         }
 
@@ -282,7 +289,11 @@ public sealed class EccHandler
         }
 
         Record(context, stopwatch, call.RawCaller, call.RawCalled, call.Called, result.Name, result.Decision, result.Action, result.RuleName,
-            result.FromCache, StatusCodes.Status200OK, result.Error, remote, Limit(body), result.ResponseXml);
+            result.FromCache, StatusCodes.Status200OK, result.Error, remote, Limit(body), result.ResponseXml,
+            call.Called, call.RawCalled);
+
+        // Resolve the called name after the response is sent, outside the request pipeline.
+        EnqueueCalledNameResolution(call.Called, call.RawCalled);
     }
 
     private void Record(
@@ -300,15 +311,19 @@ public sealed class EccHandler
         string? error,
         string remote,
         string requestXml,
-        string responseXml)
+        string responseXml,
+        string? calledNumberForResolution,
+        string? rawCalledForResolution)
     {
-        _log.Add(new RequestRecord(
+        var record = new RequestRecord(
             0,
             DateTimeOffset.UtcNow,
             caller,
             called,
             transformedCalled,
             name,
+            null, // CalledName - resolved after response is sent
+            null, // CalledNameSource
             decision,
             action,
             rule,
@@ -318,7 +333,24 @@ public sealed class EccHandler
             statusCode,
             string.IsNullOrWhiteSpace(error) ? null : error,
             requestXml,
-            responseXml));
+            responseXml);
+
+        var added = _log.Add(record);
+
+        // Enqueue called name resolution (runs after response is sent).
+        if (!string.IsNullOrWhiteSpace(calledNumberForResolution))
+        {
+            var cucmSettings = _settings.Current.Cucm;
+            if (cucmSettings.AxlEnabled || cucmSettings.UdsEnabled || !string.IsNullOrEmpty(cucmSettings.DidMappings))
+            {
+                _resolutionQueue.Enqueue(added.Id, transformedCalled, calledNumberForResolution, cucmSettings);
+            }
+        }
+    }
+
+    private void EnqueueCalledNameResolution(string? calledNumber, string? rawCalled)
+    {
+        // Already enqueued in Record; this is a no-op guard.
     }
 
     private static async Task WriteXmlAsync(HttpContext context, string xml)

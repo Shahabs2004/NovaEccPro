@@ -401,6 +401,97 @@ public static class ApiEndpoints
             return Results.Ok(new { ok, message });
         });
 
+        app.MapGet("/api/cucm/resolve", async (HttpRequest request, CancellationToken cancellationToken) =>
+        {
+            var number = request.Query["number"].ToString();
+            var settings = store.Current.Cucm;
+
+            if (string.IsNullOrWhiteSpace(number))
+                return Results.BadRequest(new { ok = false, message = "Enter a number to resolve." });
+
+            var resolver = app.Services.GetRequiredService<CucmCalledNameResolver>();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = await resolver.ResolveAsync(settings, null, number, cancellationToken);
+            sw.Stop();
+
+            return Results.Ok(new
+            {
+                ok = true,
+                normalized = result.normalizedNumber,
+                source = result.source,
+                matchedField = result.matchedField,
+                name = result.DisplayName,
+                found = !string.IsNullOrEmpty(result.name),
+                elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1)
+            });
+        });
+
+        app.MapPost("/api/cucm/axl/test", async (SettingsDto.CucmDto dto, CancellationToken cancellationToken) =>
+        {
+            var settings = new CucmSettings
+            {
+                AxlEnabled = true,
+                AxlHost = dto.AxlHost?.Trim() ?? string.Empty,
+                AxlPort = dto.AxlPort,
+                AxlVersion = dto.AxlVersion?.Trim() ?? string.Empty,
+                AxlUser = dto.AxlUser?.Trim() ?? string.Empty,
+                AxlPassword = dto.AxlPasswordSet ? dto.AxlPassword : store.Current.Cucm.AxlPassword,
+                AxlTimeoutSeconds = Math.Clamp(dto.AxlTimeoutSeconds, 1, 120),
+                AxlQuery = dto.AxlQuery?.Trim() ?? string.Empty,
+                TlsValidateCertificates = dto.TlsValidateCertificates,
+                TlsTrustedThumbprint = dto.TlsTrustedThumbprint?.Trim() ?? string.Empty
+            };
+
+            var client = app.Services.GetRequiredService<CucmAxlClient>();
+            var rows = await client.QueryAsync(settings, cancellationToken);
+
+            if (rows is null)
+                return Results.Ok(new { ok = false, message = "AXL query failed or returned no rows. Check the CUCM error log." });
+
+            return Results.Ok(new { ok = true, rows = rows.Count, message = $"AXL query returned {rows.Count} rows." });
+        });
+
+        app.MapPost("/api/cucm/axl/refresh", async (CancellationToken cancellationToken) =>
+        {
+            var settings = store.Current.Cucm;
+            if (!settings.AxlEnabled || string.IsNullOrWhiteSpace(settings.AxlHost))
+                return Results.Ok(new { ok = false, message = "AXL is not enabled or host is not configured." });
+
+            var client = app.Services.GetRequiredService<CucmAxlClient>();
+            var cache = app.Services.GetRequiredService<CucmDirectoryCache>();
+            var rows = await client.QueryAsync(settings, cancellationToken);
+
+            if (rows is not null && rows.Count > 0)
+            {
+                cache.LoadFromAxl(rows, settings);
+                return Results.Ok(new { ok = true, rows = rows.Count, message = $"Loaded {rows.Count} rows into the directory cache." });
+            }
+
+            return Results.Ok(new { ok = true, rows = 0, message = "AXL refresh completed (no rows returned)." });
+        });
+
+        app.MapPost("/api/cucm/uds/test", async (SettingsDto.CucmDto dto, CancellationToken cancellationToken) =>
+        {
+            var settings = new CucmSettings
+            {
+                UdsEnabled = true,
+                UdsHost = dto.UdsHost?.Trim() ?? string.Empty,
+                UdsUser = dto.UdsUser?.Trim() ?? string.Empty,
+                UdsPassword = dto.UdsPasswordSet ? dto.UdsPassword : store.Current.Cucm.UdsPassword,
+                UdsTimeoutSeconds = Math.Clamp(dto.UdsTimeoutSeconds, 1, 120),
+                TlsValidateCertificates = dto.TlsValidateCertificates,
+                TlsTrustedThumbprint = dto.TlsTrustedThumbprint?.Trim() ?? string.Empty
+            };
+
+            var client = app.Services.GetRequiredService<CucmUdsClient>();
+            var result = await client.ResolveAsync(settings, "0000000000", cancellationToken);
+
+            if (result is null)
+                return Results.Ok(new { ok = true, message = "UDS connection succeeded (no matching user for test number)." });
+
+            return Results.Ok(new { ok = true, message = $"UDS test succeeded. Found: {result}" });
+        });
+
         app.MapGet("/api/service", async () =>
         {
             var info = await ServiceManager.GetStatusAsync();

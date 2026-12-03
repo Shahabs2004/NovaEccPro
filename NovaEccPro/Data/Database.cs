@@ -13,7 +13,7 @@ public sealed record ContactEntry(int Id, string CallerNumber, string PhoneName,
 
 public sealed record ContactPage(IReadOnlyList<ContactEntry> Items, int Total, int Page, int PageSize, string? Message);
 
-public sealed class Database
+public class Database
 {
     private const string CreateSchemaSql = """
         IF OBJECT_ID(N'dbo.PhoneBook', N'U') IS NULL
@@ -311,7 +311,7 @@ public sealed class Database
     }
 
     /// <summary>Resolves a display name for a calling number using the configured statement.</summary>
-    public async Task<string?> LookupAsync(string number, CancellationToken cancellationToken = default)
+    public virtual async Task<string?> LookupAsync(string number, CancellationToken cancellationToken = default)
     {
         var settings = _settings.Current;
         var query = settings.Lookup.Query;
