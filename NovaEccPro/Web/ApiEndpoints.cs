@@ -444,12 +444,10 @@ public static class ApiEndpoints
             };
 
             var client = app.Services.GetRequiredService<CucmAxlClient>();
-            var rows = await client.QueryAsync(settings, cancellationToken);
+            var result = await client.TestAsync(settings, cancellationToken);
 
-            if (rows is null)
-                return Results.Ok(new { ok = false, message = "AXL query failed or returned no rows. Check the CUCM error log." });
-
-            return Results.Ok(new { ok = true, rows = rows.Count, message = $"AXL query returned {rows.Count} rows." });
+            // The message carries the HTTP status and, on failure, the CUCM faultstring.
+            return Results.Ok(new { ok = result.Ok, message = result.Message });
         });
 
         app.MapPost("/api/cucm/axl/refresh", async (CancellationToken cancellationToken) =>
