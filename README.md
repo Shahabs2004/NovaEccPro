@@ -81,9 +81,9 @@ It targets .NET 8 (`net8.0-windows`) because it uses Windows DPAPI and the Windo
 - Service tab: install/uninstall/start/stop/status with elevation.
 
 ### Security & deployment
-- ECC API key (`X-Api-Key`), dashboard token, CUCM address allow list (`10.7.7.*` supported).
+- ECC API key (`X-Api-Key`), dashboard token, CUCM address allow list (wildcards supported).
 - Dashboard password (salted PBKDF2 hash, never plain text) is set from SQL & Settings; a fresh
-  install uses the built-in default `P@ssw0rd` until it is changed.
+  install starts with a built-in default and must be changed before the dashboard is exposed.
 - Registration lock: code is validated against all local IPs; app binds to the matching adapter,
   otherwise localhost only.
 - SQL password stored with Windows DPAPI (machine scope), never plain text.
@@ -210,6 +210,93 @@ Logs: `%ProgramData%\NovaEccPro\logs\app-YYYYMMDD.log` (kept 30 days).
 
 Pre-built self-contained releases are published via GitHub Actions on every version tag
 (`v*`). Download the latest `NovaEccPro-<version>-win-x64.zip`, extract, and run `NovaEccPro.exe`.
+
+## Developer notes
+
+### Build and test
+
+```bash
+dotnet build NovaEccPro/NovaEccPro.csproj -c Release
+dotnet test NovaEccPro.Tests -c Release
+```
+
+CI (`.github/workflows/ci.yml`) runs both on every `feature/**` push and on pull requests to
+`main`. `release.yml` publishes tagged releases and reads `NovaEccPro/version.txt`.
+
+### AXL
+
+- `POST https://{host}:{port}/axl/` with `SOAPAction: CUCM:DB ver={AxlVersion} executeSQLQuery`.
+- Envelope namespace is built from `AxlVersion` (`http://www.cisco.com/AXL/API/{version}`);
+  an empty version falls back to `15.0`.
+- Only a single `SELECT` is accepted, and any query containing `;` is refused before sending.
+- The parser maps results by element name, so `CucmSettings.AxlDefaultQuery` must return the
+  columns `dnorpattern, alertingname, alertingnameascii, description, display, displayascii,
+  label, firstname, lastname`.
+- `TestAsync` returns the HTTP status and, on failure, the CUCM `faultstring`.
+- AXL is only called by the background refresh, the Refresh button and the Test button. The lookup
+  path reads `CucmDirectoryCache` only.
+
+### Directory snapshot
+
+- `CucmDirectoryCache.LoadFromAxl` builds a new dictionary and swaps it under the cache lock, so a
+  refresh never leaves the directory empty, and a refresh that returns no rows keeps the old one.
+- Shared lines resolve deterministically: rows that produce a name come first, then last name,
+  first name, display name and alerting name decide.
+- Settings saves call `Clear()` and signal `CucmRefreshSignal`, which wakes the background service
+  before its interval elapses.
+
+### Name resolution
+
+- Source priority default: `PhoneBook,Axl,Uds`. Name field priority default:
+  `FirstLast,AlertingName,Display,Description`.
+- `FirstLast` requires both names; otherwise the next field is used.
+- On the CUCM request path (`EccHandler.ResolveNameAsync`) only the PhoneBook memory cache, the
+  PhoneBook SQL lookup and (when `SendCalledNameToPhone` is on) cached AXL/UDS names are used.
+- Missing caller and called names are queued in `CalledNameResolutionQueue` (bounded at 500) and
+  written back onto the `RequestRecord` when resolved.
+- `RequestLog.SetCalledName` and `SetCallerName` replace `LinkedListNode.Value`, so a late name
+  never reorders the dashboard.
+- A DID mapping result reports the source that actually answered, not the mapping mechanism.
+
+### UDS
+
+- `GET https://{host}:{port}/cucm-uds/users?number={url-encoded}`; JSON is parsed first, XML as a
+  fallback.
+- Both the requested number and each user's `phoneNumber`/`homeNumber`/`mobileNumber` are
+  normalized with `PhoneNormalizer.NormalizeCandidates` before comparing.
+- Only a single exact match is accepted; ambiguous results return nothing.
+- `TestAsync` reports the HTTP status, the connection error or the matched user.
+
+### TLS
+
+`TlsValidation.CreateCallback(validate, thumbprint)` is shared by both clients. A configured
+thumbprint pins the certificate: it is accepted even when self-signed, and any other certificate is
+rejected. Without a thumbprint, normal chain validation applies.
+
+### CIXML
+
+`CallDirective.ToCixml` escapes every inserted value (names, numbers, destination, reason,
+announcement/greeting ids) and then escapes the whole CIXML, because `Xacml.Build` writes it as
+escaped text inside `AttributeValue`. Both passes are required; the tests parse the response, parse
+that text as XML and compare the original value.
+
+### Database
+
+`Database.LookupAsync` returns `(Name, Error)`; configuration and SQL/connection failures are
+returned in the tuple and shown on the record, never thrown at the caller.
+
+### Tests
+
+- `NovaEccPro.Tests` covers normalization, DID mapping, AXL request shape and parsing, AXL/UDS name
+  resolution, snapshot refresh rules, request-path isolation, CIXML round trips, request log
+  ordering, settings compatibility and database error handling.
+- Moq 4.20.70; `AxlRequestTests` and `CucmDefectsTests` inject a fake `HttpMessageHandler` through
+  the internal client constructors, so no test touches a real CUCM.
+- Tests never read the installed `settings.json` and never contact SQL Server.
+
+### Branch rule
+
+Work on `feature/caller-called-names`; never commit to `main`.
 
 ## License
 
