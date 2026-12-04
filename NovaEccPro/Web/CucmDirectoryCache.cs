@@ -16,16 +16,7 @@ public sealed class CucmDirectoryCache
 
     public CucmDirectoryCache(ILogger<CucmDirectoryCache> logger) => _logger = logger;
 
-    public string? Get(string number)
-    {
-        lock (_gate)
-        {
-            if (_entries.TryGetValue(number, out var entry) && !entry.Expired)
-                return entry.Name;
-            _entries.Remove(number);
-        }
-        return null;
-    }
+    public string? Get(string number) => TryGet(number, out var name, out _) ? name : null;
 
     public bool TryGet(string number, out string? name, out string? source)
     {
@@ -72,32 +63,6 @@ public sealed class CucmDirectoryCache
         return null;
     }
 
-    /// <summary>
-    /// Applies the configured name cleanup regex to a raw name.
-    /// When the regex is empty, returns the raw name unchanged.
-    /// </summary>
-    public string? ApplyNameCleanup(string? rawName, CucmSettings settings) => ApplyNameCleanupStatic(rawName, settings);
-
-    /// <summary>
-    /// Applies the configured name cleanup regex to a raw name (static version).
-    /// When the regex is empty, returns the raw name unchanged.
-    /// </summary>
-    private static string? ApplyNameCleanupStatic(string? rawName, CucmSettings settings)
-    {
-        if (string.IsNullOrEmpty(rawName) || string.IsNullOrEmpty(settings.NameCleanupRegex))
-            return rawName;
-
-        try
-        {
-            var cleaned = Regex.Replace(rawName, settings.NameCleanupRegex, settings.NameCleanupReplacement, RegexOptions.None);
-            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned.Trim();
-        }
-        catch
-        {
-            return rawName;
-        }
-    }
-
     public void Clear()
     {
         lock (_gate) _entries.Clear();
@@ -107,22 +72,24 @@ public sealed class CucmDirectoryCache
     {
         if (rows.Count == 0 || string.IsNullOrWhiteSpace(settings.NameFieldPriority)) return;
 
-        var nameFields = ParseNameFieldPriority(settings.NameFieldPriority);
-
         foreach (var row in rows)
         {
             var number = NormalizeForCache(row[0]);
             if (string.IsNullOrEmpty(number)) continue;
 
-            var (name, rawName) = ResolveNameFromRow(row, nameFields, settings);
-            Set(number, name, rawName, "Axl", settings.CacheSeconds, settings.NegativeCacheSeconds);
+            var (name, rawName) = NameFromRow(row, settings);
+            Set(number, name, "Axl", rawName, settings.CacheSeconds, settings.NegativeCacheSeconds);
         }
     }
 
-    private static string NormalizeForCache(string value) => value?.Trim() ?? string.Empty;
-
-    private static (string? name, string? rawName) ResolveNameFromRow(CucmAxlClient.AxlRow row, IReadOnlyList<string> nameFields, CucmSettings settings)
+    /// <summary>
+    /// Picks the name for one AXL row using the configured NameFieldPriority, NameFormat
+    /// and NameCleanupRegex. Returns the cleaned name and the raw (pre-cleanup) name.
+    /// </summary>
+    public static (string? Name, string? RawName) NameFromRow(CucmAxlClient.AxlRow row, CucmSettings settings)
     {
+        // Column order of the AXL query: dnorpattern, alertingname, alertingnameascii,
+        // description, display, displayascii, label, firstname, lastname.
         var colIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
             ["dnorpattern"] = 0,
@@ -136,55 +103,69 @@ public sealed class CucmDirectoryCache
             ["lastname"] = 8
         };
 
-        foreach (var field in nameFields)
+        foreach (var field in ParseNameFieldPriority(settings.NameFieldPriority))
         {
-            var f = field.Trim();
-            if (string.IsNullOrEmpty(f)) continue;
+            string? rawValue;
 
-            string? rawValue = null;
-            string? cleanedName = null;
-
-            if (f.Equals("FirstLast", StringComparison.OrdinalIgnoreCase))
+            if (field.Equals("FirstLast", StringComparison.OrdinalIgnoreCase))
             {
-                var first = colIndex.TryGetValue("firstname", out var fi) && fi < row.Count ? row[fi] : null;
-                var last = colIndex.TryGetValue("lastname", out var li) && li < row.Count ? row[li] : null;
+                var first = colIndex.TryGetValue("firstname", out var fi) ? RowValue(row, fi) : null;
+                var last = colIndex.TryGetValue("lastname", out var li) ? RowValue(row, li) : null;
                 rawValue = BuildName(first, last, settings.NameFormat);
-                cleanedName = ApplyNameCleanupStatic(rawValue, settings);
-                if (!string.IsNullOrEmpty(cleanedName)) return (cleanedName, rawValue);
             }
-            else if (colIndex.TryGetValue(f, out var idx) && idx < row.Count)
+            else
             {
-                rawValue = row[idx];
-                if (!string.IsNullOrEmpty(rawValue))
-                {
-                    cleanedName = ApplyNameCleanupStatic(rawValue, settings);
-                    return (cleanedName, rawValue);
-                }
+                rawValue = colIndex.TryGetValue(field, out var idx) ? RowValue(row, idx) : null;
             }
+
+            if (string.IsNullOrEmpty(rawValue)) continue;
+
+            var cleaned = ApplyNameCleanup(rawValue, settings);
+            if (!string.IsNullOrEmpty(cleaned)) return (cleaned, rawValue);
         }
 
         return (null, null);
     }
+
+    private static string NormalizeForCache(string? value) => value?.Trim() ?? string.Empty;
+
+    private static string? RowValue(CucmAxlClient.AxlRow row, int index) =>
+        index < row.Count ? row[index] : null;
 
     private static string? BuildName(string? first, string? last, string? nameFormat)
     {
         var firstT = first?.Trim();
         var lastT = last?.Trim();
 
-        if (string.IsNullOrEmpty(firstT) && string.IsNullOrEmpty(lastT)) return null;
+        // FirstLast needs both parts; with only one the next configured field is used.
+        if (string.IsNullOrEmpty(firstT) || string.IsNullOrEmpty(lastT)) return null;
 
-        if (!string.IsNullOrWhiteSpace(nameFormat))
+        if (string.IsNullOrWhiteSpace(nameFormat))
+            return $"{firstT} {lastT}";
+
+        return nameFormat
+            .Replace("{FirstName}", firstT, StringComparison.Ordinal)
+            .Replace("{LastName}", lastT, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Applies the configured name cleanup regex to a raw name.
+    /// When the regex is empty, returns the raw name unchanged.
+    /// </summary>
+    private static string? ApplyNameCleanup(string? rawName, CucmSettings settings)
+    {
+        if (string.IsNullOrEmpty(rawName) || string.IsNullOrEmpty(settings.NameCleanupRegex))
+            return rawName;
+
+        try
         {
-            var format = nameFormat;
-            var result = format
-                .Replace("{FirstName}", firstT ?? string.Empty, StringComparison.Ordinal)
-                .Replace("{LastName}", lastT ?? string.Empty, StringComparison.Ordinal);
-
-            if (!result.Contains("{FirstName}") && !result.Contains("{LastName}"))
-                return result;
+            var cleaned = Regex.Replace(rawName, settings.NameCleanupRegex, settings.NameCleanupReplacement, RegexOptions.None);
+            return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned.Trim();
         }
-
-        return string.Join(" ", new[] { firstT, lastT }.Where(s => !string.IsNullOrEmpty(s)));
+        catch
+        {
+            return rawName;
+        }
     }
 
     private static IReadOnlyList<string> ParseNameFieldPriority(string priority)
@@ -210,9 +191,13 @@ public sealed class CucmDirectoryCache
             Name = name;
             RawName = rawName;
             Source = source;
-            var lifetime = (!string.IsNullOrEmpty(name) ? cacheSeconds : negativeCacheSeconds) > 0
-                ? (cacheSeconds > 0 ? cacheSeconds : 300)
-                : (negativeCacheSeconds > 0 ? negativeCacheSeconds : 60);
+
+            // Resolved names live for CacheSeconds, misses for NegativeCacheSeconds; a
+            // non-positive setting falls back to that entry kind's default.
+            var lifetime = string.IsNullOrEmpty(name)
+                ? (negativeCacheSeconds > 0 ? negativeCacheSeconds : 60)
+                : (cacheSeconds > 0 ? cacheSeconds : 300);
+
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(lifetime);
         }
     }
