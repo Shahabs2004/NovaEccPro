@@ -145,25 +145,55 @@ public sealed class EccHandler
             "Permit", "continue", rule?.Name, null, name, fromCache, error, Xacml.Build("Permit", cont));
     }
 
+    /// <summary>
+    /// Resolves the caller name for a CUCM request. This path reads only in-memory caches and the
+    /// PhoneBook SQL lookup: AXL and UDS are never called while CUCM waits. Cached AXL/UDS names
+    /// are used only when the admin opted in, and follow the configured source priority.
+    /// </summary>
     public async Task<(string? Name, bool FromCache, string? Error)> ResolveNameAsync(
         string number,
         CancellationToken cancellationToken)
     {
         number = PhoneNormalizer.Normalize(number);
         var settings = _settings.Current;
+        var cucm = settings.Cucm;
+        string? lookupError = null;
 
-        // Try CUCM directory sources first (AXL/UDS/PhoneBook) if configured.
-        if (settings.Cucm.AxlEnabled || settings.Cucm.UdsEnabled || !string.IsNullOrEmpty(settings.Cucm.DidMappings))
+        foreach (var source in RequestPathSources(cucm))
         {
-            var cucmResult = await _calledNameResolver.ResolveAsync(
-                settings.Cucm, null, number, cancellationToken);
-            if (!string.IsNullOrEmpty(cucmResult.name))
+            if (source.Equals("PhoneBook", StringComparison.OrdinalIgnoreCase))
             {
-                return (cucmResult.name, false, null);
+                var (name, fromCache, error) = await LookupPhoneBookAsync(number, cancellationToken);
+                if (!string.IsNullOrEmpty(name)) return (name, fromCache, null);
+                lookupError ??= error;
+
+                // A DID maps to an extension; that extension is still looked up in the PhoneBook.
+                var mapped = _calledNameResolver.ResolveDidMapping(cucm, number);
+                if (!string.IsNullOrEmpty(mapped))
+                {
+                    var (mappedName, mappedFromCache, mappedError) = await LookupPhoneBookAsync(mapped, cancellationToken);
+                    if (!string.IsNullOrEmpty(mappedName)) return (mappedName, mappedFromCache, null);
+                    lookupError ??= mappedError;
+                }
+            }
+            else if (cucm.SendCalledNameToPhone &&
+                     _calledNameResolver.TryGetCached(cucm, number, source, out var cachedName))
+            {
+                // AXL/UDS names are sent only from cache, and only when the admin opted in.
+                return (cachedName, true, null);
             }
         }
 
-        // Fall back to PhoneBook (SQL).
+        return (null, false, lookupError);
+    }
+
+    /// <summary>PhoneBook name from the memory cache, then SQL. Never calls CUCM services.</summary>
+    private async Task<(string? Name, bool FromCache, string? Error)> LookupPhoneBookAsync(
+        string number,
+        CancellationToken cancellationToken)
+    {
+        var settings = _settings.Current;
+
         if (settings.Lookup.CacheSeconds > 0 &&
             _cache.TryGetValue(CacheKey(number), out CachedName? cached) && cached is not null)
         {
@@ -195,6 +225,12 @@ public sealed class EccHandler
             _logger.LogError(ex, "Lookup failed for caller {Caller}", number);
             return (null, false, ex.Message);
         }
+    }
+
+    private static IReadOnlyList<string> RequestPathSources(CucmSettings cucm)
+    {
+        var sources = CucmCalledNameResolver.ParseSourcePriority(cucm.SourcePriority);
+        return sources.Count == 0 ? new[] { "PhoneBook" } : sources;
     }
 
     public async Task HandleAsync(HttpContext context)
@@ -310,8 +346,6 @@ public sealed class EccHandler
             result.FromCache, StatusCodes.Status200OK, result.Error, remote, Limit(body), result.ResponseXml,
             call.Called, call.RawCalled);
 
-        // Resolve the called name after the response is sent, outside the request pipeline.
-        EnqueueCalledNameResolution(call.Called, call.RawCalled);
     }
 
     private void Record(
@@ -355,20 +389,18 @@ public sealed class EccHandler
 
         var added = _log.Add(record);
 
-        // Enqueue called name resolution (runs after response is sent).
-        if (!string.IsNullOrWhiteSpace(calledNumberForResolution))
-        {
-            var cucmSettings = _settings.Current.Cucm;
-            if (cucmSettings.AxlEnabled || cucmSettings.UdsEnabled || !string.IsNullOrEmpty(cucmSettings.DidMappings))
-            {
-                _resolutionQueue.Enqueue(added.Id, transformedCalled, calledNumberForResolution, cucmSettings);
-            }
-        }
-    }
+        // Names the request path could not answer are resolved in the background, after the
+        // response is sent, and written back to this record.
+        var cucmSettings = _settings.Current.Cucm;
+        var cucmConfigured = cucmSettings.AxlEnabled || cucmSettings.UdsEnabled ||
+                             !string.IsNullOrEmpty(cucmSettings.DidMappings);
 
-    private void EnqueueCalledNameResolution(string? calledNumber, string? rawCalled)
-    {
-        // Already enqueued in Record; this is a no-op guard.
+        if (cucmConfigured && !string.IsNullOrWhiteSpace(calledNumberForResolution))
+            _resolutionQueue.Enqueue(added.Id, transformedCalled, calledNumberForResolution, cucmSettings);
+
+        if ((cucmSettings.AxlEnabled || cucmSettings.UdsEnabled) &&
+            string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(caller))
+            _resolutionQueue.EnqueueCaller(added.Id, PhoneNormalizer.Normalize(caller), cucmSettings);
     }
 
     private static async Task WriteXmlAsync(HttpContext context, string xml)

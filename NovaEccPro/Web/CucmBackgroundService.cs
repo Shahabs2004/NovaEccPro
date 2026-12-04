@@ -100,10 +100,17 @@ public sealed class CucmBackgroundService : BackgroundService
     }
 }
 
+/// <summary>Which name on the request record a background resolution updates.</summary>
+public enum RequestNameTarget
+{
+    Caller,
+    Called
+}
+
 /// <summary>
-/// Bounded queue for called-name resolution work. After the CUCM response is sent, the
-/// caller enqueues (recordId, number, settingsSnapshot) and this service resolves the name
-/// and updates the record inside RequestLog's lock.
+/// Bounded queue for name resolution work. After the CUCM response is sent, the caller enqueues
+/// (recordId, number, settingsSnapshot) and this service resolves the name and updates the
+/// record inside RequestLog's lock.
 /// </summary>
 public sealed class CalledNameResolutionQueue
 {
@@ -123,11 +130,18 @@ public sealed class CalledNameResolutionQueue
     /// Enqueues a called-name resolution. Returns false when the queue is full.
     /// </summary>
     public bool Enqueue(long recordId, string? transformedCalledNumber, string? calledNumber, CucmSettings settings)
+        => Enqueue(new ResolutionWorkItem(recordId, RequestNameTarget.Called, transformedCalledNumber, calledNumber, settings));
+
+    /// <summary>Enqueues a caller-name resolution; the result updates the record's caller name.</summary>
+    public bool EnqueueCaller(long recordId, string? callerNumber, CucmSettings settings)
+        => Enqueue(new ResolutionWorkItem(recordId, RequestNameTarget.Caller, null, callerNumber, settings));
+
+    private bool Enqueue(ResolutionWorkItem item)
     {
         lock (_gate)
         {
             if (_queue.Count >= MaxQueueSize) return false;
-            _queue.Enqueue(new ResolutionWorkItem(recordId, transformedCalledNumber, calledNumber, settings));
+            _queue.Enqueue(item);
             return true;
         }
     }
@@ -154,7 +168,10 @@ public sealed class CalledNameResolutionQueue
 
             // Update the record inside RequestLog's lock.
             var requestLog = _services.GetRequiredService<RequestLog>();
-            requestLog.SetCalledName(item.RecordId, result.DisplayName, result.source);
+            if (item.Target == RequestNameTarget.Caller)
+                requestLog.SetCallerName(item.RecordId, result.name);
+            else
+                requestLog.SetCalledName(item.RecordId, result.DisplayName, result.source);
         }
         catch (Exception ex)
         {
@@ -164,6 +181,7 @@ public sealed class CalledNameResolutionQueue
 
     private sealed record ResolutionWorkItem(
         long RecordId,
+        RequestNameTarget Target,
         string? TransformedCalledNumber,
         string? CalledNumber,
         CucmSettings Settings);

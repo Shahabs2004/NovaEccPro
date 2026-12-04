@@ -105,6 +105,24 @@ public sealed class RequestLog
         }
     }
 
+    /// <summary>Writes a caller name resolved after the response, leaving the record in place.</summary>
+    internal void SetCallerName(long recordId, string? callerName)
+    {
+        lock (_gate)
+        {
+            var node = _items.First;
+            while (node is not null)
+            {
+                if (node.Value.Id == recordId)
+                {
+                    node.Value = node.Value with { Name = callerName };
+                    return;
+                }
+                node = node.Next;
+            }
+        }
+    }
+
     internal void SetCalledName(long recordId, string calledName, string source)
     {
         lock (_gate)

@@ -269,6 +269,29 @@ public sealed class CucmCalledNameResolver
     }
 
     /// <summary>
+    /// Returns a cached name for one configured source. Never calls AXL, UDS or SQL, so it is
+    /// safe on the CUCM request path.
+    /// </summary>
+    public bool TryGetCached(CucmSettings settings, string? number, string source, out string? name)
+    {
+        name = null;
+        var normalized = PhoneNormalizer.Normalize(number);
+        if (string.IsNullOrEmpty(normalized)) return false;
+
+        foreach (var candidate in Candidates(normalized))
+        {
+            if (!_cache.TryGet(candidate, out var cachedName, out var cachedSource)) continue;
+            if (string.IsNullOrEmpty(cachedName)) continue;
+            if (!string.Equals(cachedSource, source, StringComparison.OrdinalIgnoreCase)) continue;
+
+            name = cachedName;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Resolves a DID mapping: normalizes both the key and the value, then finds an exact match.
     /// The mapping is "fullDID=extension" per line.
     /// </summary>
@@ -312,7 +335,8 @@ public sealed class CucmCalledNameResolver
         return result;
     }
 
-    private static IReadOnlyList<string> ParseSourcePriority(string priority)
+    /// <summary>Splits a configured source priority list ("," or ";" separated).</summary>
+    public static IReadOnlyList<string> ParseSourcePriority(string priority)
     {
         if (string.IsNullOrWhiteSpace(priority)) return Array.Empty<string>();
         return priority.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)

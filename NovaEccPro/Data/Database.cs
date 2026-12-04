@@ -607,7 +607,7 @@ public class Database
         }
     }
 
-    public async Task<List<CallRule>> ListRulesAsync(CancellationToken cancellationToken = default)
+    public virtual async Task<List<CallRule>> ListRulesAsync(CancellationToken cancellationToken = default)
     {
         var sql = _settings.Current.Sql;
         var rules = new List<CallRule>();
