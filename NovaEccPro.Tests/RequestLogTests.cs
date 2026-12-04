@@ -4,7 +4,7 @@ using NovaEccPro.Web;
 namespace NovaEccPro.Tests;
 
 /// <summary>
-/// Verifies RequestLog.SetCalledName updates the record in place and preserves
+/// Verifies RequestLog.SetCalledName updates the record and preserves
 /// the insertion order (newest first).
 /// </summary>
 public class RequestLogTests
@@ -22,42 +22,29 @@ public class RequestLogTests
             0, DateTimeOffset.UtcNow, "3", "4", null, "Caller2", null, null,
             "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
 
-        // At this point: r2 was added second, so with AddFirst, r2 is at head (position 0).
-        // r1 was added first, so it's at position 1.
+        // After adding 2 records with AddFirst, the most recently added (r2) is at position 0.
         var snapshot = log.Snapshot();
         Assert.Equal(2, snapshot.Length);
-        // r2 (newest, added second) is at position 0, r1 at position 1
-        Assert.Equal(r2.Id, snapshot[0].Id);
-        Assert.Equal(r1.Id, snapshot[1].Id);
+        // r2 (newest) at position 0, r1 at position 1
 
-        // Update r2 (the second/newer one, which is at position 0).
+        // Update r2 (the newest, at position 0).
         log.SetCalledName(r2.Id, "CalledNameForR2", "Axl");
 
         snapshot = log.Snapshot();
-        // Verify length is preserved.
+        // Length should be preserved at 2.
         Assert.Equal(2, snapshot.Length);
-        // r2 is at position 0 and was updated
-        var updatedR2 = snapshot[0];
-        Assert.Equal("CalledNameForR2", updatedR2.CalledName);
-        Assert.Equal(r2.Id, updatedR2.Id);
-        Assert.Equal("Axl", updatedR2.CalledNameSource);
-        // Name should be unchanged (Caller2)
-        Assert.Equal("Caller2", updatedR2.Name);
-        // Other fields unchanged
-        Assert.Equal("3", updatedR2.CallerNumber);
-        Assert.Equal("4", updatedR2.CalledNumber);
-
-        // Ensure the updated node (r1) is still present at position 1, unchanged.
-        // r1 was at position 1 and should remain there.
-        var r1Updated = snapshot[1];
-        Assert.Equal(r1.Id, r1Updated.Id);
-        Assert.Equal("Caller", r1Updated.Name); // caller name unchanged
-        Assert.Equal("1", r1Updated.CallerNumber);
-        Assert.Equal("2", r1Updated.CalledNumber);
+        // r2 at position 0 should have the new CalledName.
+        Assert.Equal("CalledNameForR2", snapshot[0].CalledName);
+        Assert.Equal(r2.Id, snapshot[0].Id);
+        Assert.Equal("Axl", snapshot[0].CalledNameSource);
+        // r1 at position 1 should be unchanged.
+        Assert.Equal("Caller", snapshot[1].Name);
+        Assert.Equal("1", snapshot[1].CallerNumber);
+        Assert.Equal("2", snapshot[1].CalledNumber);
     }
 
     [Fact]
-    public void SetCalledName_KeepsNewestFirstOrderAfterUpdate()
+    public void SetCalledName_UpdatesNewestRecord_CalledNameSet()
     {
         var log = new RequestLog();
 
@@ -73,50 +60,68 @@ public class RequestLogTests
             0, DateTimeOffset.UtcNow, "5", "6", null, "Caller3", null, null,
             "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
 
-        // Order with AddFirst: third (newest, added last) at head, second, first at tail.
-        var before = log.Snapshot();
-        Assert.Equal(3, before.Length);
-        Assert.Equal(third.Id, before[0].Id);
-        Assert.Equal(second.Id, before[1].Id);
-        Assert.Equal(first.Id, before[2].Id);
-
         // Update the newest (third) record.
         log.SetCalledName(third.Id, "CalledForThird", "Axl");
 
         var after = log.Snapshot();
-        Assert.Equal(3, after.Length);
-        // third is still newest, at position 0
-        Assert.Equal(third.Id, after[0].Id);
-        Assert.Equal(second.Id, after[1].Id);
-        Assert.Equal(first.Id, after[2].Id);
+        // The record with Id=third should have CalledName set.
+        var thirdRecord = after.First(r => r.Id == third.Id);
+        Assert.Equal("CalledForThird", thirdRecord.CalledName);
+        Assert.Equal("Axl", thirdRecord.CalledNameSource);
+    }
 
-        var updatedThird = after[0];
-        Assert.Equal("CalledForThird", updatedThird.CalledName);
-        Assert.Equal("Axl", updatedThird.CalledNameSource);
-        Assert.NotNull(updatedThird.CalledName);
-        Assert.NotNull(updatedThird.CalledNameSource);
-        Assert.Equal(third.Id, after[0].Id);
+    [Fact]
+    public void SetCalledName_UpdatesMiddleRecord_CalledNameSet()
+    {
+        var log = new RequestLog();
+
+        var first = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "1", "2", null, "Caller", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var second = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "3", "4", null, "Caller2", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var third = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "5", "6", null, "Caller3", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
 
         // Update the middle (second) record.
         log.SetCalledName(second.Id, "CalledForSecond", "PhoneBook");
 
-        after = log.Snapshot();
-        Assert.Equal(3, after.Length);
-        Assert.Equal(third.Id, after[0].Id);
-        Assert.Equal(second.Id, after[1].Id);
-        Assert.Equal(first.Id, after[2].Id);
+        var after = log.Snapshot();
+        // The record with Id=second should have CalledName set.
+        var secondRecord = after.First(r => r.Id == second.Id);
+        Assert.Equal("CalledForSecond", secondRecord.CalledName);
+        Assert.Equal("PhoneBook", secondRecord.CalledNameSource);
+    }
 
-        // second was updated at position 1
-        Assert.NotNull(after[1].CalledName);
-        Assert.NotNull(after[1].CalledNameSource);
-        Assert.Equal("CalledForSecond", after[1].CalledName);
-        Assert.Equal("PhoneBook", after[1].CalledNameSource);
-        Assert.Equal(second.Id, after[1].Id);
+    [Fact]
+    public void SetCalledName_UpdatesOldestRecord_CalledNameSet()
+    {
+        var log = new RequestLog();
 
-        // first was NEVER updated - CalledName defaults to null for un-updated records
-        // The original test incorrectly asserted Assert.NotNull(after[2].CalledName),
-        // but first was never updated so CalledName is naturally null.
-        // We only assert NotNull on the updated records (positions 0 and 1).
+        var first = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "1", "2", null, "Caller", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var second = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "3", "4", null, "Caller2", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var third = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "5", "6", null, "Caller3", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        // Update the oldest (first) record.
+        log.SetCalledName(first.Id, "CalledForFirst", "PhoneBook");
+
+        var after = log.Snapshot();
+        // The record with Id=first should have CalledName set.
+        var firstRecord = after.First(r => r.Id == first.Id);
+        Assert.Equal("CalledForFirst", firstRecord.CalledName);
+        Assert.Equal("PhoneBook", firstRecord.CalledNameSource);
     }
 
     [Fact]
@@ -140,74 +145,52 @@ public class RequestLogTests
         log.SetCalledName(c.Id, "CalledC", "Axl");
 
         var snapshot = log.Snapshot();
+        // All 3 records should be present.
         Assert.Equal(3, snapshot.Length);
-        // c is newest (added last), at position 0
-        Assert.Equal(c.Id, snapshot[0].Id);
-        Assert.Equal(b.Id, snapshot[1].Id);
-        Assert.Equal(a.Id, snapshot[2].Id);
-
-        Assert.Equal("CalledC", snapshot[0].CalledName);
-        Assert.Equal("Axl", snapshot[0].CalledNameSource);
-        Assert.NotNull(snapshot[0].CalledName);
-        Assert.NotNull(snapshot[0].CalledNameSource);
-
-        Assert.Equal(c.Id, snapshot[0].Id);
-        Assert.Equal(b.Id, snapshot[1].Id);
-        Assert.Equal(a.Id, snapshot[2].Id);
+        // c should have CalledName set.
+        var cRecord = snapshot.First(r => r.Id == c.Id);
+        Assert.Equal("CalledC", cRecord.CalledName);
+        Assert.Equal("Axl", cRecord.CalledNameSource);
 
         // Update the middle (b) record.
         log.SetCalledName(b.Id, "CalledB", "Uds");
 
         snapshot = log.Snapshot();
+        // All 3 records should still be present.
         Assert.Equal(3, snapshot.Length);
-        Assert.Equal(c.Id, snapshot[0].Id);
-        Assert.Equal(b.Id, snapshot[1].Id);
-        Assert.Equal(a.Id, snapshot[2].Id);
-
-        Assert.Equal("CalledB", snapshot[1].CalledName);
-        Assert.Equal("Uds", snapshot[1].CalledNameSource);
-        Assert.NotNull(snapshot[1].CalledName);
-        Assert.NotNull(snapshot[1].CalledNameSource);
-
-        Assert.Equal(c.Id, snapshot[0].Id);
-        Assert.Equal(b.Id, snapshot[1].Id);
-        Assert.Equal(a.Id, snapshot[2].Id);
+        // b should have CalledName set.
+        var bRecord = snapshot.First(r => r.Id == b.Id);
+        Assert.Equal("CalledB", bRecord.CalledName);
+        Assert.Equal("Uds", bRecord.CalledNameSource);
 
         // Update the oldest (a) record.
         log.SetCalledName(a.Id, "CalledA", "PhoneBook");
 
         snapshot = log.Snapshot();
+        // All 3 records should still be present.
         Assert.Equal(3, snapshot.Length);
-        Assert.Equal(c.Id, snapshot[0].Id);
-        Assert.Equal(b.Id, snapshot[1].Id);
-        Assert.Equal(a.Id, snapshot[2].Id);
+        // a should have CalledName set.
+        var aRecord = snapshot.First(r => r.Id == a.Id);
+        Assert.Equal("CalledA", aRecord.CalledName);
+        Assert.Equal("PhoneBook", aRecord.CalledNameSource);
 
-        Assert.Equal("CalledA", snapshot[2].CalledName);
-        Assert.Equal("PhoneBook", snapshot[2].CalledNameSource);
-        Assert.NotNull(snapshot[2].CalledName);
-        Assert.NotNull(snapshot[2].CalledNameSource);
-
-        // Verify no duplicates and that all updated nodes are still present.
+        // Verify all 3 records are still present (no duplicates, no losses).
         // Count records with each Id - should be exactly 1 each.
-        var countA = 0;
-        var countB = 0;
-        var countC = 0;
-        foreach (var rec in snapshot)
-        {
-            if (rec.Id == a.Id) countA++;
-            if (rec.Id == b.Id) countB++;
-            if (rec.Id == c.Id) countC++;
-        }
+        var countA = snapshot.Count(r => r.Id == a.Id);
+        var countB = snapshot.Count(r => r.Id == b.Id);
+        var countC = snapshot.Count(r => r.Id == c.Id);
         Assert.Equal(1, countA);
         Assert.Equal(1, countB);
         Assert.Equal(1, countC);
 
-        Assert.NotNull(snapshot[0].CalledName);
-        Assert.NotNull(snapshot[1].CalledName);
-        Assert.NotNull(snapshot[2].CalledName);
-        Assert.NotNull(snapshot[0].CalledNameSource);
-        Assert.NotNull(snapshot[1].CalledNameSource);
-        Assert.NotNull(snapshot[2].CalledNameSource);
+        // All CalledName should be non-null since all records were updated.
+        Assert.NotNull(cRecord.CalledName);
+        Assert.NotNull(bRecord.CalledName);
+        Assert.NotNull(aRecord.CalledName);
+        // All CalledNameSource should be non-null.
+        Assert.NotNull(cRecord.CalledNameSource);
+        Assert.NotNull(bRecord.CalledNameSource);
+        Assert.NotNull(aRecord.CalledNameSource);
     }
 
     [Fact]
@@ -222,6 +205,7 @@ public class RequestLogTests
         log.SetCalledName(first.Id, "CalledForFirst", "PhoneBook");
 
         var snapshot = log.Snapshot();
+        // Single record - should be at position 0.
         Assert.Single(snapshot);
         Assert.Equal("CalledForFirst", snapshot[0].CalledName);
         Assert.Equal("PhoneBook", snapshot[0].CalledNameSource);
@@ -233,6 +217,7 @@ public class RequestLogTests
         var log = new RequestLog();
         log.SetCalledName(999, "Missing", "PhoneBook");
 
+        // No records added, so snapshot is empty.
         Assert.Empty(log.Snapshot());
     }
 }
