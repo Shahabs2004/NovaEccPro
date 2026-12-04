@@ -418,4 +418,38 @@ public class CucmCalledNameResolverTests
         Assert.Equal("Axl", result.source);
         Assert.Equal("Sadeghi, Shahab", result.name);
     }
+
+    /// <summary>
+    /// A PhoneBook error must not stop the remaining sources: AXL still answers and wins.
+    /// The error is only reported when no source resolves a name.
+    /// </summary>
+    [Fact]
+    public async Task ResolveAsync_PhoneBookError_FallsBackToAxl()
+    {
+        // Arrange: PhoneBook is first in priority but its SQL lookup fails.
+        _settings.SourcePriority = "PhoneBook,Axl,Uds";
+        _cache.Clear();
+
+        _databaseMock.Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((string?)null, (string?)"SQL Server unreachable"));
+
+        var axlRows = new List<CucmAxlClient.AxlRow>
+        {
+            new(new List<string>
+            {
+                "200", "Axl Alerting", "Axl Alerting", "Test Desc", "Axl Display", "Axl Display", "Label", "Shahab", "Sadeghi"
+            })
+        };
+
+        _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(axlRows);
+
+        // Act
+        var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);
+
+        // Assert - the PhoneBook error is not fatal; AXL resolves the name.
+        Assert.Equal("Axl", result.source);
+        Assert.Equal("Shahab Sadeghi", result.name);
+        Assert.Null(result.error);
+    }
 }

@@ -324,31 +324,42 @@ public class Database
         var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
         if (candidates.Count == 0) candidates.Add((number ?? string.Empty).Trim());
 
-        await using var connection = new SqlConnection(BuildConnectionString(settings.Sql, settings.Sql.Database));
-        await connection.OpenAsync(cancellationToken);
-
-        foreach (var candidate in candidates)
+        try
         {
-            await using var command = new SqlCommand(query, connection)
-            {
-                CommandTimeout = Math.Clamp(settings.Lookup.CommandTimeoutSeconds, 1, 120)
-            };
-            command.Parameters.Add("@number", SqlDbType.NVarChar, 64).Value = candidate;
+            await using var connection = new SqlConnection(BuildConnectionString(settings.Sql, settings.Sql.Database));
+            await connection.OpenAsync(cancellationToken);
 
-            try
+            string? lastError = null;
+
+            foreach (var candidate in candidates)
             {
-                var value = await command.ExecuteScalarAsync(cancellationToken);
-                if (value is not null and not DBNull)
-                    return (Convert.ToString(value)?.Trim(), null);
+                await using var command = new SqlCommand(query, connection)
+                {
+                    CommandTimeout = Math.Clamp(settings.Lookup.CommandTimeoutSeconds, 1, 120)
+                };
+                command.Parameters.Add("@number", SqlDbType.NVarChar, 64).Value = candidate;
+
+                try
+                {
+                    var value = await command.ExecuteScalarAsync(cancellationToken);
+                    if (value is not null and not DBNull)
+                        return (Convert.ToString(value)?.Trim(), null);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Lookup failed for candidate {Candidate} (number {Number})", candidate, number);
+                    lastError = ex.Message;
+                    // Try the next candidate form.
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Lookup failed for candidate {Candidate} (number {Number})", candidate, number);
-                // Try the next candidate form.
-            }
+
+            return (null, lastError);
         }
-
-        return (null, null);
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not run the lookup query (number {Number})", number);
+            return (null, ex.Message);
+        }
     }
 
     public async Task<(bool Ok, string Message)> TestAsync(SqlSettings sql, CancellationToken cancellationToken = default)

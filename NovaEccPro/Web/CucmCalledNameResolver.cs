@@ -84,6 +84,7 @@ public sealed class CucmCalledNameResolver
         var sources = ParseSourcePriority(settings.SourcePriority);
         var phoneBookFirst = sources.Count == 0 ||
             sources[0].Equals("PhoneBook", StringComparison.OrdinalIgnoreCase);
+        string? phoneBookError = null;
 
         // Check PhoneBook for the original DID (transformedCalledNumber, or calledNumber if no transform).
         if (!string.IsNullOrEmpty(primaryNumber))
@@ -92,7 +93,7 @@ public sealed class CucmCalledNameResolver
             // the first configured source; otherwise the priority loop below applies the order.
             if (phoneBookFirst)
             {
-                var (phoneBookName, phoneBookError) = await LookupPhoneBookAsync(primaryNumber, cancellationToken);
+                var (phoneBookName, lookupError) = await LookupPhoneBookAsync(primaryNumber, cancellationToken);
                 if (!string.IsNullOrEmpty(phoneBookName))
                 {
                     CacheIfNeeded(settings, primaryNumber, phoneBookName, "PhoneBook", null);
@@ -105,17 +106,9 @@ public sealed class CucmCalledNameResolver
                         error: null,
                         rawName: phoneBookName);
                 }
-                if (!string.IsNullOrEmpty(phoneBookError))
-                {
-                    return new CucmResolutionResult(
-                        normalizedNumber: primaryNumber,
-                        source: "Error",
-                        matchedField: "CallerNumber",
-                        name: null,
-                        ElapsedMs: 0,
-                        error: phoneBookError,
-                        rawName: null);
-                }
+                // Keep the error but let the remaining sources answer; report it only if
+                // nothing resolves the name.
+                phoneBookError = lookupError;
             }
 
             // Check DID mapping: look up the mapped extension.
@@ -167,6 +160,19 @@ public sealed class CucmCalledNameResolver
             }
         }
 
+        // No name found. A failed PhoneBook lookup is reported instead of a bare number.
+        if (!string.IsNullOrEmpty(phoneBookError))
+        {
+            return new CucmResolutionResult(
+                normalizedNumber: primaryNumber ?? normalizedCalled ?? string.Empty,
+                source: "Error",
+                matchedField: "CallerNumber",
+                name: null,
+                ElapsedMs: 0,
+                error: phoneBookError,
+                rawName: null);
+        }
+
         // No name found: return the normalized number.
         return new CucmResolutionResult(
             normalizedNumber: primaryNumber ?? normalizedCalled ?? string.Empty,
@@ -207,17 +213,18 @@ public sealed class CucmCalledNameResolver
     private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromSourcesAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
     {
         var sources = ParseSourcePriority(settings.SourcePriority);
+        string? firstError = null;
 
         foreach (var source in sources)
         {
             var (name, resolvedSource, rawName, error) = await ResolveFromSingleSourceAsync(settings, source, number, cancellationToken);
             if (!string.IsNullOrEmpty(name))
                 return (name, resolvedSource, rawName, null);
-            if (!string.IsNullOrEmpty(error))
-                return (null, "Error", null, error);
+            if (!string.IsNullOrEmpty(error) && firstError is null)
+                firstError = error;
         }
 
-        return (null, "", null, null);
+        return (null, "", null, firstError);
     }
 
     private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromSingleSourceAsync(CucmSettings settings, string source, string number, CancellationToken cancellationToken)
