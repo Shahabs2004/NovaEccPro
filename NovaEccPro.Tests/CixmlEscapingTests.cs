@@ -1,100 +1,128 @@
 using Xunit;
 using NovaEccPro.Web;
+using System.Linq;
+using System.Xml.Linq;
 
 namespace NovaEccPro.Tests;
 
 /// <summary>
-/// Verifies that names containing XML special characters are properly escaped
-/// when inserted into CIXML via CallDirective.ToCixml() and Xacml.Build().
+/// Unified CM receives the CIXML as escaped text inside AttributeValue. These tests parse the
+/// response, take that text and parse it as XML, then compare what CURRI would see. A value is
+/// escaped where it is inserted, and the whole CIXML is still escaped for the outer document, so
+/// only a full round trip proves the value arrives intact.
 /// </summary>
 public class CixmlEscapingTests
 {
-    [Theory]
-    [InlineData("Shahab & Sadeghi", "Shahab &amp; Sadeghi")]
-    [InlineData("Reza \"Ghanbari\"", "Reza &quot;Ghanbari&quot;")]
-    [InlineData("A < B", "A &lt; B")]
-    [InlineData("X > Y", "X &gt; Y")]
-    [InlineData("O'Connor", "O&apos;Connor")]
-    [InlineData("& < > \" '", "&amp; &lt; &gt; &quot; &apos;")]
-    public void CallDirective_ToCixml_EscapesCallerName(string callerName, string expectedEscaped)
+    private const string Nasty = "A & B <\"x\"> 'y'";
+
+    /// <summary>Builds the response, then returns the CIXML as parsed from AttributeValue's text.</summary>
+    private static XElement CixmlFrom(string decision, CallDirective directive)
     {
-        var directive = new CallDirective
-        {
-            Kind = "continue",
-            CallingName = callerName
-        };
+        var xml = Xacml.Build(decision, directive);
 
-        var cixml = directive.ToCixml();
+        var document = XDocument.Parse(xml);
+        var value = document.Descendants()
+            .Single(element => element.Name.LocalName == "AttributeValue")
+            .Value;
 
-        // ToCixml escapes the entire CIXML, so attribute quotes become &quot;.
-        Assert.Contains($"callingname=&quot;{expectedEscaped}&quot;", cixml);
+        return XElement.Parse(value);
+    }
+
+    private static string? ValueOf(XElement cixml, string elementName) =>
+        cixml.Descendants().FirstOrDefault(e => e.Name.LocalName == elementName)?.Value;
+
+    private static string? AttributeOf(XElement cixml, string elementName, string attributeName) =>
+        (string?)cixml.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == elementName)?
+            .Attribute(attributeName);
+
+    [Theory]
+    [InlineData(Nasty)]
+    [InlineData("Shahab Sadeghi")]
+    [InlineData("Sadeghi @ IT(400)")]
+    [InlineData("O'Connor & Sons")]
+    public void Continue_CallingName_SurvivesTheRoundTrip(string name)
+    {
+        var cixml = CixmlFrom("Permit", new CallDirective { Kind = "continue", CallingName = name });
+
+        Assert.Equal(name, AttributeOf(cixml, "modify", "callingname"));
     }
 
     [Theory]
-    [InlineData("Shahab & Sadeghi", "Shahab &amp; Sadeghi")]
-    [InlineData("Reza \"Ghanbari\"", "Reza &quot;Ghanbari&quot;")]
-    [InlineData("A < B", "A &lt; B")]
-    public void CallDirective_ToCixml_EscapesCalledName(string calledName, string expectedEscaped)
+    [InlineData(Nasty)]
+    [InlineData("400")]
+    public void Continue_Numbers_SurviveTheRoundTrip(string value)
     {
-        var directive = new CallDirective
+        var cixml = CixmlFrom("Permit", new CallDirective
         {
             Kind = "continue",
-            CallingName = "Caller",
-            CalledNumber = calledName
-        };
+            CallingNumber = value,
+            CalledNumber = value
+        });
 
-        var cixml = directive.ToCixml();
-
-        Assert.Contains($"callednumber=&quot;{expectedEscaped}&quot;", cixml);
+        Assert.Equal(value, AttributeOf(cixml, "modify", "callingnumber"));
+        Assert.Equal(value, AttributeOf(cixml, "modify", "callednumber"));
     }
 
     [Fact]
-    public void CallDirective_ToCixml_Divert_EscapesDestination()
+    public void Divert_DestinationAndReason_SurviveTheRoundTrip()
     {
-        var directive = new CallDirective
+        var cixml = CixmlFrom("Permit", new CallDirective
         {
             Kind = "divert",
-            Destination = "400 & 500",
-            Reason = "Test & redirect"
-        };
+            Destination = Nasty,
+            Reason = Nasty,
+            ResetHistory = "resetAllHops"
+        });
 
-        var cixml = directive.ToCixml();
-
-        // ToCixml escapes the entire CIXML body, so XML tags become &lt; &gt; and values become &amp; etc.
-        Assert.Contains("&lt;destination&gt;400 &amp; 500&lt;/destination&gt;", cixml);
-        Assert.Contains("&lt;reason&gt;Test &amp; redirect&lt;/reason&gt;", cixml);
+        Assert.Equal(Nasty, ValueOf(cixml, "destination"));
+        Assert.Equal(Nasty, ValueOf(cixml, "reason"));
+        Assert.Equal("resetAllHops", ValueOf(cixml, "resetCallHistory"));
     }
 
     [Fact]
-    public void CallDirective_ToCixml_Reject_EscapesReason()
+    public void Reject_ReasonAndAnnouncement_SurviveTheRoundTrip()
     {
-        var directive = new CallDirective
+        var cixml = CixmlFrom("Deny", new CallDirective
         {
             Kind = "reject",
-            Reason = "Blocked <now>"
-        };
+            Reason = Nasty,
+            AnnouncementId = Nasty
+        });
 
-        var cixml = directive.ToCixml();
-
-        Assert.Contains("&lt;reason&gt;Blocked &lt;now&gt;&lt;/reason&gt;", cixml);
+        Assert.Equal(Nasty, ValueOf(cixml, "reason"));
+        Assert.Equal(Nasty, AttributeOf(cixml, "announce", "identification"));
     }
 
     [Fact]
-    public void Xacml_Build_WithEscapedName_ProducesValidXml()
+    public void Continue_Greeting_SurvivesTheRoundTrip()
     {
-        var directive = new CallDirective
+        var cixml = CixmlFrom("Permit", new CallDirective
         {
             Kind = "continue",
-            CallingName = "Shahab & Sadeghi"
-        };
+            GreetingId = Nasty
+        });
 
-        var xml = Xacml.Build("Permit", directive);
+        Assert.Equal(Nasty, AttributeOf(cixml, "greeting", "identification"));
+    }
 
-        // The outer XML is escaped by XmlWriter; the inner CIXML is pre-escaped.
-        // Verify the XML is well-formed and contains the escaped name.
-        Assert.Contains("&amp;", xml);
-        Assert.Contains("<Response", xml);
-        Assert.Contains("<Decision>Permit</Decision>", xml);
+    [Fact]
+    public void ToCixml_EscapesEachValueBeforeTheOuterEscape()
+    {
+        var cixml = new CallDirective { Kind = "continue", CallingName = "A & B" }.ToCixml();
+
+        // Insertion produces "A &amp; B" inside the attribute; the outer escape then turns its
+        // ampersand into &amp;amp;, and the attribute quotes into &quot;.
+        Assert.Contains("callingname=&quot;A &amp;amp; B&quot;", cixml);
+    }
+
+    [Fact]
+    public void Build_EmitsTheExpectedDecision()
+    {
+        var xml = Xacml.Build("Deny", new CallDirective { Kind = "reject" });
+
+        Assert.Contains("<Decision>Deny</Decision>", xml);
+        Assert.Contains("ObligationId=\"urn:cisco:xacml:policy-attribute\"", xml);
     }
 
     [Fact]
@@ -104,19 +132,5 @@ public class CixmlEscapingTests
         var escaped = Xacml.Escape(input);
 
         Assert.Equal("Test &amp; &quot; &lt; &gt; &apos;", escaped);
-    }
-
-    [Fact]
-    public void CallDirective_ToCixml_MultipleSpecialChars_AllEscaped()
-    {
-        var directive = new CallDirective
-        {
-            Kind = "continue",
-            CallingName = "A&B \"C\" <D> E'F"
-        };
-
-        var cixml = directive.ToCixml();
-
-        Assert.Contains("callingname=&quot;A&amp;B &quot;C&quot; &lt;D&gt; E&apos;F&quot;", cixml);
     }
 }

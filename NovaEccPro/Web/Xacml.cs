@@ -142,6 +142,12 @@ public sealed record CallDirective
         _ => "Policy:simplecontinue"
     };
 
+    /// <summary>
+    /// Builds the CIXML. Every inserted value is escaped here, and the finished CIXML is escaped
+    /// again at the end: Unified CM receives it as escaped text inside AttributeValue, so both
+    /// passes are required. A single pass leaves quotes and '&lt;' in values as raw markup, which
+    /// breaks the CIXML the route server parses.
+    /// </summary>
     public string ToCixml()
     {
         var builder = new StringBuilder("<cixml ver=\"1.0\">");
@@ -152,13 +158,13 @@ public sealed record CallDirective
                 builder.Append("<divert>");
 
                 if (!string.IsNullOrWhiteSpace(Destination))
-                    builder.Append("<destination>").Append(Destination.Trim()).Append("</destination>");
+                    builder.Append("<destination>").Append(EscapeValue(Destination.Trim())).Append("</destination>");
 
                 if (!string.IsNullOrWhiteSpace(Reason))
-                    builder.Append("<reason>").Append(Reason.Trim()).Append("</reason>");
+                    builder.Append("<reason>").Append(EscapeValue(Reason.Trim())).Append("</reason>");
 
                 if (!string.IsNullOrWhiteSpace(ResetHistory))
-                    builder.Append("<resetCallHistory>").Append(ResetHistory.Trim()).Append("</resetCallHistory>");
+                    builder.Append("<resetCallHistory>").Append(EscapeValue(ResetHistory.Trim())).Append("</resetCallHistory>");
 
                 AppendModify(builder);
                 builder.Append("</divert>");
@@ -168,10 +174,10 @@ public sealed record CallDirective
                 builder.Append("<reject>");
 
                 if (!string.IsNullOrWhiteSpace(AnnouncementId))
-                    builder.Append("<announce identification=\"").Append(AnnouncementId.Trim()).Append("\"/>");
+                    builder.Append("<announce identification=\"").Append(EscapeValue(AnnouncementId.Trim())).Append("\"/>");
 
                 if (!string.IsNullOrWhiteSpace(Reason))
-                    builder.Append("<reason>").Append(Reason.Trim()).Append("</reason>");
+                    builder.Append("<reason>").Append(EscapeValue(Reason.Trim())).Append("</reason>");
 
                 builder.Append("</reject>");
                 break;
@@ -180,7 +186,7 @@ public sealed record CallDirective
                 builder.Append("<continue>");
 
                 if (!string.IsNullOrWhiteSpace(GreetingId))
-                    builder.Append("<greeting identification=\"").Append(GreetingId.Trim()).Append("\"/>");
+                    builder.Append("<greeting identification=\"").Append(EscapeValue(GreetingId.Trim())).Append("\"/>");
 
                 AppendModify(builder);
                 builder.Append("</continue>");
@@ -190,6 +196,8 @@ public sealed record CallDirective
         builder.Append("</cixml>");
         return Xacml.Escape(builder.ToString());
     }
+
+    private static string EscapeValue(string value) => Xacml.Escape(value);
 
     private void AppendModify(StringBuilder builder)
     {
@@ -202,13 +210,13 @@ public sealed record CallDirective
         builder.Append("<modify");
 
         if (hasName)
-            builder.Append(" callingname=\"").Append(CallingName!.Trim()).Append('"');
+            builder.Append(" callingname=\"").Append(EscapeValue(CallingName!.Trim())).Append('"');
 
         if (hasCalling)
-            builder.Append(" callingnumber=\"").Append(CallingNumber!.Trim()).Append('"');
+            builder.Append(" callingnumber=\"").Append(EscapeValue(CallingNumber!.Trim())).Append('"');
 
         if (hasCalled)
-            builder.Append(" callednumber=\"").Append(CalledNumber!.Trim()).Append('"');
+            builder.Append(" callednumber=\"").Append(EscapeValue(CalledNumber!.Trim())).Append('"');
 
         builder.Append("/>");
     }
