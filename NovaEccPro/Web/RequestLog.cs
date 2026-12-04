@@ -132,25 +132,13 @@ public sealed class RequestLog
             {
                 if (node.Value.Id == recordId)
                 {
-                    // Update in place via LinkedList: remove and re-insert at the same position.
-                    var updated = node.Value with
+                    // Write the updated record back into the same node: the dashboard keeps its
+                    // newest-first order, and the record does not jump to the top.
+                    node.Value = node.Value with
                     {
                         CalledName = calledName,
                         CalledNameSource = source
                     };
-                    _items.Remove(node);
-                    // Re-insert at the beginning to preserve the "newest first" order.
-                    // Since the record was added at the front originally, and enough time may
-                    // have passed that other records were added after it, we put it back at the front
-                    // only if we want to preserve its position relative to newer records.
-                    // For a called-name update that happens after the response, the record should
-                    // remain in its original position (not jump to the front).
-                    // Insert after the previous node if it exists, otherwise at the front.
-                    var prev = node.Previous;
-                    if (prev is not null)
-                        _items.AddAfter(prev, updated);
-                    else
-                        _items.AddFirst(updated);
                     return;
                 }
                 node = node.Next;

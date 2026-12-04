@@ -212,6 +212,36 @@ public class RequestLogTests
     }
 
     [Fact]
+    public void SetCalledName_KeepsEveryRecordInItsOriginalPosition()
+    {
+        var log = new RequestLog();
+
+        var oldest = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "1", "2", null, "Caller", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var middle = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "3", "4", null, "Caller2", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var newest = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "5", "6", null, "Caller3", null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        // Newest first: newest, middle, oldest.
+        var before = log.Snapshot().Select(r => r.Id).ToArray();
+        Assert.Equal(new[] { newest.Id, middle.Id, oldest.Id }, before);
+
+        log.SetCalledName(middle.Id, "CalledMiddle", "Axl");
+        log.SetCalledName(oldest.Id, "CalledOldest", "PhoneBook");
+
+        var after = log.Snapshot();
+        Assert.Equal(before, after.Select(r => r.Id).ToArray());
+        Assert.Equal("CalledMiddle", after[1].CalledName);
+        Assert.Equal("CalledOldest", after[2].CalledName);
+    }
+
+    [Fact]
     public void SetCalledName_DoesNothingForMissingRecord()
     {
         var log = new RequestLog();
