@@ -115,6 +115,12 @@ public sealed class RequestLog
             {
                 if (node.Value.Id == recordId)
                 {
+                    // Found is counted when the record is added, so a name that arrives later
+                    // from the background queue has to move the record between the counters.
+                    var wasFound = !string.IsNullOrWhiteSpace(node.Value.Name);
+                    var isFound = !string.IsNullOrWhiteSpace(callerName);
+                    if (wasFound != isFound) _found += isFound ? 1 : -1;
+
                     node.Value = node.Value with { Name = callerName };
                     return;
                 }

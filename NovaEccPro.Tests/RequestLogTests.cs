@@ -242,6 +242,33 @@ public class RequestLogTests
     }
 
     [Fact]
+    public void SetCallerName_LateNameFromTheQueue_CountsTheRecordAsFound()
+    {
+        var log = new RequestLog();
+
+        // The request path could not name the caller, so the record is added unnamed.
+        var record = log.Add(new RequestRecord(
+            0, DateTimeOffset.UtcNow, "5551200", "5551300", null, null, null, null,
+            "Permit", "continue", null, false, 1.0, "127.0.0.1", 200, null, "", ""));
+
+        var before = log.GetStats();
+        Assert.Equal(0, before.Found);
+        Assert.Equal(1, before.NotFound);
+
+        // The background queue resolves the caller name afterwards.
+        log.SetCallerName(record.Id, "Resolved Caller");
+
+        var after = log.GetStats();
+        Assert.Equal(1, after.Found);
+        Assert.Equal(0, after.NotFound);
+        Assert.Equal("Resolved Caller", log.Snapshot().Single().Name);
+
+        // A second update must not count the same record twice.
+        log.SetCallerName(record.Id, "Resolved Caller Again");
+        Assert.Equal(1, log.GetStats().Found);
+    }
+
+    [Fact]
     public void SetCalledName_DoesNothingForMissingRecord()
     {
         var log = new RequestLog();
