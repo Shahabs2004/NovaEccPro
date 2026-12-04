@@ -81,39 +81,48 @@ public sealed class CucmCalledNameResolver
             ? normalizedTransformed
             : normalizedCalled;
 
+        var sources = ParseSourcePriority(settings.SourcePriority);
+        var phoneBookFirst = sources.Count == 0 ||
+            sources[0].Equals("PhoneBook", StringComparison.OrdinalIgnoreCase);
+
         // Check PhoneBook for the original DID (transformedCalledNumber, or calledNumber if no transform).
         if (!string.IsNullOrEmpty(primaryNumber))
         {
-            var (phoneBookName, phoneBookError) = await LookupPhoneBookAsync(primaryNumber, cancellationToken);
-            if (!string.IsNullOrEmpty(phoneBookName))
+            // The direct PhoneBook lookup runs before the other sources only when PhoneBook is
+            // the first configured source; otherwise the priority loop below applies the order.
+            if (phoneBookFirst)
             {
-                CacheIfNeeded(settings, primaryNumber, phoneBookName, "PhoneBook", null);
-                return new CucmResolutionResult(
-                    normalizedNumber: primaryNumber,
-                    source: "PhoneBook",
-                    matchedField: "CallerNumber",
-                    name: phoneBookName,
-                    ElapsedMs: 0,
-                    error: null,
-                    rawName: phoneBookName);
-            }
-            if (!string.IsNullOrEmpty(phoneBookError))
-            {
-                return new CucmResolutionResult(
-                    normalizedNumber: primaryNumber,
-                    source: "Error",
-                    matchedField: "CallerNumber",
-                    name: null,
-                    ElapsedMs: 0,
-                    error: phoneBookError,
-                    rawName: null);
+                var (phoneBookName, phoneBookError) = await LookupPhoneBookAsync(primaryNumber, cancellationToken);
+                if (!string.IsNullOrEmpty(phoneBookName))
+                {
+                    CacheIfNeeded(settings, primaryNumber, phoneBookName, "PhoneBook", null);
+                    return new CucmResolutionResult(
+                        normalizedNumber: primaryNumber,
+                        source: "PhoneBook",
+                        matchedField: "CallerNumber",
+                        name: phoneBookName,
+                        ElapsedMs: 0,
+                        error: null,
+                        rawName: phoneBookName);
+                }
+                if (!string.IsNullOrEmpty(phoneBookError))
+                {
+                    return new CucmResolutionResult(
+                        normalizedNumber: primaryNumber,
+                        source: "Error",
+                        matchedField: "CallerNumber",
+                        name: null,
+                        ElapsedMs: 0,
+                        error: phoneBookError,
+                        rawName: null);
+                }
             }
 
             // Check DID mapping: look up the mapped extension.
             var mapped = ResolveDidMapping(settings, primaryNumber);
             if (!string.IsNullOrEmpty(mapped))
             {
-                                var (mappedName, mappedSource, mappedRawName, _) = await ResolveFromSourcesAsync(settings, mapped, cancellationToken);
+                var (mappedName, _, mappedRawName, _) = await ResolveFromSourcesAsync(settings, mapped, cancellationToken);
                 if (!string.IsNullOrEmpty(mappedName))
                 {
                     CacheIfNeeded(settings, primaryNumber, mappedName, "PhoneBook", mappedRawName);
