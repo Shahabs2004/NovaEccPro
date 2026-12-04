@@ -167,7 +167,7 @@ public sealed class CucmCalledNameResolver
         return source.ToLowerInvariant() switch
         {
             "phonebook" => await ResolveFromPhoneBookSourceAsync(settings, number, cancellationToken),
-            "axl" => await ResolveFromAxlSourceAsync(settings, number, cancellationToken),
+            "axl" => ResolveFromAxlSource(settings, number),
             "uds" => await ResolveFromUdsSourceAsync(settings, number, cancellationToken),
             _ => (null, "", null, null)
         };
@@ -184,44 +184,36 @@ public sealed class CucmCalledNameResolver
         return (null, "", null, phoneBookError);
     }
 
-    private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromAxlSourceAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads the AXL name from the directory snapshot only. AXL itself is queried by the
+    /// background refresh and the Refresh button, never by a lookup.
+    /// </summary>
+    private (string? name, string source, string? rawName, string? error) ResolveFromAxlSource(CucmSettings settings, string number)
     {
-        // Look in the cache first (bulk-loaded by background service).
         foreach (var candidate in Candidates(number))
         {
             if (_cache.TryGet(candidate, out var cachedName, out _) && !string.IsNullOrEmpty(cachedName))
                 return (cachedName, "Axl", _cache.GetRawName(candidate), null);
         }
 
-        // Bulk-load from AXL if enabled.
-        if (settings.AxlEnabled && settings.AxlHost is not null)
-        {
-            var rows = await GetAxlRowsAsync(settings, cancellationToken);
-            if (rows is not null && rows.Count > 0)
-            {
-                var (name, rawName) = ResolveFromAxlRows(settings, rows, number);
-                if (!string.IsNullOrEmpty(name))
-                    return (name, "Axl", rawName, null);
-            }
-        }
-
         return (null, "", null, null);
     }
 
-    private static (string? name, string? rawName) ResolveFromAxlRows(CucmSettings settings, IReadOnlyList<CucmAxlClient.AxlRow> rows, string number)
+    /// <summary>
+    /// Reloads the directory snapshot from AXL. Only the background refresh and the manual Refresh
+    /// button call this; lookups read the snapshot.
+    /// </summary>
+    public async Task<CucmRefreshResult> RefreshDirectoryAsync(CucmSettings settings, CancellationToken cancellationToken)
     {
-        foreach (var candidate in Candidates(number))
-        {
-            foreach (var row in rows)
-            {
-                if (!string.Equals(PhoneNormalizer.Normalize(row[0]), candidate, StringComparison.Ordinal)) continue;
+        if (!settings.AxlEnabled || string.IsNullOrWhiteSpace(settings.AxlHost))
+            return new CucmRefreshResult(false, 0, "AXL is not enabled or the host is not configured.");
 
-                var (name, rawName) = CucmDirectoryCache.NameFromRow(row, settings);
-                if (!string.IsNullOrEmpty(name)) return (name, rawName);
-            }
-        }
+        var rows = await _axl.QueryAsync(settings, cancellationToken);
+        if (rows is null || rows.Count == 0)
+            return new CucmRefreshResult(false, 0, "AXL refresh returned no rows; the previous directory snapshot is kept.");
 
-        return (null, null);
+        _cache.LoadFromAxl(rows, settings);
+        return new CucmRefreshResult(true, rows.Count, $"Loaded {rows.Count} rows into the directory snapshot.");
     }
 
     private async Task<(string? name, string source, string? rawName, string? error)> ResolveFromUdsSourceAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
@@ -233,24 +225,6 @@ public sealed class CucmCalledNameResolver
             return (udsName, "Uds", udsName, null);
         }
         return (null, "", null, null);
-    }
-
-    /// <summary>
-    /// Gets AXL rows, loading them from the AXL service and caching them if needed.
-    /// Returns null when AXL is disabled or the query fails.
-    /// </summary>
-    private async Task<IReadOnlyList<CucmAxlClient.AxlRow>?> GetAxlRowsAsync(CucmSettings settings, CancellationToken cancellationToken)
-    {
-        if (!settings.AxlEnabled || settings.AxlHost is null) return null;
-
-        var rows = await _axl.QueryAsync(settings, cancellationToken);
-        if (rows is not null && rows.Count > 0)
-        {
-            // Keep the resolved-name cache in step with the rows just fetched.
-            _cache.LoadFromAxl(rows, settings);
-        }
-
-        return rows;
     }
 
     private async Task<string?> ResolveFromUdsAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
@@ -367,6 +341,9 @@ public sealed class CucmCalledNameResolver
             .FirstOrDefault(f => !string.IsNullOrEmpty(f)) ?? "display";
     }
 }
+
+/// <summary>Outcome of a directory refresh: whether the snapshot was replaced and what to show.</summary>
+public sealed record CucmRefreshResult(bool Ok, int Rows, string Message);
 
 /// <summary>The result of a called-name resolution.</summary>
 public sealed record CucmResolutionResult(

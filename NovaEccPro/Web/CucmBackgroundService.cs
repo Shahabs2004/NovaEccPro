@@ -4,8 +4,33 @@ using Microsoft.Extensions.Logging;
 namespace NovaEccPro.Web;
 
 /// <summary>
-/// Hosted service that performs background AXL/UDS directory refreshes and processes the
-/// queued called-name resolution work after the CUCM response is sent.
+/// Asks the background directory refresh to run now instead of waiting for the next interval.
+/// Signalled when settings are saved and by the Refresh button.
+/// </summary>
+public sealed class CucmRefreshSignal
+{
+    private readonly SemaphoreSlim _signal = new(0, 1);
+
+    /// <summary>Requests one refresh; repeated requests collapse into one.</summary>
+    public void Request()
+    {
+        try
+        {
+            _signal.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // A refresh is already pending.
+        }
+    }
+
+    public Task WaitAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+        _signal.WaitAsync(timeout, cancellationToken);
+}
+
+/// <summary>
+/// Hosted service that performs background AXL directory refreshes and processes the
+/// queued name resolution work after the CUCM response is sent.
 /// </summary>
 public sealed class CucmBackgroundService : BackgroundService
 {
@@ -35,14 +60,15 @@ public sealed class CucmBackgroundService : BackgroundService
                 _logger.LogWarning(ex, "AXL background refresh failed");
             }
 
-            // Wait for the configured refresh interval, but check the token frequently.
+            // Wait for the refresh interval, or wake up early when settings are saved or the
+            // snapshot was refreshed manually.
             try
             {
                 var settings = GetCucmSettings();
-                var delay = Math.Max(10, settings.AxlRefreshSeconds);
-                await Task.Delay(TimeSpan.FromSeconds(delay), stoppingToken);
+                var delay = TimeSpan.FromSeconds(Math.Max(10, settings.AxlRefreshSeconds));
+                await GetRequiredService<CucmRefreshSignal>().WaitAsync(delay, stoppingToken);
             }
-            catch (TaskCanceledException)
+            catch (OperationCanceledException)
             {
                 break;
             }
@@ -55,19 +81,13 @@ public sealed class CucmBackgroundService : BackgroundService
         if (!settings.AxlEnabled || string.IsNullOrWhiteSpace(settings.AxlHost))
             return;
 
-        var cache = GetRequiredService<CucmDirectoryCache>();
-        var axl = GetRequiredService<CucmAxlClient>();
+        var resolver = GetRequiredService<CucmCalledNameResolver>();
+        var result = await resolver.RefreshDirectoryAsync(settings, cancellationToken);
 
-        var rows = await axl.QueryAsync(settings, cancellationToken);
-        if (rows is not null && rows.Count > 0)
-        {
-            cache.LoadFromAxl(rows, settings);
-            _logger.LogInformation("AXL refresh loaded {RowCount} rows into the directory cache", rows.Count);
-        }
+        if (result.Ok)
+            _logger.LogInformation("AXL refresh loaded {RowCount} rows into the directory snapshot", result.Rows);
         else
-        {
-            _logger.LogDebug("AXL refresh returned no rows or was skipped");
-        }
+            _logger.LogDebug("AXL refresh skipped or failed: {Message}", result.Message);
     }
 
     private async Task ProcessResolutionQueueAsync(CancellationToken cancellationToken)

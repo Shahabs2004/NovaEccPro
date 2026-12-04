@@ -77,6 +77,9 @@ public class AxlNameResolutionTests
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
         settings.NameFormat = "{FirstName} {LastName}";
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
+
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
 
@@ -110,6 +113,9 @@ public class AxlNameResolutionTests
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
         settings.NameFormat = "{FirstName} {LastName}";
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
+
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "500", null, CancellationToken.None);
 
@@ -141,6 +147,9 @@ public class AxlNameResolutionTests
         var settings = CreateSettings(axlEnabled: true);
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
+
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "600", null, CancellationToken.None);
 
@@ -170,6 +179,9 @@ public class AxlNameResolutionTests
 
         var settings = CreateSettings(axlEnabled: true);
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
 
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "700", null, CancellationToken.None);
@@ -204,6 +216,9 @@ public class AxlNameResolutionTests
         var settings = CreateSettings(axlEnabled: true);
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
+
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
 
@@ -236,6 +251,9 @@ public class AxlNameResolutionTests
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
         settings.NameFormat = "Dr. {LastName}, {FirstName}";
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
+
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
 
@@ -266,6 +284,9 @@ public class AxlNameResolutionTests
 
         var settings = CreateSettings(axlEnabled: true);
         settings.NameFieldPriority = "FirstLast,AlertingName,Display,Description";
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
 
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
@@ -301,6 +322,9 @@ public class AxlNameResolutionTests
         settings.NameCleanupRegex = @"\s*@.*$";
         settings.NameCleanupReplacement = string.Empty;
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
+
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);
 
@@ -334,6 +358,9 @@ public class AxlNameResolutionTests
         settings.NameFieldPriority = "AlertingName";
         settings.NameCleanupRegex = string.Empty;
         settings.NameCleanupReplacement = string.Empty;
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(rows, settings);
 
         var resolver = CreateResolver();
         var result = await resolver.ResolveAsync(settings, "400", null, CancellationToken.None);

@@ -68,17 +68,19 @@ public class CucmOfflineTests
     [Fact]
     public async Task UdsUnavailable_CallStillWorks_WithAxlName()
     {
+        var axlRows = new List<CucmAxlClient.AxlRow>
+        {
+            new(new List<string>
+            {
+                "400", "Sadeghi @ IT(400)", "Sadeghi @ IT(400)", "IT extension",
+                "Shahab Sadeghi", "Shahab Sadeghi", "", "Shahab", "Sadeghi"
+            })
+        };
+
         var axlMock = new Mock<CucmAxlClient>(new Mock<ILogger<CucmAxlClient>>().Object);
         axlMock
             .Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<CucmAxlClient.AxlRow>
-            {
-                new(new List<string>
-                {
-                    "400", "Sadeghi @ IT(400)", "Sadeghi @ IT(400)", "IT extension",
-                    "Shahab Sadeghi", "Shahab Sadeghi", "", "Shahab", "Sadeghi"
-                })
-            });
+            .ReturnsAsync(axlRows);
 
         var cacheLoggerMock = new Mock<ILogger<CucmDirectoryCache>>();
         var cache = new CucmDirectoryCache(cacheLoggerMock.Object);
@@ -123,6 +125,9 @@ public class CucmOfflineTests
             NegativeCacheSeconds = 60,
             NameFieldPriority = "FirstLast,AlertingName,Display,Description"
         };
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        cache.LoadFromAxl(axlRows, settings);
 
         var result = await resolver.ResolveAsync(settings, "400", "9121234567", CancellationToken.None);
 

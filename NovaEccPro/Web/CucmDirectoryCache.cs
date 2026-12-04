@@ -68,18 +68,45 @@ public sealed class CucmDirectoryCache
         lock (_gate) _entries.Clear();
     }
 
+    /// <summary>
+    /// Replaces the directory snapshot with the rows of one successful AXL refresh. The previous
+    /// snapshot keeps serving lookups until the new one is built, and a refresh that yields no
+    /// rows leaves it untouched. When a number appears on several rows (a shared line with more
+    /// than one user) the name no longer depends on row order: the first row that has a name wins,
+    /// ordered by last name, first name, display name and alerting name.
+    /// </summary>
     public void LoadFromAxl(IReadOnlyList<CucmAxlClient.AxlRow> rows, CucmSettings settings)
     {
         if (rows.Count == 0 || string.IsNullOrWhiteSpace(settings.NameFieldPriority)) return;
 
-        foreach (var row in rows)
+        var snapshot = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
+        foreach (var group in rows.GroupBy(row => NormalizeForCache(row[0]), StringComparer.Ordinal))
         {
-            var number = NormalizeForCache(row[0]);
-            if (string.IsNullOrEmpty(number)) continue;
+            if (string.IsNullOrEmpty(group.Key)) continue;
 
-            var (name, rawName) = NameFromRow(row, settings);
-            Set(number, name, "Axl", rawName, settings.CacheSeconds, settings.NegativeCacheSeconds);
+            var (name, rawName) = PickName(group, settings);
+            snapshot[group.Key] = new CacheEntry(
+                name, rawName, "Axl", settings.CacheSeconds, settings.NegativeCacheSeconds);
         }
+
+        lock (_gate)
+        {
+            _entries.Clear();
+            foreach (var entry in snapshot) _entries[entry.Key] = entry.Value;
+        }
+    }
+
+    private static (string? Name, string? RawName) PickName(IEnumerable<CucmAxlClient.AxlRow> rows, CucmSettings settings)
+    {
+        return rows
+            .Select(row => (Row: row, Name: NameFromRow(row, settings)))
+            .OrderBy(candidate => candidate.Name.Name is null)   // rows that resolve a name first
+            .ThenBy(candidate => candidate.Row[8], StringComparer.OrdinalIgnoreCase)
+            .ThenBy(candidate => candidate.Row[7], StringComparer.OrdinalIgnoreCase)
+            .ThenBy(candidate => candidate.Row[4], StringComparer.OrdinalIgnoreCase)
+            .ThenBy(candidate => candidate.Row[1], StringComparer.OrdinalIgnoreCase)
+            .Select(candidate => candidate.Name)
+            .First();
     }
 
     /// <summary>

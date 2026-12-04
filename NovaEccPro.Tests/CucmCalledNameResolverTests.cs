@@ -159,6 +159,9 @@ public class CucmCalledNameResolverTests
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(axlRows, _settings);
+
         // Act
         var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);
 
@@ -192,6 +195,9 @@ public class CucmCalledNameResolverTests
 
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(axlRows, _settings);
 
         // Act
         var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);
@@ -227,6 +233,9 @@ public class CucmCalledNameResolverTests
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(axlRows, _settings);
+
         // Act
         var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);
 
@@ -261,6 +270,9 @@ public class CucmCalledNameResolverTests
 
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(axlRows, _settings);
 
         // Act
         var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);
@@ -324,6 +336,9 @@ public class CucmCalledNameResolverTests
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
 
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        cacheWithCleanup.LoadFromAxl(axlRows, settingsWithCleanup);
+
         // Act
         var result = await resolverWithCleanup.ResolveAsync(settingsWithCleanup, null, "200", CancellationToken.None);
 
@@ -361,6 +376,9 @@ public class CucmCalledNameResolverTests
 
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(axlRows, _settings);
 
         // Act
         var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);
@@ -443,6 +461,9 @@ public class CucmCalledNameResolverTests
 
         _axlMock.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(axlRows);
+
+        // The background refresh owns the AXL query; the resolver reads the loaded snapshot.
+        _cache.LoadFromAxl(axlRows, _settings);
 
         // Act
         var result = await _resolver.ResolveAsync(_settings, null, "200", CancellationToken.None);

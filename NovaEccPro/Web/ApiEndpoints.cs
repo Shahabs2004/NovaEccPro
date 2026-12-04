@@ -199,6 +199,10 @@ public static class ApiEndpoints
             EccHandler.InvalidateCache();
             database.ResetStatusCache();
 
+            // The CUCM directory snapshot is rebuilt from the saved settings right away.
+            app.Services.GetRequiredService<CucmDirectoryCache>().Clear();
+            app.Services.GetRequiredService<CucmRefreshSignal>().Request();
+
             var passwordChanged = !string.Equals(
                 updated.Security.DashboardPasswordHash,
                 before.Security.DashboardPasswordHash,
@@ -453,20 +457,10 @@ public static class ApiEndpoints
         app.MapPost("/api/cucm/axl/refresh", async (CancellationToken cancellationToken) =>
         {
             var settings = store.Current.Cucm;
-            if (!settings.AxlEnabled || string.IsNullOrWhiteSpace(settings.AxlHost))
-                return Results.Ok(new { ok = false, message = "AXL is not enabled or host is not configured." });
+            var resolver = app.Services.GetRequiredService<CucmCalledNameResolver>();
+            var result = await resolver.RefreshDirectoryAsync(settings, cancellationToken);
 
-            var client = app.Services.GetRequiredService<CucmAxlClient>();
-            var cache = app.Services.GetRequiredService<CucmDirectoryCache>();
-            var rows = await client.QueryAsync(settings, cancellationToken);
-
-            if (rows is not null && rows.Count > 0)
-            {
-                cache.LoadFromAxl(rows, settings);
-                return Results.Ok(new { ok = true, rows = rows.Count, message = $"Loaded {rows.Count} rows into the directory cache." });
-            }
-
-            return Results.Ok(new { ok = true, rows = 0, message = "AXL refresh completed (no rows returned)." });
+            return Results.Ok(new { ok = result.Ok, rows = result.Rows, message = result.Message });
         });
 
         app.MapPost("/api/cucm/uds/test", async (SettingsDto.CucmDto dto, CancellationToken cancellationToken) =>

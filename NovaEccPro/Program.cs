@@ -110,6 +110,7 @@ internal static class Program
         builder.Services.AddSingleton<CucmAxlClient>();
         builder.Services.AddSingleton<CucmUdsClient>();
         builder.Services.AddSingleton<CucmDirectoryCache>();
+        builder.Services.AddSingleton<CucmRefreshSignal>();
         builder.Services.AddSingleton<CucmCalledNameResolver>();
         builder.Services.AddSingleton<CalledNameResolutionQueue>();
         builder.Services.AddHostedService<CucmBackgroundService>();
