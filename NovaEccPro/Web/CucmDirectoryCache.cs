@@ -148,7 +148,7 @@ public sealed class CucmDirectoryCache
             {
                 var first = colIndex.TryGetValue("firstname", out var fi) && fi < row.Count ? row[fi] : null;
                 var last = colIndex.TryGetValue("lastname", out var li) && li < row.Count ? row[li] : null;
-                rawValue = BuildName(first, last, null);
+                rawValue = BuildName(first, last, settings.NameFormat);
                 cleanedName = ApplyNameCleanupStatic(rawValue, settings);
                 if (!string.IsNullOrEmpty(cleanedName)) return (cleanedName, rawValue);
             }

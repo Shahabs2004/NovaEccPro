@@ -369,4 +369,53 @@ public class CucmCalledNameResolverTests
         Assert.Equal("Axl", result.source);
         Assert.Equal("Shahab Sadeghi", result.name);
     }
+
+    /// <summary>
+    /// NameFieldPriority and NameFormat are honored for names the cache was built from AXL,
+    /// not only for the first uncached pass over the AXL rows.
+    /// </summary>
+    [Fact]
+    public async Task ResolveAsync_CachePreloadedFromAxl_HonorsNameFieldPriorityAndFormat()
+    {
+        // Arrange: cache is bulk-loaded from an AXL row, as the background service does.
+        var settings = new CucmSettings
+        {
+            AxlEnabled = true,
+            AxlHost = "10.7.7.52",
+            SourcePriority = "PhoneBook,Axl,Uds",
+            NameFieldPriority = "FirstLast,AlertingName",
+            NameFormat = "{LastName}, {FirstName}",
+            CacheSeconds = 300,
+            NegativeCacheSeconds = 5,
+            DidMappings = string.Empty
+        };
+
+        var rows = new List<CucmAxlClient.AxlRow>
+        {
+            new(new List<string>
+            {
+                "200", "Axl Alerting", "Axl Alerting", "Test Desc", "Axl Display", "Axl Display", "Label", "Shahab", "Sadeghi"
+            })
+        };
+
+        var cache = new CucmDirectoryCache(Mock.Of<ILogger<CucmDirectoryCache>>());
+        cache.LoadFromAxl(rows, settings);
+
+        _databaseMock.Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((string?)null, (string?)null));
+
+        var resolver = new CucmCalledNameResolver(
+            _databaseMock.Object,
+            _axlMock.Object,
+            _udsMock.Object,
+            cache,
+            _loggerMock.Object);
+
+        // Act - the AXL source answers from the cache.
+        var result = await resolver.ResolveAsync(settings, null, "200", CancellationToken.None);
+
+        // Assert - FirstLast constructed through NameFormat: "Sadeghi, Shahab".
+        Assert.Equal("Axl", result.source);
+        Assert.Equal("Sadeghi, Shahab", result.name);
+    }
 }
