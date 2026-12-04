@@ -101,11 +101,12 @@ public sealed class CucmCalledNameResolver
             var mapped = ResolveDidMapping(settings, primaryNumber);
             if (!string.IsNullOrEmpty(mapped))
             {
-                var (mappedName, _, mappedRawName, _) = await ResolveFromSourcesAsync(settings, mapped, cancellationToken);
+                var (mappedName, mappedSource, mappedRawName, _) = await ResolveFromSourcesAsync(settings, mapped, cancellationToken);
                 if (!string.IsNullOrEmpty(mappedName))
                 {
-                    CacheIfNeeded(settings, primaryNumber, mappedName, "PhoneBook", mappedRawName);
-                    return Found(primaryNumber, "PhoneBook", "DID mapping", mappedName, mappedRawName);
+                    // Report the source that actually answered, not the mapping mechanism.
+                    CacheIfNeeded(settings, primaryNumber, mappedName, mappedSource, mappedRawName);
+                    return Found(primaryNumber, mappedSource, "DID mapping", mappedName, mappedRawName);
                 }
             }
 

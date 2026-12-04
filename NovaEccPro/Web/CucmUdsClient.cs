@@ -1,7 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Security;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -16,8 +14,16 @@ namespace NovaEccPro.Web;
 public class CucmUdsClient
 {
     private readonly ILogger<CucmUdsClient> _logger;
+    private readonly Func<CucmSettings, HttpMessageHandler>? _handlerFactory;
 
     public CucmUdsClient(ILogger<CucmUdsClient> logger) => _logger = logger;
+
+    /// <summary>Test seam: supplies the transport instead of a real TLS handler.</summary>
+    internal CucmUdsClient(ILogger<CucmUdsClient> logger, Func<CucmSettings, HttpMessageHandler> handlerFactory)
+    {
+        _logger = logger;
+        _handlerFactory = handlerFactory;
+    }
 
     /// <summary>
     /// Returns the resolved display name, or null when UDS is disabled, unreachable, or the result is ambiguous.
@@ -29,18 +35,42 @@ public class CucmUdsClient
         string number,
         CancellationToken cancellationToken)
     {
-        if (!settings.UdsEnabled) return null;
-        if (string.IsNullOrWhiteSpace(settings.UdsHost)) return null;
+        var attempt = await QueryAsync(settings, number, cancellationToken);
+        return attempt.Name;
+    }
+
+    /// <summary>
+    /// Runs one lookup for the Test button and reports the real outcome: the HTTP status, the
+    /// connection error, or the matched user.
+    /// </summary>
+    public virtual async Task<UdsTestResult> TestAsync(
+        CucmSettings settings,
+        string number,
+        CancellationToken cancellationToken)
+    {
+        var attempt = await QueryAsync(settings, number, cancellationToken);
+
+        if (attempt.Error is not null)
+            return new UdsTestResult(false, attempt.Error);
+
+        return attempt.Name is null
+            ? new UdsTestResult(true, $"{attempt.Status} - no single user matches {number}.")
+            : new UdsTestResult(true, $"{attempt.Status} - matched {attempt.Name}.");
+    }
+
+    private async Task<UdsAttempt> QueryAsync(CucmSettings settings, string number, CancellationToken cancellationToken)
+    {
+        if (!settings.UdsEnabled) return UdsAttempt.Failed("UDS is disabled.");
+        if (string.IsNullOrWhiteSpace(settings.UdsHost)) return UdsAttempt.Failed("UDS host is not configured.");
 
         var url = BuildUdsUrl(settings, number);
 
         try
         {
-            using var handler = new HttpClientHandler
+            using var handler = _handlerFactory?.Invoke(settings) ?? new HttpClientHandler
             {
-                ServerCertificateCustomValidationCallback = settings.TlsValidateCertificates
-                    ? ValidateWithThumbprint(settings.TlsTrustedThumbprint)
-                    : (req, cert, chain, errors) => true
+                ServerCertificateCustomValidationCallback = TlsValidation.CreateCallback(
+                    settings.TlsValidateCertificates, settings.TlsTrustedThumbprint)
             };
 
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(settings.UdsTimeoutSeconds) };
@@ -55,38 +85,38 @@ public class CucmUdsClient
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
 
             var response = await client.GetAsync(url, cancellationToken);
+            var status = $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd();
+
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("UDS request to {Url} returned {StatusCode}", url, (int)response.StatusCode);
-                return null;
+                _logger.LogWarning("UDS request to {Url} returned {Status}", url, status);
+                return UdsAttempt.Failed($"UDS request failed: {status} from {url}.");
             }
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-
-            var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
-            if (candidates.Count == 0) candidates.Add(number);
+            var candidates = Candidates(number);
 
             // UDS returns JSON by default. Try JSON first.
-            var jsonName = TryParseUdsJson(body, number, candidates);
-            if (jsonName is not null) return jsonName;
+            var jsonName = TryParseUdsJson(body, candidates);
+            if (jsonName is not null) return new UdsAttempt(jsonName, status, null);
 
             // Some UDS deployments return XML.
-            var xmlName = TryParseUdsXml(body, number, candidates);
-            if (xmlName is not null) return xmlName;
+            var xmlName = TryParseUdsXml(body, candidates);
+            if (xmlName is not null) return new UdsAttempt(xmlName, status, null);
 
             _logger.LogWarning("UDS response from {Url} was neither JSON nor XML: {Snippet}",
                 url, Truncate(body, 500));
-            return null;
+            return new UdsAttempt(null, status, null);
         }
-        catch (TaskCanceledException ex)
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "UDS request to {Url} timed out", url);
-            return null;
+            return UdsAttempt.Failed($"UDS request to {url} timed out after {settings.UdsTimeoutSeconds}s.");
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "UDS request to {Url} failed", url);
-            return null;
+            return UdsAttempt.Failed($"UDS request to {url} failed: {ex.Message}");
         }
     }
 
@@ -97,12 +127,31 @@ public class CucmUdsClient
         return $"https://{settings.UdsHost}:{port}/cucm-uds/users?number={encoded}";
     }
 
+    /// <summary>Normalized forms of the requested number, used for both the JSON and XML matches.</summary>
+    private static List<string> Candidates(string number)
+    {
+        var candidates = PhoneNormalizer.NormalizeCandidates(number).ToList();
+        if (candidates.Count == 0) candidates.Add(number);
+        return candidates;
+    }
+
+    /// <summary>
+    /// True when the user's number equals the requested number in any normalized form. UDS reports
+    /// numbers formatted as the user typed them, so both sides are normalized before comparing.
+    /// </summary>
+    private static bool Matches(string? userNumber, List<string> candidates)
+    {
+        if (string.IsNullOrWhiteSpace(userNumber)) return false;
+
+        return Candidates(userNumber).Any(candidate => candidates.Contains(candidate, StringComparer.Ordinal));
+    }
+
     /// <summary>
     /// Tries to parse UDS JSON. Returns the display name only when the match is unambiguous.
     /// UDS may return users whose phoneNumber differs from the requested number; we check
     /// phoneNumber, homeNumber and mobileNumber, and reject when more than one user matches.
     /// </summary>
-    private static string? TryParseUdsJson(string body, string requestedNumber, List<string> candidates)
+    private static string? TryParseUdsJson(string body, List<string> candidates)
     {
         try
         {
@@ -112,7 +161,7 @@ public class CucmUdsClient
             // Try the common shape: { "users": [ { "phoneNumber": "...", "displayName": "..." } ] }
             if (root.TryGetProperty("users", out var users) && users.ValueKind == JsonValueKind.Array)
             {
-                return ResolveFromUdsUsers(users.EnumerateArray(), requestedNumber, candidates);
+                return ResolveFromUdsUsers(users.EnumerateArray(), candidates);
             }
 
             // Try array at root.
@@ -120,7 +169,7 @@ public class CucmUdsClient
             {
                 var list = new List<JsonElement>();
                 foreach (var item in root.EnumerateArray()) list.Add(item);
-                return ResolveFromUdsUsers(list, requestedNumber, candidates);
+                return ResolveFromUdsUsers(list, candidates);
             }
 
             return null;
@@ -133,10 +182,10 @@ public class CucmUdsClient
 
     /// <summary>
     /// Resolves a UDS user list. Only a single exact match (phoneNumber/homeNumber/mobileNumber equal
-    /// to requestedNumber in any normalized form) is accepted. The name is built as firstname + lastname when present,
-    /// otherwise displayName. Ambiguous matches (more than one user matching the same number) are rejected.
+    /// to the requested number in any normalized form) is accepted. The name is built as
+    /// firstname + lastname when present, otherwise displayName. Ambiguous matches are rejected.
     /// </summary>
-    private static string? ResolveFromUdsUsers(IEnumerable<JsonElement> users, string requestedNumber, List<string> candidates)
+    private static string? ResolveFromUdsUsers(IEnumerable<JsonElement> users, List<string> candidates)
     {
         var matchedUser = (JsonElement?)null;
         var matchedCount = 0;
@@ -150,7 +199,7 @@ public class CucmUdsClient
                 GetOptionalString(u, "mobileNumber")
             };
 
-            if (numbers.Any(n => !string.IsNullOrWhiteSpace(n) && candidates.Any(c => string.Equals(n, c, StringComparison.OrdinalIgnoreCase))))
+            if (numbers.Any(n => Matches(n, candidates)))
             {
                 matchedCount++;
                 matchedUser = u;
@@ -183,7 +232,7 @@ public class CucmUdsClient
         return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
     }
 
-    private static string? TryParseUdsXml(string body, string requestedNumber, List<string> candidates)
+    private static string? TryParseUdsXml(string body, List<string> candidates)
     {
         try
         {
@@ -204,7 +253,7 @@ public class CucmUdsClient
                     GetElementValue(userElement, "mobileNumber")
                 };
 
-                if (numbers.Any(n => !string.IsNullOrWhiteSpace(n) && candidates.Any(c => string.Equals(n, c, StringComparison.OrdinalIgnoreCase))))
+                if (numbers.Any(n => Matches(n, candidates)))
                 {
                     matchedCount++;
                     matchedUser = userElement;
@@ -241,23 +290,15 @@ public class CucmUdsClient
             .FirstOrDefault(e => string.Equals(e.Name.LocalName, localName, StringComparison.OrdinalIgnoreCase))
             ?.Value;
 
-    private static Func<HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool> ValidateWithThumbprint(string thumbprint)
-    {
-        if (string.IsNullOrEmpty(thumbprint))
-            return (req, cert, chain, errors) => errors == SslPolicyErrors.None;
-
-        return (req, cert, chain, errors) =>
-        {
-            if (errors == SslPolicyErrors.None && cert is not null)
-            {
-                var certThumb = cert.Thumbprint?.ToUpperInvariant() ?? string.Empty;
-                return string.Equals(certThumb, thumbprint.ToUpperInvariant(), StringComparison.Ordinal);
-            }
-
-            return false;
-        };
-    }
-
     private static string Truncate(string value, int maxLength) =>
         value?.Length <= maxLength ? value : value[..maxLength] + "…";
+
+    /// <summary>Outcome of one UDS call: the name, the HTTP status, or the connection error.</summary>
+    private sealed record UdsAttempt(string? Name, string? Status, string? Error)
+    {
+        public static UdsAttempt Failed(string error) => new(null, null, error);
+    }
 }
+
+/// <summary>Result of the UDS Test button: whether the connection worked and what to show.</summary>
+public sealed record UdsTestResult(bool Ok, string Message);

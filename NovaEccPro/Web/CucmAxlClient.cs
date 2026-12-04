@@ -1,7 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Security;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
@@ -247,31 +245,8 @@ public class CucmAxlClient
     {
         return new HttpClientHandler
         {
-            ServerCertificateCustomValidationCallback = settings.TlsValidateCertificates
-                ? ValidateWithThumbprint(settings.TlsTrustedThumbprint)
-                : (HttpRequestMessage, cert, chain, errors) => true
-        };
-    }
-
-    private static Func<HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool> ValidateWithThumbprint(string thumbprint)
-    {
-        if (string.IsNullOrEmpty(thumbprint))
-        {
-            // Default SSL validation.
-            return (req, cert, chain, errors) => errors == SslPolicyErrors.None;
-        }
-
-        return (req, cert, chain, errors) =>
-        {
-            if (cert is not null)
-            {
-                var certThumb = cert.Thumbprint?.ToUpperInvariant() ?? string.Empty;
-                if (string.Equals(certThumb, thumbprint.ToUpperInvariant(), StringComparison.Ordinal))
-                    return true;
-            }
-
-            // Fall back to default chain validation when thumbprint doesn't match.
-            return errors == SslPolicyErrors.None;
+            ServerCertificateCustomValidationCallback = TlsValidation.CreateCallback(
+                settings.TlsValidateCertificates, settings.TlsTrustedThumbprint)
         };
     }
 

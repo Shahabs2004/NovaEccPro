@@ -477,12 +477,10 @@ public static class ApiEndpoints
             };
 
             var client = app.Services.GetRequiredService<CucmUdsClient>();
-            var result = await client.ResolveAsync(settings, "0000000000", cancellationToken);
+            var result = await client.TestAsync(settings, "0000000000", cancellationToken);
 
-            if (result is null)
-                return Results.Ok(new { ok = true, message = "UDS connection succeeded (no matching user for test number)." });
-
-            return Results.Ok(new { ok = true, message = $"UDS test succeeded. Found: {result}" });
+            // The message carries the HTTP status, the connection error or the matched user.
+            return Results.Ok(new { ok = result.Ok, message = result.Message });
         });
 
         app.MapGet("/api/service", async () =>
