@@ -155,8 +155,8 @@ status, the connection error, or the matched user.
 | Name field priority | `FirstLast,AlertingName,Display,Description` | First field in this list that has a value wins |
 | Name format | `{FirstName} {LastName}` | Applied when the winning field is first + last |
 | Name cleanup regex / replacement | empty | Applied after the field is chosen; empty disables cleanup |
-| Cache seconds | 300 | How long a resolved name is kept |
-| Negative cache seconds | 60 | How long a known miss is remembered |
+| Cache seconds | 300 | How long a resolved **UDS** or PhoneBook name is kept; the AXL snapshot is not affected |
+| Negative cache seconds | 60 | How long a known miss is remembered in the UDS cache |
 | DID mappings | empty | `fullDID=extension` per line, for numbers that are not extension DNs |
 | Send AXL/UDS names to phones | off | Off: phones only ever receive PhoneBook names |
 
@@ -202,6 +202,20 @@ Caches are invalidated automatically:
 - Saving settings clears the CUCM directory snapshot and triggers a refresh.
 - Adding, editing, importing or deleting phone book entries invalidates the phone book cache.
 
+### 6.1 How long names are kept
+
+Names loaded by an AXL refresh are held in a **directory snapshot** that does not expire with a
+timer. A name stays until the next **successful** refresh replaces the whole snapshot, or until the
+settings are saved (which clears it and starts a refresh). A refresh that fails, or returns no
+rows, keeps the previous snapshot, so names are never lost because a refresh was late or CUCM was
+unreachable for a while.
+
+The snapshot is also authoritative over the other sources: when a successful refresh has a name for
+a number, a later UDS or PhoneBook result for that number does not overwrite it. UDS names live for
+**Cache seconds** and known misses for **Negative cache seconds**, and both are cleared when the
+settings are saved. Changing **Cache seconds** therefore affects UDS lookups, never how long AXL
+names stay visible.
+
 ---
 
 ## 7. Test checklist
@@ -246,6 +260,7 @@ Run these in order on a new installation. Each step states what a healthy result
 | Name resolved but phone shows the number | **Send AXL/UDS names to phones** is off, or the name was not cached yet | Turn the option on and let the snapshot load |
 | Called name appears a moment late | Called names are resolved after the response is sent | Expected |
 | Name updated in CUCM but phone is unchanged | Snapshot is refreshed on the interval | Press **Refresh**, or wait for the next refresh |
+| AXL name still shown after hours with CUCM unreachable | The snapshot has no timer and is kept until a refresh succeeds | Expected; fix the AXL connection and press **Refresh** |
 | Cleanup regex no longer wanted | Clearing the field disables cleanup | Save the page with the field empty |
 
 ---

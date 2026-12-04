@@ -6,15 +6,28 @@ namespace NovaEccPro.Web;
 
 /// <summary>
 /// In-memory cache of CUCM directory names resolved via AXL/UDS.
-/// Keys are normalized numbers. Entries expire after their TTL (positive or negative).
+/// Keys are normalized numbers. Names loaded from an AXL refresh are part of the directory
+/// snapshot and never expire: the snapshot is replaced only by a successful refresh, or cleared
+/// when settings are saved. UDS and PhoneBook entries expire after their TTL (positive or negative).
 /// </summary>
 public sealed class CucmDirectoryCache
 {
     private readonly ILogger<CucmDirectoryCache> _logger;
+    private readonly Func<DateTimeOffset> _clock;
     private readonly object _gate = new();
     private readonly Dictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
 
-    public CucmDirectoryCache(ILogger<CucmDirectoryCache> logger) => _logger = logger;
+    public CucmDirectoryCache(ILogger<CucmDirectoryCache> logger)
+        : this(logger, () => DateTimeOffset.UtcNow)
+    {
+    }
+
+    /// <summary>Creates the cache with an injectable clock, so expiry can be tested without waiting.</summary>
+    internal CucmDirectoryCache(ILogger<CucmDirectoryCache> logger, Func<DateTimeOffset> clock)
+    {
+        _logger = logger;
+        _clock = clock;
+    }
 
     public string? Get(string number) => TryGet(number, out var name, out _) ? name : null;
 
@@ -22,9 +35,10 @@ public sealed class CucmDirectoryCache
     {
         lock (_gate)
         {
+            var now = _clock();
             if (_entries.TryGetValue(number, out var entry))
             {
-                if (entry.Expired)
+                if (entry.IsExpired(now))
                 {
                     _entries.Remove(number);
                     name = null;
@@ -45,7 +59,17 @@ public sealed class CucmDirectoryCache
     {
         lock (_gate)
         {
-            _entries[number] = new CacheEntry(name, rawName, source, cacheSeconds, negativeCacheSeconds);
+            // The directory snapshot is authoritative: a UDS or PhoneBook result must not replace
+            // a name that a successful AXL refresh put there.
+            if (_entries.TryGetValue(number, out var existing) &&
+                existing.IsSnapshot &&
+                !string.IsNullOrEmpty(existing.Name))
+            {
+                return;
+            }
+
+            _entries[number] = new CacheEntry(
+                name, rawName, source, CacheEntry.Lifetime(name, cacheSeconds, negativeCacheSeconds, _clock()), false);
         }
     }
 
@@ -56,9 +80,12 @@ public sealed class CucmDirectoryCache
     {
         lock (_gate)
         {
-            if (_entries.TryGetValue(number, out var entry) && !entry.Expired)
-                return entry.RawName;
-            _entries.Remove(number);
+            if (_entries.TryGetValue(number, out var entry))
+            {
+                if (!entry.IsExpired(_clock())) return entry.RawName;
+                _entries.Remove(number);
+                return null;
+            }
         }
         return null;
     }
@@ -85,8 +112,8 @@ public sealed class CucmDirectoryCache
             if (string.IsNullOrEmpty(group.Key)) continue;
 
             var (name, rawName) = PickName(group, settings);
-            snapshot[group.Key] = new CacheEntry(
-                name, rawName, "Axl", settings.CacheSeconds, settings.NegativeCacheSeconds);
+            // Snapshot entries carry no expiry: a refresh that fails cannot make names disappear.
+            snapshot[group.Key] = new CacheEntry(name, rawName, "Axl", expiresAt: null, isSnapshot: true);
         }
 
         lock (_gate)
@@ -210,22 +237,30 @@ public sealed class CucmDirectoryCache
         public string? Name { get; }
         public string? RawName { get; }
         public string Source { get; }
-        public DateTimeOffset ExpiresAt { get; }
-        public bool Expired => DateTimeOffset.UtcNow > ExpiresAt;
+        public DateTimeOffset? ExpiresAt { get; }
+        public bool IsSnapshot { get; }
+        public bool IsExpired(DateTimeOffset now) => ExpiresAt is { } expiresAt && now > expiresAt;
 
-        public CacheEntry(string? name, string? rawName, string source, int cacheSeconds, int negativeCacheSeconds)
+        public CacheEntry(string? name, string? rawName, string source, DateTimeOffset? expiresAt, bool isSnapshot)
         {
             Name = name;
             RawName = rawName;
             Source = source;
+            ExpiresAt = expiresAt;
+            IsSnapshot = isSnapshot;
+        }
 
-            // Resolved names live for CacheSeconds, misses for NegativeCacheSeconds; a
-            // non-positive setting falls back to that entry kind's default.
+        /// <summary>
+        /// Expiry for a UDS or PhoneBook entry: resolved names live for CacheSeconds, misses for
+        /// NegativeCacheSeconds; a non-positive setting falls back to that entry kind's default.
+        /// </summary>
+        public static DateTimeOffset Lifetime(string? name, int cacheSeconds, int negativeCacheSeconds, DateTimeOffset now)
+        {
             var lifetime = string.IsNullOrEmpty(name)
                 ? (negativeCacheSeconds > 0 ? negativeCacheSeconds : 60)
                 : (cacheSeconds > 0 ? cacheSeconds : 300);
 
-            ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(lifetime);
+            return now.AddSeconds(lifetime);
         }
     }
 }
