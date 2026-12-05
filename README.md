@@ -316,13 +316,7 @@ If you find this project helpful and would like to support its development, you 
 | Address | `TSRrvhGgAdE2K3hyCvV4RqTgxjPLiJGz1c` |
 | Minimum deposit | 0.03 |
 
-### Other methods
-
-[PayPal](https://paypal.com/donate) · [Crypto Wallet] · [Other Methods]
-
 *Donations are greatly appreciated and help cover hosting, domains, and ongoing development.*
-
----
 
 ---
 
