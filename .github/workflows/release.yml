@@ -38,8 +38,24 @@ jobs:
           $zip = "NovaEccPro-${{ steps.ver.outputs.version }}-win-x64.zip"
           Compress-Archive -Path "NovaEccPro/publish/*" -DestinationPath $zip
 
+      # A release must belong to a tag. On a tag push that is the pushed tag;
+      # on a manual run there is no tag ref, so build one from version.txt.
+      - name: Resolve release tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
+          } else {
+            $tag = "v${{ steps.ver.outputs.version }}"
+          }
+          "name=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag: $tag"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
           files: NovaEccPro-*-win-x64.zip
           generate_release_notes: true
