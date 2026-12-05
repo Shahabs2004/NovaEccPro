@@ -298,3 +298,32 @@ Logs: `%ProgramData%\NovaEccPro\logs\app-YYYYMMDD.log` (kept 30 days).
 - `decision` is always `Permit` by design — this is a caller-name service, not a call blocker.
 - AXL query tables/columns verified against live CUCM 15 for the linked-DN case.
   Unlinked DNs fall back to alertingname/display/description.
+
+## Recent Changes
+
+The following changes have been recently implemented and are reflected in the `main` branch:
+
+- **UDS Timeout Increased**: Default UDS timeout raised from 10s to 30s to prevent resolution timeouts on CUCM directory lookups
+- **Called Name Resolution**: Dashboard tables now display `CallerName → CalledName` format with "Unknown" fallback when resolution returns null
+- **API Name Field**: API now returns raw `name` field instead of `DisplayName` fallback, enabling proper null display
+- **Called Name Storage**: Called-name resolution stores null instead of number when no directory entry matches
+- **UDS Warning Fix**: Fixed misleading "UDS response was neither JSON nor XML" warning — only logs when response is truly not JSON/XML
+- **Background Service**: Called-name resolution queue processes post-response names via bounded queue and hosted background service
+
+## Donate
+
+If you find this project helpful and would like to support its development, you can donate via:
+
+<!-- Wallet addresses will be added here -->
+
+[PayPal](https://paypal.com/donate) · [Crypto Wallet] · [Other Methods]
+
+*Donations are greatly appreciated and help cover hosting, domains, and ongoing development.*
+
+---
+
+_This project is not affiliated with Cisco Systems, Inc._
+
+## License
+
+Private project — all rights reserved by Shahab Sadeghi.
