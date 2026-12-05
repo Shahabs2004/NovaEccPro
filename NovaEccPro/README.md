@@ -6,8 +6,6 @@ It replaces the old PHP/IIIS approach: one .NET executable that runs either as a
 or as a console app, serves its own HTTP endpoint through Kestrel, reads names from **SQL Server**
 and shows a live dashboard of every request and answer it produced.
 
-**Programmer: Shahab Sadeghi**
-
 ---
 
 ## What it does
