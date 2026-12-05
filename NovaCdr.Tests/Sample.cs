@@ -4,10 +4,12 @@ namespace NovaCdr.Tests;
 
 public static class Sample
 {
-    private static readonly string[] Headers = new[]
+    public static readonly string[] Headers = new[]
     {
-        "cdrRecordType","globalCallID_callManagerId","globalCallID_callId","origLegCallIdentifier","dateTimeOrigination","origNodeId","origSpan","origIpAddr","callingPartyNumber","callingPartyUnicodeLoginUserID","origCause_location","origCause_value","origPrecedenceLevel","origMediaTransportAddress_IP","origMediaTransportAddress_Port","origMediaCap_payloadCapability","origMediaCap_maxFramesPerPacket","origMediaCap_g723BitRate","origVideoCap_Codec","origVideoCap_Bandwidth","origVideoCap_Resolution","origVideoTransportAddress_IP","origVideoTransportAddress_Port","origRSVPAudioStat","origRSVPVideoStat","destLegIdentifier","destNodeId","destSpan","destIpAddr","originalCalledPartyNumber","finalCalledPartyNumber","finalCalledPartyUnicodeLoginUserID","destCause_location","destCause_value","destPrecedenceLevel","destMediaTransportAddress_IP","destMediaTransportAddress_Port","destMediaCap_payloadCapability","destMediaCap_maxFramesPerPacket","destMediaCap_g723BitRate","destVideoCap_Codec","destVideoCap_Bandwidth","destVideoCap_Resolution","destVideoTransportAddress_IP","destVideoTransportAddress_Port","destRSVPAudioStat","destRSVPVideoStat","dateTimeConnect","dateTimeDisconnect","lastRedirectDn","pkid","originalCalledPartyNumberPartition","callingPartyNumberPartition","finalCalledPartyNumberPartition","lastRedirectDnPartition","duration","origDeviceName","destDeviceName","origCallTerminationOnBehalfOf","destCallTerminationOnBehalfOf","origCalledPartyRedirectOnBehalfOf","lastRedirectRedirectOnBehalfOf","origCalledPartyRedirectReason","lastRedirectRedirectReason","destConversationId","globalCallId_ClusterID","joinOnBehalfOf","comment","authCodeDescription","authorizationLevel","clientMatterCode","origDTMFMethod","destDTMFMethod","callSecuredStatus","origConversationId","origMediaCap_Bandwidth","destMediaCap_Bandwidth","authorizationCodeValue","outpulsedCallingPartyNumber","outpulsedCalledPartyNumber","origIpv4v6Addr","destIpv4v6Addr","origVideoCap_Codec_Channel2","origVideoCap_Bandwidth_Channel2","origVideoCap_Resolution_Channel2","origVideoTransportAddress_IP_Channel2","origVideoTransportAddress_Port_Channel2","origVideoChannel_Role_Channel2","destVideoCap_Codec_Channel2","destVideoCap_Bandwidth_Channel2","destVideoCap_Resolution_Channel2","destVideoTransportAddress_IP_Channel2","destVideoTransportAddress_Port_Channel2","destVideoChannel_Role_Channel2","IncomingProtocolID","IncomingProtocolCallRef","OutgoingProtocolID","OutgoingProtocolCallRef","currentRoutingReason","origRoutingReason","lastRedirectingRoutingReason","huntPilotPartition","huntPilotDN"
+        "cdrRecordType","globalCallId_ClusterID","globalCallID_callManagerId","globalCallID_callId","pkid","dateTimeOrigination","dateTimeConnect","dateTimeDisconnect","duration","callingPartyNumber","originalCalledPartyNumber","finalCalledPartyNumber","lastRedirectDn","callingPartyUnicodeLoginUserID","finalCalledPartyUnicodeLoginUserID","origDeviceName","destDeviceName","origCause_value","destCause_value","lastRedirectRedirectReason","huntPilotDN"
     };
+
+    public static IReadOnlyList<string> Columns => Headers;
 
     private static readonly Dictionary<string, string> Defaults = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -15,15 +17,32 @@ public static class Sample
         ["globalCallId_ClusterID"] = "CL1",
         ["globalCallID_callManagerId"] = "1",
         ["globalCallID_callId"] = "1",
-        ["dateTimeOrigination"] = "1796439660",
-        ["dateTimeDisconnect"] = "1796439660",
         ["pkid"] = "00000000-0000-0000-0000-000000000001",
+        ["dateTimeOrigination"] = "1796439660",
+        ["dateTimeConnect"] = "0",
+        ["dateTimeDisconnect"] = "1796439660",
+        ["duration"] = "0",
+        ["callingPartyNumber"] = "1001",
+        ["originalCalledPartyNumber"] = "1002",
+        ["finalCalledPartyNumber"] = "1002",
+        ["lastRedirectDn"] = "",
+        ["callingPartyUnicodeLoginUserID"] = "",
+        ["finalCalledPartyUnicodeLoginUserID"] = "",
+        ["origDeviceName"] = "",
+        ["destDeviceName"] = "",
+        ["origCause_value"] = "0",
+        ["destCause_value"] = "0",
+        ["lastRedirectRedirectReason"] = "0",
+        ["huntPilotDN"] = "",
     };
 
-    public static string Csv(params Dictionary<string, string>[] rows)
+    public static string Csv(params Dictionary<string, string>[] rows) => Csv((IEnumerable<string>)Headers, rows);
+
+    public static string Csv(IEnumerable<string> columns, params Dictionary<string, string>[] rows)
     {
+        var cols = columns.ToArray();
         var sb = new StringBuilder();
-        sb.AppendLine(string.Join(",", Headers.Select(Escape)));
+        sb.AppendLine(string.Join(",", cols.Select(Escape)));
         if (rows is null || rows.Length == 0)
         {
             // header only
@@ -38,12 +57,14 @@ public static class Sample
                     foreach (var kv in row)
                         merged[kv.Key] = kv.Value;
                 }
-                sb.AppendLine(string.Join(",", Headers.Select(h =>
-                    Escape(merged.TryGetValue(h, out var v) ? v : string.Empty))));
+                sb.AppendLine(string.Join(",", cols.Select(c =>
+                    Escape(merged.TryGetValue(c, out var v) ? v : string.Empty))));
             }
         }
         return sb.ToString();
     }
+
+    public static string Csv(Dictionary<string, string>[] rows, IEnumerable<string> columns) => Csv(columns, rows);
 
     private static string Escape(string value)
     {
