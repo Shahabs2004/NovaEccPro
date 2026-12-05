@@ -731,7 +731,9 @@
         box.textContent = 'Resolving…';
 
         try {
-            const result = await api('/api/cucm/resolve', { json: { number } });
+            // The /api/cucm/resolve endpoint is MapGet and expects the number as a query
+            // parameter, not a JSON body.  Pass it directly in the URL.
+            const result = await api(`/api/cucm/resolve?number=${encodeURIComponent(number)}`);
 
             if (!result.ok) {
                 box.className = 'result-box bad';
