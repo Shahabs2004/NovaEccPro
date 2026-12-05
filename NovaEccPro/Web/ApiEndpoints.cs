@@ -424,7 +424,7 @@ public static class ApiEndpoints
                 normalized = result.normalizedNumber,
                 source = result.source,
                 matchedField = result.matchedField,
-                name = result.DisplayName,
+                name = result.name,
                 rawName = result.rawName,
                 found = !string.IsNullOrEmpty(result.name),
                 elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1)
