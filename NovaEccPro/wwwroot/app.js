@@ -173,10 +173,14 @@
                 : record.action === 'reject' ? 'Deny'
                 : record.action === 'divert' ? 'Divert' : 'Permit';
 
+            const recentNameParts = [record.name, record.calledName]
+                .filter(value => value && String(value).trim())
+                .map(value => String(value).trim());
+            const recentNameText = recentNameParts.length ? recentNameParts.join(' → ') : '—';
             return `<tr>
                 <td>${time(record.timeUtc)}</td>
                 <td class="mono">${escapeHtml(record.callerNumber || '—')}</td>
-                <td>${escapeHtml(record.name || '—')}</td>
+                <td>${escapeHtml(recentNameText)}</td>
                 <td><span class="chip ${chip}">${label}</span></td>
                 <td class="num">${record.durationMs}</td>
                 <td class="muted">${escapeHtml(record.remoteAddress)}</td>
@@ -196,7 +200,8 @@
             return (record.callerNumber || '').toLowerCase().includes(filter)
                 || (record.calledNumber || '').toLowerCase().includes(filter)
                 || (record.transformedCalledNumber || '').toLowerCase().includes(filter)
-                || (record.name || '').toLowerCase().includes(filter);
+                || (record.name || '').toLowerCase().includes(filter)
+                || (record.calledName || '').toLowerCase().includes(filter);
         });
 
         if (!items.length) {
@@ -219,11 +224,15 @@
                 .map(value => String(value).trim());
             const uniquePath = pathParts.filter((value, index) => index === 0 || value !== pathParts[index - 1]);
             const pathText = uniquePath.length ? uniquePath.join(' → ') : '—';
+            const nameParts = [record.name, record.calledName]
+                .filter(value => value && String(value).trim())
+                .map(value => String(value).trim());
+            const nameText = nameParts.length ? nameParts.join(' → ') : '—';
             const row = `<tr class="req-row ${open ? 'open' : ''}" data-id="${record.id}">
                 <td class="num muted">${record.id}</td>
                 <td>${time(record.timeUtc)}</td>
                 <td class="mono">${escapeHtml(pathText)}</td>
-                <td>${escapeHtml(record.name || '—')}</td>
+                <td>${escapeHtml(nameText)}</td>
                 <td><span class="chip ${chip}">${label}</span></td>
                 <td class="num">${record.durationMs}</td>
                 <td class="muted">${escapeHtml(record.remoteAddress)}${record.fromCache ? ' · cache' : ''}</td>
