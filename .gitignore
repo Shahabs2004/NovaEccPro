@@ -22,3 +22,7 @@ numbers.csv
 # NuGet
 *.nupkg
 "
+# Real call records must never be committed
+*CDR*.txt
+cdr_*
+cmr_*
