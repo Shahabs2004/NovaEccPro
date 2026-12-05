@@ -46,8 +46,12 @@ jobs:
         run: |
           if ($env:GITHUB_REF -like 'refs/tags/*') {
             $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
+            "prerelease=false" >> $env:GITHUB_OUTPUT
           } else {
-            $tag = "v${{ steps.ver.outputs.version }}"
+            # A manual run must not rewrite a release that was already
+            # published, so every build gets its own tag and pre-release.
+            $tag = "v${{ steps.ver.outputs.version }}-build.${{ github.run_number }}"
+            "prerelease=true" >> $env:GITHUB_OUTPUT
           }
           "name=$tag" >> $env:GITHUB_OUTPUT
           Write-Host "Release tag: $tag"
@@ -57,5 +61,6 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
+          prerelease: ${{ steps.tag.outputs.prerelease }}
           files: NovaEccPro-*-win-x64.zip
           generate_release_notes: true
