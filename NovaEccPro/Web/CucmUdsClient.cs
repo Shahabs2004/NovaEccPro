@@ -97,8 +97,27 @@ public class CucmUdsClient
             var candidates = Candidates(number);
 
             // UDS returns JSON by default. Try JSON first.
-            var jsonName = TryParseUdsJson(body, candidates);
-            if (jsonName is not null) return new UdsAttempt(jsonName, status, null);
+            // Check if the body is valid JSON first, so we can distinguish between
+            // 'valid JSON with 0 results' (a normal outcome) and 'not JSON at all'.
+            bool isJson = false;
+            string? jsonName = null;
+            try
+            {
+                using var _ = JsonDocument.Parse(body);
+                isJson = true;
+                jsonName = TryParseUdsJson(body, candidates);
+            }
+            catch
+            {
+                // Not valid JSON; fall through to XML parsing below.
+            }
+
+            if (isJson)
+            {
+                // Valid JSON: even when no users matched (0 results), this is a normal
+                // outcome, not an error. Return null without trying XML or logging a warning.
+                return new UdsAttempt(jsonName, status, null);
+            }
 
             // Some UDS deployments return XML.
             var xmlName = TryParseUdsXml(body, candidates);

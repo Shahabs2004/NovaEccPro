@@ -191,7 +191,7 @@ public sealed class CalledNameResolutionQueue
             if (item.Target == RequestNameTarget.Caller)
                 requestLog.SetCallerName(item.RecordId, result.name);
             else
-                requestLog.SetCalledName(item.RecordId, result.DisplayName, result.source);
+                requestLog.SetCalledName(item.RecordId, result.name, result.source);
         }
         catch (Exception ex)
         {

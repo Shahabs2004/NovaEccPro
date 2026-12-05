@@ -129,7 +129,7 @@ public sealed class RequestLog
         }
     }
 
-    internal void SetCalledName(long recordId, string calledName, string source)
+    internal void SetCalledName(long recordId, string? calledName, string source)
     {
         lock (_gate)
         {
