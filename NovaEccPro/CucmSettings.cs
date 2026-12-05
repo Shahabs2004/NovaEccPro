@@ -18,7 +18,7 @@ public sealed class CucmSettings
     public int UdsPort { get; set; } = 8443;
     public string UdsUser { get; set; } = string.Empty;
     public string UdsPassword { get; set; } = string.Empty;
-    public int UdsTimeoutSeconds { get; set; } = 10;
+    public int UdsTimeoutSeconds { get; set; } = 30;
 
     public bool TlsValidateCertificates { get; set; } = true;
     public string TlsTrustedThumbprint { get; set; } = string.Empty;

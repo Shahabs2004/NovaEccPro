@@ -300,7 +300,7 @@ public sealed class SettingsDto
         public string UdsPassword { get; set; } = string.Empty;
         public bool UdsPasswordSet { get; set; }
         public bool ClearUdsPassword { get; set; }
-        public int UdsTimeoutSeconds { get; set; } = 10;
+        public int UdsTimeoutSeconds { get; set; } = 30;
 
         // TLS
         public bool TlsValidateCertificates { get; set; } = true;
