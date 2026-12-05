@@ -173,11 +173,9 @@
                 : record.action === 'reject' ? 'Deny'
                 : record.action === 'divert' ? 'Divert' : 'Permit';
 
-            const recentNameParts = [record.name, record.calledName]
-                .filter(value => value && String(value).trim())
-                .map(value => String(value).trim());
-            const recentNameText = recentNameParts.length ? recentNameParts.join(' → ') : '—';
-            return `<tr>
+            const callerName = (record.name && String(record.name).trim()) || 'Unknown';
+            const calledName = (record.calledName && String(record.calledName).trim()) || 'Unknown';
+            const recentNameText = callerName + ' → ' + calledName;            return `<tr>
                 <td>${time(record.timeUtc)}</td>
                 <td class="mono">${escapeHtml(record.callerNumber || '—')}</td>
                 <td>${escapeHtml(recentNameText)}</td>
@@ -224,10 +222,9 @@
                 .map(value => String(value).trim());
             const uniquePath = pathParts.filter((value, index) => index === 0 || value !== pathParts[index - 1]);
             const pathText = uniquePath.length ? uniquePath.join(' → ') : '—';
-            const nameParts = [record.name, record.calledName]
-                .filter(value => value && String(value).trim())
-                .map(value => String(value).trim());
-            const nameText = nameParts.length ? nameParts.join(' → ') : '—';
+            const callerName = (record.name && String(record.name).trim()) || 'Unknown';
+            const calledName = (record.calledName && String(record.calledName).trim()) || 'Unknown';
+            const nameText = callerName + ' → ' + calledName;
             const row = `<tr class="req-row ${open ? 'open' : ''}" data-id="${record.id}">
                 <td class="num muted">${record.id}</td>
                 <td>${time(record.timeUtc)}</td>
