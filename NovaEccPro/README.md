@@ -314,7 +314,16 @@ The following changes have been recently implemented and are reflected in the `m
 
 If you find this project helpful and would like to support its development, you can donate via:
 
-<!-- Wallet addresses will be added here -->
+### USDT (Tether)
+
+| Field | Value |
+|---|---|
+| Cryptocurrency | USDT / Tether |
+| Network | BEP20 (BSC) |
+| Address | `0xe67ba4827fbd92e160f8aec8ee18f1dc63443fbc` |
+| Minimum deposit | 0.01 |
+
+### Other methods
 
 [PayPal](https://paypal.com/donate) · [Crypto Wallet] · [Other Methods]
 
