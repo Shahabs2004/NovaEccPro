@@ -323,6 +323,15 @@ If you find this project helpful and would like to support its development, you 
 | Address | `0xe67ba4827fbd92e160f8aec8ee18f1dc63443fbc` |
 | Minimum deposit | 0.01 |
 
+### TRX (Tron)
+
+| Field | Value |
+|---|---|
+| Cryptocurrency | TRX (Tron) |
+| Network | TRC20 |
+| Address | `TSRrvhGgAdE2K3hyCvV4RqTgxjPLiJGz1c` |
+| Minimum deposit | 0.03 |
+
 ### Other methods
 
 [PayPal](https://paypal.com/donate) · [Crypto Wallet] · [Other Methods]
