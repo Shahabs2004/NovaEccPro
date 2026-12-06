@@ -34,7 +34,7 @@ Failure if: reporting disturbs live call routing; calls are silently lost or cou
 
 **Data:** keep the raw fields: calling, original called, final called, last redirect numbers and partitions, user IDs, device names, origination/connect/disconnect times (UTC), duration in seconds, cause values. Each CDR row describes a call segment with two legs; transfers and conferences can create several rows, grouped by cluster ID, call manager ID and call ID within a time window.
 
-**Names and departments (my call, owner unsure):** names from the CUCM directory, stored with the call at import. An extension table in the app holds department and name corrections, with CSV import and a button to re-apply them to past calls. Department is optional; blank shows as unknown. Filling it from CUCM is added only if the directory proves to have it.
+**Names and departments (my call, owner unsure):** names from the CUCM directory (AXL), kept in an extension table in the app that also holds department and name corrections, with CSV import. Names are looked up when calls are shown, not stored with each call, so a correction applies to past calls at once and no re-apply button is needed (changed in the names plan). Department is optional; blank shows as unknown. Filling it from CUCM is added only if the directory proves to have it.
 
 **Direction (my call, numbering unknown):** a number is internal if it is a known directory extension or has at most N digits (setting, default 5). A configured outside-line prefix is stripped from numbers a user types in search. Both internal = internal; only caller internal = outgoing; only called internal = incoming; otherwise "other". Computed so it can be recalculated after settings change. Original numbers are always shown.
 
