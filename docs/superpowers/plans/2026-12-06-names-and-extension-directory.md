@@ -38,7 +38,7 @@
 
 **Files:**
 - Modify: `NovaCdr.Core/Data/Schema.sql` (add `dbo.Extension`, idempotent like the existing tables)
-- Create: `NovaCdr.Core/Data/ExtensionStore.cs`, `NovaCdr.Tests/ExtensionStoreTests.cs`
+- Create: `NovaCdr.Core/Data/Extension.cs` (the record, `ExtensionSource`, `ExtensionKinds`, `ExtensionRules`), `NovaCdr.Core/Data/SqlHelper.cs`, `NovaCdr.Core/Data/ExtensionStore.cs`, `NovaCdr.Tests/ExtensionStoreTests.cs`
 - Modify: `NovaCdr.Core/Data/CallQuery.cs` (`MaxNumbers = 1000`)
 
 **Interfaces:**
@@ -70,13 +70,13 @@
 ### Task 2: CSV import and export
 
 **Files:**
-- Create: `NovaCdr.Core/Directory/ExtensionCsv.cs`, `NovaCdr.Tests/ExtensionCsvTests.cs`
+- Create: `NovaCdr.Core/Data/ExtensionCsv.cs` (namespace `NovaCdr.Core.Data`; a namespace or folder called `Directory` would hide `System.IO.Directory`), `NovaCdr.Tests/ExtensionCsvTests.cs`
 
 **Interfaces:**
 - Consumes: `Extension`, `ExtensionSource` from Task 1.
 - Produces:
   - `static class ExtensionCsv`
-  - `IReadOnlyList<Extension> Parse(TextReader reader, ExtensionSource source)` — header row by name, case-insensitive, columns `dn,name,department,kind,label,destination`; only `dn` required; unknown columns ignored; throws `CsvFormatException(int line, string message)`.
+  - `IReadOnlyList<Extension> Parse(TextReader reader, ExtensionSource source)` — header row by name, case-insensitive, columns `dn,name,department,kind,label,destination`; only `dn` required; unknown columns ignored; throws `CsvFormatException(int line, string message)` (a `FormatException`, message starts with `Line N: `).
   - `void Write(TextWriter writer, IEnumerable<Extension> rows)` — header `dn,name,department,kind,label,destination`, RFC 4180 quoting.
 
 - [ ] **Step 1: Write failing tests** (no SQL):
@@ -148,7 +148,7 @@
 ### Task 5: AXL client and directory mapping
 
 **Files:**
-- Create: `NovaCdr.Core/Directory/AxlClient.cs`, `NovaCdr.Core/Directory/DirectoryMapper.cs`, `NovaCdr.Tests/AxlTests.cs`
+- Create: `NovaCdr.Core/Cucm/AxlClient.cs`, `NovaCdr.Core/Cucm/DirectoryMapper.cs` (namespace `NovaCdr.Core.Cucm`), `NovaCdr.Tests/AxlTests.cs`
 
 **Interfaces:**
 - Produces:
