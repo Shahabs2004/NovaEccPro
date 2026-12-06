@@ -18,8 +18,8 @@ public sealed class ExtensionStore
 {
     private const int LookupChunk = 500;
 
-    // Case- and accent-insensitive whatever the database default is, and fine for Persian text.
-    private const string Collation = "Latin1_General_100_CI_AI";
+    // Persian-aware: case-insensitive and accent-insensitive for Arabic-based scripts.
+    private const string Collation = "Persian_100_CI_AI";
 
     private const string UpsertSql = """
         DECLARE @n INT;
@@ -69,33 +69,45 @@ public sealed class ExtensionStore
 
         if (clean.Count == 0) return 0;
 
-        await using var connection = await SqlHelper.OpenAsync(_connectionString, ct);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct);
-        await using var command = new SqlCommand(UpsertSql, connection, transaction) { CommandTimeout = 300 };
-
-        var dn = command.Parameters.Add("@dn", SqlDbType.NVarChar, ExtensionRules.DnLength);
-        var name = command.Parameters.Add("@name", SqlDbType.NVarChar, ExtensionRules.NameLength);
-        var department = command.Parameters.Add("@department", SqlDbType.NVarChar, ExtensionRules.DepartmentLength);
-        var kind = command.Parameters.Add("@kind", SqlDbType.NVarChar, 16);
-        var label = command.Parameters.Add("@label", SqlDbType.NVarChar, ExtensionRules.LabelLength);
-        var destination = command.Parameters.Add("@destination", SqlDbType.NVarChar, ExtensionRules.DestinationLength);
-        var source = command.Parameters.Add("@source", SqlDbType.TinyInt);
-
-        var written = 0;
-        foreach (var row in clean)
+        const int maxAttempts = 5;
+        for (var attempt = 1; ; attempt++)
         {
-            dn.Value = row.Dn;
-            name.Value = row.Name;
-            department.Value = row.Department;
-            kind.Value = row.Kind;
-            label.Value = row.Label;
-            destination.Value = row.Destination;
-            source.Value = (byte)row.Source;
-            written += Convert.ToInt32(await command.ExecuteScalarAsync(ct));
-        }
+            try
+            {
+                await using var connection = await SqlHelper.OpenAsync(_connectionString, ct);
+                await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct);
+                await using var command = new SqlCommand(UpsertSql, connection, transaction) { CommandTimeout = 300 };
 
-        await transaction.CommitAsync(ct);
-        return written;
+                var dn = command.Parameters.Add("@dn", SqlDbType.NVarChar, ExtensionRules.DnLength);
+                var name = command.Parameters.Add("@name", SqlDbType.NVarChar, ExtensionRules.NameLength);
+                var department = command.Parameters.Add("@department", SqlDbType.NVarChar, ExtensionRules.DepartmentLength);
+                var kind = command.Parameters.Add("@kind", SqlDbType.NVarChar, 16);
+                var label = command.Parameters.Add("@label", SqlDbType.NVarChar, ExtensionRules.LabelLength);
+                var destination = command.Parameters.Add("@destination", SqlDbType.NVarChar, ExtensionRules.DestinationLength);
+                var source = command.Parameters.Add("@source", SqlDbType.TinyInt);
+
+                var written = 0;
+                foreach (var row in clean)
+                {
+                    dn.Value = row.Dn;
+                    name.Value = row.Name;
+                    department.Value = row.Department;
+                    kind.Value = row.Kind;
+                    label.Value = row.Label;
+                    destination.Value = row.Destination;
+                    source.Value = (byte)row.Source;
+                    written += Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+                }
+
+                await transaction.CommitAsync(ct);
+                return written;
+            }
+            catch (SqlException ex) when (attempt < maxAttempts && (ex.Number == 1205 || ex.Number == 1213))
+            {
+                // Deadlock victim: retry the whole batch.
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), ct);
+            }
+        }
     }
 
     /// <summary>One page of rows ordered by DN. Text matches the DN, name or label.</summary>
