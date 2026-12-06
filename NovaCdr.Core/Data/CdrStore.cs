@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using NovaCdr.Core.Cdr;
+using NovaCdr.Core.Numbering;
 
 namespace NovaCdr.Core.Data;
 
@@ -109,6 +110,49 @@ public sealed class CdrStore
         await transaction.CommitAsync(ct);
         return new ImportResult(inserted, duplicates);
     }
+
+    /// <summary>One page of matching rows, newest first, and the number of all matches.</summary>
+    public async Task<CallPage> SearchAsync(CallQuery q, NumberingSettings n, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(_connectionString, ct);
+
+        int total;
+        await using (var count = new SqlCommand { Connection = connection, CommandTimeout = 120 })
+        {
+            var where = CallSql.Where(q, n, count.Parameters);
+            count.CommandText = $"SELECT COUNT(*) FROM dbo.[Call] {where};";
+            total = (int)(await count.ExecuteScalarAsync(ct))!;
+        }
+
+        var rows = new List<CdrRecord>();
+        await using (var select = new SqlCommand { Connection = connection, CommandTimeout = 120 })
+        {
+            var where = CallSql.Where(q, n, select.Parameters);
+            var size = Math.Clamp(q.PageSize, 1, CallQuery.MaxPageSize);
+            var offset = (long)(Math.Max(q.Page, 1) - 1) * size;
+            select.Parameters.Add("@offset", SqlDbType.BigInt).Value = offset;
+            select.Parameters.Add("@size", SqlDbType.Int).Value = size;
+            select.CommandText =
+                $"SELECT {ColumnList} FROM dbo.[Call] {where} " +
+                "ORDER BY OriginationUtc DESC, Id DESC OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY;";
+
+            await using var reader = await select.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                rows.Add(ReadRecord(reader));
+        }
+
+        return new CallPage(total, rows);
+    }
+
+    // Ordinals follow Columns.
+    private static CdrRecord ReadRecord(SqlDataReader r) => new(
+        r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3),
+        Utc(r.GetDateTime(4)), r.IsDBNull(5) ? null : Utc(r.GetDateTime(5)), Utc(r.GetDateTime(6)),
+        r.GetInt32(7), r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11),
+        r.GetString(12), r.GetString(13), r.GetString(14), r.GetString(15),
+        r.GetInt32(16), r.GetInt32(17), r.GetInt32(18), r.GetString(19));
+
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static DataTable BuildTable(IReadOnlyList<CdrRecord> records)
     {
