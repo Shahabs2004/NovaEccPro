@@ -119,10 +119,19 @@
     <section id="status" hidden>
       <h2>Import status</h2>
       <dl id="status-list"></dl>
+      <h3>Recent failed files</h3>
+      <ul id="failed"></ul>
       <h3>Files waiting more than 10 minutes</h3>
       <ul id="stuck"></ul>
       <h3>Warnings</h3>
       <ul id="warnings"></ul>
+      <h3>Database connection</h3>
+      <form id="connection-form">
+        <label>New SQL Server connection string (replaces the stored one)
+          <input type="text" id="new-connection" autocomplete="off" spellcheck="false" required>
+        </label>
+        <button type="submit">Save connection</button>
+      </form>
     </section>
   </main>
 

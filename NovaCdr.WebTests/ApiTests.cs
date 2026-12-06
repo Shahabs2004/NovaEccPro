@@ -322,7 +322,7 @@ public class ApiTests
         Assert.Equal("Internal", rows[1].GetProperty("direction").GetString());
         Assert.True(rows[1].GetProperty("forwarded").GetBoolean());
         Assert.False(rows[1].GetProperty("answered").GetBoolean());
-        Assert.Equal("1-7", rows[1].GetProperty("callKey").GetString());
+        Assert.Equal("C1-1-7", rows[1].GetProperty("callKey").GetString());
     }
 
     [Fact]
@@ -400,5 +400,97 @@ public class ApiTests
         Assert.StartsWith("default-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal(HttpStatusCode.OK, script.StatusCode);
         Assert.DoesNotContain("innerHTML", await script.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task CallKeyKeepsCallsOfDifferentClustersApart()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+        var a = TestHost.Call("a");
+        host.Calls.Rows.Add(a);
+        host.Calls.Rows.Add(a with { ClusterId = "C2", Pkid = "b" });
+        var client = await host.SignedInClientAsync();
+
+        var rows = (await Json(await client.GetAsync("/api/calls?from=2026/12/05"))).GetProperty("rows");
+
+        Assert.NotEqual(rows[0].GetProperty("callKey").GetString(), rows[1].GetProperty("callKey").GetString());
+    }
+
+    [Fact]
+    public async Task ConnectionCanBeChangedAfterSetup()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+        var client = await host.SignedInClientAsync();
+
+        var response = await client.PostAsJsonAsync("/api/connection", new { connectionString = "Server=db2;Database=NovaCdr" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Server=db2;Database=NovaCdr", host.Settings.ConnectionString);
+        Assert.True(PasswordHasher.Verify(TestHost.Password, host.Settings.Current.PasswordHash));
+    }
+
+    [Fact]
+    public async Task ChangingTheConnectionNeedsASession_401()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+
+        var response = await host.NewClient().PostAsJsonAsync("/api/connection", new { connectionString = "Server=db2" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("", host.Settings.ConnectionString);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("this is not a connection string")]
+    [InlineData("Database=OnlyADatabase")]
+    public async Task BadConnectionStrings_400AndNothingStored(string text)
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+        host.Settings.Update(s => s.ConnectionStringProtected = host.Settings.Protector.Protect("Server=keep"));
+        var client = await host.SignedInClientAsync();
+
+        var response = await client.PostAsJsonAsync("/api/connection", new { connectionString = text });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Server=keep", host.Settings.ConnectionString);
+    }
+
+    [Fact]
+    public async Task SetupRejectsAMalformedConnectionString()
+    {
+        await using var host = await TestHost.StartAsync();
+
+        var response = await host.NewClient().PostAsJsonAsync("/api/setup",
+            new { password = TestHost.Password, connectionString = "this is not a connection string" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.False(host.Settings.Current.IsSetUp);
+    }
+
+    [Fact]
+    public async Task SettingsFileDoesNotContainComputedValues()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+
+        Assert.DoesNotContain("IsSetUp", await File.ReadAllTextAsync(Path.Combine(host.Folder, "settings.json")));
+    }
+
+    [Fact]
+    public async Task StatusListsRecentFailuresWithTheirReason()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+        var failed = host.Settings.Current.FailedFolder;
+        Directory.CreateDirectory(failed);
+        await File.WriteAllTextAsync(Path.Combine(failed, "bad.txt"), "x");
+        await File.WriteAllTextAsync(Path.Combine(failed, "bad.txt.error.txt"), "Line 3: pkid is empty");
+        var client = await host.SignedInClientAsync();
+
+        var status = await Json(await client.GetAsync("/api/status"));
+
+        var item = status.GetProperty("recentFailed").EnumerateArray().Single();
+        Assert.Equal("bad.txt", item.GetProperty("name").GetString());
+        Assert.Equal("Line 3: pkid is empty", item.GetProperty("reason").GetString());
+        Assert.Equal(1, status.GetProperty("failedFiles").GetInt32());
     }
 }

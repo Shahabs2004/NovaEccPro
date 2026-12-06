@@ -25,6 +25,7 @@ public sealed class AppSettings
     /// <summary>Salted PBKDF2 hash of the admin password. Empty until setup has run.</summary>
     public string PasswordHash { get; set; } = "";
 
+    [JsonIgnore]
     public bool IsSetUp => PasswordHash.Length > 0;
 
     public AppSettings Clone() => JsonSerializer.Deserialize<AppSettings>(

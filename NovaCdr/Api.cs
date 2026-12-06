@@ -17,6 +17,7 @@ public sealed record AppServices(
 
 public sealed record SetupRequest(string? Password, string? ConnectionString);
 public sealed record LoginRequest(string? Password);
+public sealed record ConnectionRequest(string? ConnectionString);
 
 public sealed record CallRow(
     string Time, string Calling, string OriginalCalled, string FinalCalled, string LastRedirect,
@@ -111,7 +112,7 @@ public static class Api
                 return Error(400, $"The password can have at most {PasswordHasher.MaxLength} characters.");
 
             var connection = (body.ConnectionString ?? "").Trim();
-            if (connection.Length > MaxConnectionStringLength) return Error(400, "The connection string is too long.");
+            if (connection.Length > 0 && ConnectionProblem(connection) is string problem) return Error(400, problem);
 
             var hash = PasswordHasher.Hash(password);
             services.Settings.Update(s =>
@@ -158,6 +159,22 @@ public static class Api
             sessions.End(ctx.Request.Cookies[SessionStore.CookieName]);
             ctx.Response.Cookies.Delete(SessionStore.CookieName, new CookieOptions { Path = "/" });
             return Results.NoContent();
+        });
+
+        app.MapPost("/api/connection", async (HttpContext ctx) =>
+        {
+            if (Guard(ctx) is { } refused) return refused;
+            if (!ctx.Request.HasJsonContentType()) return Error(415, "Send JSON.");
+
+            var body = await ReadBody<ConnectionRequest>(ctx);
+            if (body is null) return Error(400, "The request is not valid JSON.");
+
+            var connection = (body.ConnectionString ?? "").Trim();
+            if (connection.Length == 0) return Error(400, "Enter a connection string.");
+            if (ConnectionProblem(connection) is string problem) return Error(400, problem);
+
+            services.Settings.Update(s => s.ConnectionStringProtected = services.Settings.Protector.Protect(connection));
+            return Results.Json(new { ok = true });
         });
 
         app.MapGet("/api/calls", async (HttpContext ctx) =>
@@ -220,9 +237,26 @@ public static class Api
                 lastErrorAt = Show(import.LastErrorUtc),
                 stuckFiles = stuck,
                 failedFiles,
+                recentFailed = RecentFailed(settings.FailedFolder),
                 warnings
             });
         });
+    }
+
+    /// <summary>Null when the text is a well-formed SQL Server connection string.</summary>
+    public static string? ConnectionProblem(string connection)
+    {
+        if (connection.Length > MaxConnectionStringLength) return "The connection string is too long.";
+
+        try
+        {
+            var parsed = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection);
+            return parsed.DataSource.Length == 0 ? "The connection string has no Server (Data Source)." : null;
+        }
+        catch (Exception e) when (e is ArgumentException or FormatException)
+        {
+            return "The connection string is not valid: " + e.Message;
+        }
     }
 
     private sealed record CallQueryResult(Core.Data.CallQuery Query, Core.Data.CallPage Page);
@@ -263,7 +297,7 @@ public static class Api
             r.CallingUser, r.CalledUser, classifier.GetDirection(r.Calling, r.FinalCalled).ToString(),
             r.DurationSeconds, $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}",
             r.ConnectUtc is not null, classifier.IsForwarded(r), classifier.IsConference(r),
-            classifier.IsSystemAttempt(r), $"{r.CallManagerId}-{r.CallId}", r.Pkid);
+            classifier.IsSystemAttempt(r), $"{r.ClusterId}-{r.CallManagerId}-{r.CallId}", r.Pkid);
     }
 
     private static List<object> StuckFiles(string folder, DateTimeOffset now, List<string> warnings)
@@ -284,6 +318,34 @@ public static class Api
         {
             warnings.Add("The incoming folder cannot be read: " + e.Message);
         }
+
+        return result;
+    }
+
+    private static List<object> RecentFailed(string folder)
+    {
+        var result = new List<object>();
+        try
+        {
+            var files = new DirectoryInfo(folder).EnumerateFiles()
+                .Where(f => !f.Name.EndsWith(".error.txt", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.LastWriteTimeUtc).Take(10);
+
+            foreach (var file in files)
+            {
+                var reason = "";
+                try
+                {
+                    using var reader = new StreamReader(file.FullName + ".error.txt");
+                    var buffer = new char[300];
+                    reason = new string(buffer, 0, reader.Read(buffer, 0, buffer.Length)).Trim();
+                }
+                catch (IOException) { /* no reason recorded */ }
+
+                result.Add(new { name = file.Name, reason });
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* reported by CountFailed */ }
 
         return result;
     }

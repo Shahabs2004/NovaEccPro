@@ -169,10 +169,11 @@ async function loadStatus() {
     const list = $("status-list");
     list.replaceChildren();
     addStatus(list, "Last scan", s.lastScan || "never");
-    addStatus(list, "Last scan result", s.lastImported + " imported, " + s.lastFailed + " failed, " + s.lastWaiting + " waiting");
-    addStatus(list, "Since the service started", s.totalImported + " imported, " + s.totalFailed + " failed");
+    addStatus(list, "Files in the last scan", s.lastImported + " imported, " + s.lastFailed + " failed, " + s.lastWaiting + " waiting");
+    addStatus(list, "Files since the service started", s.totalImported + " imported, " + s.totalFailed + " failed");
     addStatus(list, "Files in the failed folder", String(s.failedFiles));
     addStatus(list, "Last error", s.lastError ? s.lastError + " (" + s.lastErrorAt + ")" : "none");
+    fill("failed", s.recentFailed.map((f) => f.name + (f.reason ? " - " + f.reason : "")), "none");
     fill("stuck", s.stuckFiles.map((f) => f.name + " - " + f.bytes + " bytes, waiting " + f.ageMinutes + " min"), "none");
     fill("warnings", s.warnings, "none");
     show("status");
@@ -200,6 +201,15 @@ $("login-form").addEventListener("submit", async (ev) => {
     say("");
     await refreshState();
   } catch (e) { say(e.message, true); }
+});
+
+$("connection-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/connection", { body: { connectionString: $("new-connection").value } });
+    $("new-connection").value = "";
+    say("Connection saved. The next scan uses it.");
+  } catch (e) { handleError(e); }
 });
 
 $("filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); search(1); });

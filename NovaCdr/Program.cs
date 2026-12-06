@@ -1,7 +1,9 @@
 using NovaCdr;
 
-var dataFolder = Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaCdr");
+// NOVACDR_DATA_DIR lets a test run keep everything away from the real data folder.
+var dataFolder = Environment.GetEnvironmentVariable("NOVACDR_DATA_DIR") is { Length: > 0 } custom
+    ? custom
+    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaCdr");
 var clock = TimeProvider.System;
 
 var settings = new SettingsStore(Path.Combine(dataFolder, "settings.json"), new DpapiProtector());
