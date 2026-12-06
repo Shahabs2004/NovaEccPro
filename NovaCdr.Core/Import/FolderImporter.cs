@@ -25,6 +25,9 @@ public sealed class FolderImporter
     private readonly TimeProvider _clock;
     private readonly Dictionary<string, Sighting> _seen = new(StringComparer.Ordinal);
 
+    // Files already stored whose move to the archive failed: only the move is retried.
+    private readonly Dictionary<string, Sighting> _stored = new(StringComparer.Ordinal);
+
     public FolderImporter(
         ImportFolders folders,
         Func<string, IReadOnlyList<CdrRecord>, CancellationToken, Task<ImportResult>> save,
@@ -46,6 +49,8 @@ public sealed class FolderImporter
         var files = Directory.GetFiles(_folders.Incoming).OrderBy(f => f, StringComparer.Ordinal).ToList();
         foreach (var gone in _seen.Keys.Except(files).ToList())
             _seen.Remove(gone);
+        foreach (var gone in _stored.Keys.Except(files).ToList())
+            _stored.Remove(gone);
 
         int imported = 0, failed = 0, waiting = 0;
         var storageDown = false;
@@ -91,6 +96,9 @@ public sealed class FolderImporter
 
     private async Task<Outcome> ProcessAsync(string path, CancellationToken ct)
     {
+        if (_stored.TryGetValue(path, out var stored) && stored == _seen[path])
+            return TryArchive(path) ? Outcome.Imported : Outcome.Waiting;
+
         var name = Path.GetFileName(path);
         var isCmr = name.StartsWith("cmr_", StringComparison.OrdinalIgnoreCase);
         string text = string.Empty;
@@ -131,9 +139,12 @@ public sealed class FolderImporter
             return Outcome.StorageDown;
         }
 
-        // If the move fails the file is read again later; storage skips records it already has.
-        TryArchive(path);
-        return Outcome.Imported;
+        var sighting = _seen[path];
+        if (TryArchive(path))
+            return Outcome.Imported;
+
+        _stored[path] = sighting;
+        return Outcome.Waiting;
     }
 
     private bool TryArchive(string path)
@@ -173,6 +184,7 @@ public sealed class FolderImporter
 
             File.Move(path, target);
             _seen.Remove(path);
+            _stored.Remove(path);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

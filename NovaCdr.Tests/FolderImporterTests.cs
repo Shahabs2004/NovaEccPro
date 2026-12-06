@@ -150,6 +150,25 @@ public sealed class FolderImporterTests : IDisposable
     }
 
     [Fact]
+    public async Task ArchiveFailure_DoesNotSaveAgain()
+    {
+        // A file where the day folder should be makes the move fail.
+        Directory.CreateDirectory(_folders.Archive);
+        var blocker = Path.Combine(_folders.Archive, "2026-01-15");
+        File.WriteAllText(blocker, "x");
+        var path = Drop("cdr_a", Good);
+
+        Assert.Equal(new ScanResult(0, 0, 1), await ScanTwice());
+        Assert.Equal(new ScanResult(0, 0, 1), await Scan());
+        Assert.Equal(1, _saved.Count);
+
+        File.Delete(blocker);
+        Assert.Equal(new ScanResult(1, 0, 0), await Scan());
+        Assert.Equal(1, _saved.Count);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public async Task LockedFile_Waits()
     {
         var path = Drop("cdr_a", Good);
