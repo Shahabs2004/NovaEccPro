@@ -1,5 +1,6 @@
 :root { color-scheme: light dark; --line: #8884; --accent: #1b6ec2; }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; font: 15px/1.45 system-ui, "Segoe UI", Tahoma, sans-serif; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: .6rem 1rem; border-block-end: 1px solid var(--line); }
 h1 { font-size: 1.15rem; margin: 0; margin-inline-end: auto; }

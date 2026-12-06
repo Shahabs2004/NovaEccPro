@@ -400,6 +400,7 @@ public class ApiTests
         Assert.StartsWith("default-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal(HttpStatusCode.OK, script.StatusCode);
         Assert.DoesNotContain("innerHTML", await script.Content.ReadAsStringAsync());
+        Assert.Contains("[hidden] { display: none !important; }", await (await client.GetAsync("/styles.css")).Content.ReadAsStringAsync());
     }
 
     [Fact]
