@@ -1,0 +1,226 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+let state = { setupRequired: false, signedIn: false, calendar: "Gregorian", today: "" };
+let currentPage = 1;
+let lastTotal = 0;
+let lastPageSize = 100;
+
+function say(text, isError) {
+  const m = $("message");
+  m.textContent = text || "";
+  m.className = isError ? "error" : "";
+}
+
+async function api(path, options) {
+  const init = Object.assign({ credentials: "same-origin" }, options || {});
+  if (init.body !== undefined) {
+    init.method = init.method || "POST";
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(init.body);
+  }
+  let response;
+  try {
+    response = await fetch(path, init);
+  } catch (e) {
+    throw new Error("Cannot reach the service.");
+  }
+  let data = null;
+  if (response.status !== 204) {
+    try { data = await response.json(); } catch (e) { /* no body */ }
+  }
+  if (!response.ok) {
+    const error = new Error((data && data.error) || "Request failed (" + response.status + ").");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function show(which) {
+  for (const id of ["setup", "login", "calls", "status"]) $(id).hidden = id !== which;
+  $("nav").hidden = !state.signedIn;
+  $("tab-calls").classList.toggle("active", which === "calls");
+  $("tab-status").classList.toggle("active", which === "status");
+}
+
+async function refreshState() {
+  state = await api("/api/state");
+  $("date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
+  if (!$("f-from").value) {
+    $("f-from").value = state.today;
+    $("f-to").value = state.today;
+  }
+  if (state.setupRequired) show("setup");
+  else if (!state.signedIn) show("login");
+  else show("calls");
+}
+
+function cell(row, text, className) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  if (className) td.className = className;
+  row.appendChild(td);
+  return td;
+}
+
+function tag(parent, text) {
+  const span = document.createElement("span");
+  span.className = "tag";
+  span.textContent = text;
+  parent.appendChild(span);
+}
+
+function render(data) {
+  const body = $("rows");
+  body.replaceChildren();
+  let group = 0;
+  let previous = null;
+  for (const r of data.rows) {
+    if (previous !== null && r.callKey !== previous) group += 1;
+    previous = r.callKey;
+
+    const tr = document.createElement("tr");
+    if (group % 2 === 1) tr.classList.add("alt");
+    if (r.systemAttempt) tr.classList.add("system");
+
+    cell(tr, r.time, "num");
+    cell(tr, r.callingUser ? r.calling + " (" + r.callingUser + ")" : r.calling, "num");
+    cell(tr, r.originalCalled, "num");
+    cell(tr, r.calledUser ? r.finalCalled + " (" + r.calledUser + ")" : r.finalCalled, "num");
+    cell(tr, r.lastRedirect, "num");
+    cell(tr, r.direction);
+    cell(tr, r.duration, "num");
+    cell(tr, r.answered ? "Yes" : "No");
+    const notes = cell(tr, "");
+    if (r.forwarded) tag(notes, "forwarded");
+    if (r.conference) tag(notes, "conference");
+    if (r.systemAttempt) tag(notes, "system");
+    cell(tr, r.callKey, "num");
+    body.appendChild(tr);
+  }
+
+  lastTotal = data.total;
+  lastPageSize = data.pageSize;
+  currentPage = data.page;
+  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
+  $("result").hidden = data.rows.length === 0;
+  $("pager").hidden = data.total === 0;
+  $("page-label").textContent = "Page " + data.page + " of " + pages + " (" + data.total + " rows)";
+  $("prev").disabled = data.page <= 1;
+  $("next").disabled = data.page >= pages;
+  $("summary").textContent = data.total === 0 ? "No calls match." : "";
+}
+
+async function search(page) {
+  const q = new URLSearchParams();
+  const add = (name, id) => { const v = $(id).value.trim(); if (v) q.set(name, v); };
+  add("from", "f-from");
+  add("to", "f-to");
+  add("number", "f-number");
+  add("other", "f-other");
+  add("direction", "f-direction");
+  add("answered", "f-answered");
+  add("minSeconds", "f-min");
+  add("maxSeconds", "f-max");
+  q.set("pageSize", $("f-size").value);
+  if ($("f-system").checked) q.set("includeSystem", "true");
+  q.set("page", String(page));
+
+  say("Searching...");
+  try {
+    render(await api("/api/calls?" + q.toString()));
+    say("");
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+function handleError(e) {
+  if (e.status === 401) {
+    state.signedIn = false;
+    show("login");
+  }
+  say(e.message, true);
+}
+
+function addStatus(list, label, value) {
+  const dt = document.createElement("dt");
+  dt.textContent = label;
+  const dd = document.createElement("dd");
+  dd.textContent = value;
+  list.append(dt, dd);
+}
+
+function fill(listId, items, empty) {
+  const ul = $(listId);
+  ul.replaceChildren();
+  if (items.length === 0) items = [empty];
+  for (const text of items) {
+    const li = document.createElement("li");
+    li.textContent = text;
+    ul.appendChild(li);
+  }
+}
+
+async function loadStatus() {
+  try {
+    const s = await api("/api/status");
+    const list = $("status-list");
+    list.replaceChildren();
+    addStatus(list, "Last scan", s.lastScan || "never");
+    addStatus(list, "Last scan result", s.lastImported + " imported, " + s.lastFailed + " failed, " + s.lastWaiting + " waiting");
+    addStatus(list, "Since the service started", s.totalImported + " imported, " + s.totalFailed + " failed");
+    addStatus(list, "Files in the failed folder", String(s.failedFiles));
+    addStatus(list, "Last error", s.lastError ? s.lastError + " (" + s.lastErrorAt + ")" : "none");
+    fill("stuck", s.stuckFiles.map((f) => f.name + " - " + f.bytes + " bytes, waiting " + f.ageMinutes + " min"), "none");
+    fill("warnings", s.warnings, "none");
+    show("status");
+    say("");
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+$("setup-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/setup", { body: { password: $("setup-password").value, connectionString: $("setup-connection").value } });
+    $("setup-password").value = "";
+    say("Saved.");
+    await refreshState();
+  } catch (e) { say(e.message, true); }
+});
+
+$("login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/login", { body: { password: $("login-password").value } });
+    $("login-password").value = "";
+    say("");
+    await refreshState();
+  } catch (e) { say(e.message, true); }
+});
+
+$("filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); search(1); });
+$("prev").addEventListener("click", () => search(currentPage - 1));
+$("next").addEventListener("click", () => search(currentPage + 1));
+$("tab-calls").addEventListener("click", () => show("calls"));
+$("tab-status").addEventListener("click", loadStatus);
+$("logout").addEventListener("click", async () => {
+  try { await api("/api/logout", { method: "POST" }); } catch (e) { /* signing out anyway */ }
+  await refreshState();
+});
+
+$("direction-toggle").addEventListener("click", () => {
+  const next = document.documentElement.dir === "rtl" ? "ltr" : "rtl";
+  document.documentElement.dir = next;
+  try { localStorage.setItem("novacdr.dir", next); } catch (e) { /* not available */ }
+});
+
+try {
+  const saved = localStorage.getItem("novacdr.dir");
+  if (saved === "rtl" || saved === "ltr") document.documentElement.dir = saved;
+} catch (e) { /* not available */ }
+
+refreshState().catch((e) => say(e.message, true));

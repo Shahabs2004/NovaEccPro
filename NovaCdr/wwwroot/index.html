@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOVA CDR Reports</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <h1>NOVA CDR Reports</h1>
+    <nav id="nav" hidden>
+      <button type="button" id="tab-calls" class="tab active">Calls</button>
+      <button type="button" id="tab-status" class="tab">Import status</button>
+      <button type="button" id="direction-toggle" class="tab" title="Switch page direction">LTR / RTL</button>
+      <button type="button" id="logout" class="tab">Sign out</button>
+    </nav>
+  </header>
+
+  <main>
+    <p id="message" role="status"></p>
+
+    <section id="setup" hidden>
+      <h2>First-time setup</h2>
+      <p>Choose the admin password. This can only be done on the server itself.</p>
+      <form id="setup-form">
+        <label>Password (at least 10 characters)
+          <input type="password" id="setup-password" autocomplete="new-password" minlength="10" required>
+        </label>
+        <label>SQL Server connection string
+          <input type="text" id="setup-connection" autocomplete="off" spellcheck="false"
+                 placeholder="Server=...;Database=NovaCdr;Integrated Security=true;TrustServerCertificate=true">
+        </label>
+        <button type="submit">Save</button>
+      </form>
+    </section>
+
+    <section id="login" hidden>
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label>Password
+          <input type="password" id="login-password" autocomplete="current-password" required>
+        </label>
+        <button type="submit">Sign in</button>
+      </form>
+    </section>
+
+    <section id="calls" hidden>
+      <form id="filter-form">
+        <div class="grid">
+          <label>From date <span class="hint" id="date-hint"></span>
+            <input type="text" id="f-from" inputmode="numeric" dir="ltr" required>
+          </label>
+          <label>To date
+            <input type="text" id="f-to" inputmode="numeric" dir="ltr">
+          </label>
+          <label>Number(s)
+            <input type="text" id="f-number" inputmode="numeric" dir="ltr" placeholder="e.g. 400, 8400">
+          </label>
+          <label>Other party
+            <input type="text" id="f-other" inputmode="numeric" dir="ltr">
+          </label>
+          <label>Direction
+            <select id="f-direction">
+              <option value="">All</option>
+              <option value="Incoming">Incoming</option>
+              <option value="Outgoing">Outgoing</option>
+              <option value="Internal">Internal</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label>Answered
+            <select id="f-answered">
+              <option value="">All</option>
+              <option value="true">Answered</option>
+              <option value="false">Not answered</option>
+            </select>
+          </label>
+          <label>Min seconds
+            <input type="number" id="f-min" min="0" dir="ltr">
+          </label>
+          <label>Max seconds
+            <input type="number" id="f-max" min="0" dir="ltr">
+          </label>
+          <label>Rows per page
+            <select id="f-size">
+              <option>50</option>
+              <option selected>100</option>
+              <option>250</option>
+              <option>500</option>
+            </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="f-system"> Show system attempts
+          </label>
+        </div>
+        <button type="submit">Search</button>
+      </form>
+
+      <p id="summary"></p>
+      <div class="scroll">
+        <table id="result" hidden>
+          <thead>
+            <tr>
+              <th>Time</th><th>From</th><th>Dialled</th><th>Final</th><th>Redirected by</th>
+              <th>Direction</th><th>Duration</th><th>Answered</th><th>Notes</th><th>Call</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div id="pager" hidden>
+        <button type="button" id="prev">Previous</button>
+        <span id="page-label"></span>
+        <button type="button" id="next">Next</button>
+      </div>
+    </section>
+
+    <section id="status" hidden>
+      <h2>Import status</h2>
+      <dl id="status-list"></dl>
+      <h3>Files waiting more than 10 minutes</h3>
+      <ul id="stuck"></ul>
+      <h3>Warnings</h3>
+      <ul id="warnings"></ul>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

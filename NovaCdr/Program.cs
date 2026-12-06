@@ -1,0 +1,29 @@
+using NovaCdr;
+
+var dataFolder = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NovaCdr");
+var clock = TimeProvider.System;
+
+var settings = new SettingsStore(Path.Combine(dataFolder, "settings.json"), new DpapiProtector());
+var port = settings.Current.Port;
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory
+});
+builder.Host.UseWindowsService(o => o.ServiceName = "NovaCdr");
+builder.WebHost.UseUrls($"http://*:{port}");
+
+var stores = new StoreProvider(settings);
+var status = new ImportStatus();
+var importer = new ImporterFactory(settings, stores, ImportService.Settle, clock);
+
+Api.Configure(builder, new AppServices(settings, new SqlCallSource(stores), status, clock));
+builder.Services.AddSingleton(sp => new ImportRunner(
+    importer.ScanAsync, status, clock, sp.GetRequiredService<ILoggerFactory>().CreateLogger("NovaCdr.Import")));
+builder.Services.AddHostedService<ImportService>();
+
+var app = builder.Build();
+Api.Map(app);
+app.Run();

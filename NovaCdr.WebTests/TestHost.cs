@@ -1,0 +1,145 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using NovaCdr.Core.Cdr;
+using NovaCdr.Core.Data;
+using NovaCdr.Core.Numbering;
+
+namespace NovaCdr.WebTests;
+
+public sealed class ManualClock : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+/// <summary>Reversible stand-in for DPAPI, so the tests also run where DPAPI is missing.</summary>
+public sealed class FakeProtector : ISecretProtector
+{
+    public string Protect(string plain) => "enc:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(plain));
+
+    public string Unprotect(string text) => text.StartsWith("enc:")
+        ? System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(text[4..]))
+        : throw new FormatException("not protected by this machine");
+}
+
+public sealed class FakeCalls : ICallSource
+{
+    public CallQuery? LastQuery { get; private set; }
+    public NumberingSettings? LastNumbering { get; private set; }
+    public List<CdrRecord> Rows { get; } = new();
+    public Exception? Fail { get; set; }
+
+    public Task<CallPage> SearchAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct)
+    {
+        LastQuery = query;
+        LastNumbering = numbering;
+        if (Fail is not null) throw Fail;
+        return Task.FromResult(new CallPage(Rows.Count, Rows));
+    }
+}
+
+/// <summary>The real web app on a real local port, with storage replaced by <see cref="FakeCalls"/>.</summary>
+public sealed class TestHost : IAsyncDisposable
+{
+    public const string Password = "correct horse battery";
+
+    private sealed class RemoteBox { public IPAddress? Address = IPAddress.Loopback; }
+
+    private readonly WebApplication _app;
+    private readonly RemoteBox _remote;
+    private readonly List<HttpClient> _clients = new();
+
+    public string Folder { get; }
+    public SettingsStore Settings { get; }
+    public FakeCalls Calls { get; }
+    public ManualClock Clock { get; }
+    public ImportStatus Import { get; }
+    public Uri Address { get; }
+
+    /// <summary>The address the server believes the next request came from.</summary>
+    public IPAddress? Remote
+    {
+        get => _remote.Address;
+        set => _remote.Address = value;
+    }
+
+    private TestHost(WebApplication app, SettingsStore settings, string folder, Uri address,
+        FakeCalls calls, ManualClock clock, ImportStatus import, RemoteBox remote)
+    {
+        _app = app;
+        Settings = settings;
+        Folder = folder;
+        Address = address;
+        Calls = calls;
+        Clock = clock;
+        Import = import;
+        _remote = remote;
+    }
+
+    public static async Task<TestHost> StartAsync(bool setUp = false, Action<AppSettings>? configure = null)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "novacdr-web-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var settings = new SettingsStore(Path.Combine(folder, "settings.json"), new FakeProtector());
+        if (setUp || configure is not null)
+            settings.Update(s =>
+            {
+                if (setUp) s.PasswordHash = PasswordHasher.Hash(Password);
+                configure?.Invoke(s);
+            });
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+
+        var calls = new FakeCalls();
+        var clock = new ManualClock();
+        var import = new ImportStatus();
+        var remote = new RemoteBox();
+        Api.Configure(builder, new AppServices(settings, calls, import, clock, _ => remote.Address));
+
+        var app = builder.Build();
+        Api.Map(app);
+        await app.StartAsync();
+
+        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, clock, import, remote);
+    }
+
+    public HttpClient NewClient()
+    {
+        var client = new HttpClient(new HttpClientHandler { UseCookies = true }) { BaseAddress = Address };
+        _clients.Add(client);
+        return client;
+    }
+
+    public async Task<HttpClient> SignedInClientAsync()
+    {
+        var client = NewClient();
+        var response = await client.PostAsJsonAsync("/api/login", new { password = Password });
+        response.EnsureSuccessStatusCode();
+        return client;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var client in _clients) client.Dispose();
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        try { Directory.Delete(Folder, recursive: true); } catch (IOException) { /* temp folder */ }
+    }
+
+    public static CdrRecord Call(string pkid, string calling = "301", string called = "302", int seconds = 30,
+        bool answered = true, int reason = 0, string original = "")
+    {
+        var start = new DateTime(2026, 12, 5, 8, 0, 0, DateTimeKind.Utc);
+        return new CdrRecord("C1", pkid, 1, 7, start, answered ? start : null, start.AddSeconds(seconds), seconds,
+            calling, original.Length == 0 ? called : original, called, "", "", "", "PhoneA", "PhoneB", 0, 16, reason, "");
+    }
+}
