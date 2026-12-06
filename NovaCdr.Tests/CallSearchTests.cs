@@ -69,6 +69,15 @@ public sealed class CallSearchTests : IAsyncLifetime
     }
 
     [SqlFact]
+    public async Task BlankAndNullNumbersAreIgnored()
+    {
+        await Save(Row("a", calling: "400"), Row("b"));
+
+        Assert.Equal("a", Ids(await Search(Query(new[] { "400", "", "  ", null! }))));
+        Assert.Equal("a,b", Ids(await Search(Query(new[] { "", null! }))));
+    }
+
+    [SqlFact]
     public async Task OtherNumberNarrowsTheResult()
     {
         await Save(Row("a", calling: "400", original: "500"), Row("b", calling: "400", original: "600"));

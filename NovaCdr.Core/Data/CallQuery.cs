@@ -67,8 +67,10 @@ internal static class CallSql
     }
 
     private static void AddNumbers(List<string> conditions, SqlParameterCollection parameters,
-        IReadOnlyList<string> numbers, string prefix)
+        IReadOnlyList<string?> typed, string prefix)
     {
+        // Blank entries carry no number; a list of only blanks does not filter at all.
+        var numbers = typed.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).ToList();
         if (numbers.Count == 0) return;
         if (numbers.Count > CallQuery.MaxNumbers)
             throw new ArgumentException($"At most {CallQuery.MaxNumbers} numbers can be searched at once.");
