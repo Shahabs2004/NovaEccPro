@@ -53,3 +53,19 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Call_FinalCalled' AND
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Call_LastRedirect' AND object_id = OBJECT_ID(N'dbo.[Call]'))
     CREATE INDEX IX_Call_LastRedirect ON dbo.[Call] (LastRedirect, OriginationUtc);
+
+IF OBJECT_ID(N'dbo.Extension', N'U') IS NULL
+CREATE TABLE dbo.Extension
+(
+    Dn          NVARCHAR(64)  NOT NULL CONSTRAINT PK_Extension PRIMARY KEY,
+    Name        NVARCHAR(200) NOT NULL CONSTRAINT DF_Extension_Name DEFAULT N'',
+    Department  NVARCHAR(100) NOT NULL CONSTRAINT DF_Extension_Department DEFAULT N'',
+    Kind        NVARCHAR(16)  NOT NULL CONSTRAINT DF_Extension_Kind DEFAULT N'other',
+    Label       NVARCHAR(200) NOT NULL CONSTRAINT DF_Extension_Label DEFAULT N'',
+    Destination NVARCHAR(64)  NOT NULL CONSTRAINT DF_Extension_Destination DEFAULT N'',
+    Source      TINYINT       NOT NULL,
+    UpdatedUtc  DATETIME2(0)  NOT NULL CONSTRAINT DF_Extension_UpdatedUtc DEFAULT SYSUTCDATETIME()
+);
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Extension_Department' AND object_id = OBJECT_ID(N'dbo.Extension'))
+    CREATE INDEX IX_Extension_Department ON dbo.Extension (Department);

@@ -23,7 +23,7 @@ public sealed record CallQuery(
     int PageSize)
 {
     public const int MaxPageSize = 500;
-    public const int MaxNumbers = 200;
+    public const int MaxNumbers = 1000;
 }
 
 public sealed record CallPage(int Total, IReadOnlyList<CdrRecord> Rows);
