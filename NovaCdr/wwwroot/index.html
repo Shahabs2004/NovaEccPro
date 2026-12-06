@@ -54,6 +54,12 @@
           <label>To date
             <input type="text" id="f-to" inputmode="numeric" dir="ltr">
           </label>
+          <label>Name
+            <input type="text" id="f-name" inputmode="text" dir="ltr" placeholder="e.g. John">
+          </label>
+          <label>Department
+            <input type="text" id="f-department" inputmode="text" dir="ltr" placeholder="e.g. Sales">
+          </label>
           <label>Number(s)
             <input type="text" id="f-number" inputmode="numeric" dir="ltr" placeholder="e.g. 400, 8400">
           </label>
@@ -102,8 +108,17 @@
         <table id="result" hidden>
           <thead>
             <tr>
-              <th>Time</th><th>From</th><th>Dialled</th><th>Final</th><th>Redirected by</th>
-              <th>Direction</th><th>Duration</th><th>Answered</th><th>Notes</th><th>Call</th>
+              <th>Time</th>
+              <th>From Name</th>
+              <th>From Department</th>
+              <th>Dialled</th>
+              <th>Final</th>
+              <th>Redirected by</th>
+              <th>Direction</th>
+              <th>Duration</th>
+              <th>Answered</th>
+              <th>Notes</th>
+              <th>Call</th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>
