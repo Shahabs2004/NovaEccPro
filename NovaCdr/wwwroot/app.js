@@ -85,9 +85,11 @@ function render(data) {
     if (r.systemAttempt) tr.classList.add("system");
 
     cell(tr, r.time, "num");
-    cell(tr, r.callingUser ? r.calling + " (" + r.callingUser + ")" : r.calling, "num");
+    cell(tr, r.callingName || "", "num");
+    cell(tr, r.callingDepartment || "", "num");
     cell(tr, r.originalCalled, "num");
-    cell(tr, r.calledUser ? r.finalCalled + " (" + r.calledUser + ")" : r.finalCalled, "num");
+    cell(tr, r.calledName || "", "num");
+    cell(tr, r.calledDepartment || "", "num");
     cell(tr, r.lastRedirect, "num");
     cell(tr, r.direction);
     cell(tr, r.duration, "num");
@@ -112,11 +114,14 @@ function render(data) {
   $("summary").textContent = data.total === 0 ? "No calls match." : "";
 }
 
+
 async function search(page) {
   const q = new URLSearchParams();
   const add = (name, id) => { const v = $(id).value.trim(); if (v) q.set(name, v); };
   add("from", "f-from");
   add("to", "f-to");
+  add("name", "f-name");
+  add("department", "f-department");
   add("number", "f-number");
   add("other", "f-other");
   add("direction", "f-direction");
@@ -134,7 +139,7 @@ async function search(page) {
   } catch (e) {
     handleError(e);
   }
-}
+}
 
 function handleError(e) {
   if (e.status === 401) {
