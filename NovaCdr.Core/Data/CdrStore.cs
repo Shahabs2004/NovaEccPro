@@ -71,6 +71,9 @@ public sealed class CdrStore
         using (var bulk = new SqlBulkCopy(connection, SqlBulkCopyOptions.Default, transaction))
         {
             bulk.DestinationTableName = "#Incoming";
+            // The default of 30 seconds is too short for a file with hundreds of thousands of rows.
+            bulk.BulkCopyTimeout = 600;
+            bulk.BatchSize = 10_000;
             foreach (var column in Columns)
                 bulk.ColumnMappings.Add(column.Name, column.Name);
             await bulk.WriteToServerAsync(table, ct);
