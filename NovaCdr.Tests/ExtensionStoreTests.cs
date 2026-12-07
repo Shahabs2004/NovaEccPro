@@ -243,4 +243,34 @@ public sealed class ExtensionStoreTests : IAsyncLifetime
 
         Assert.Null(await One("301"));
     }
+
+    [SqlFact]
+    public async Task ArabicAndPersianLettersFindEachOther()
+    {
+        // Stored with Arabic kaf and yeh, searched with the Persian forms, and the other way round.
+        await Save(E("301", "\u0643\u0631\u064A\u0645\u064A", "\u0641\u0631\u0648\u0634"));
+        await Save(E("302", "\u06A9\u0627\u0631\u0628\u0631", "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC"));
+
+        Assert.Equal("\u06A9\u0631\u06CC\u0645\u06CC", (await One("301"))!.Name);   // stored in Persian forms
+        Assert.Equal(new[] { "301" }, (await Find("\u06A9\u0631\u06CC\u0645\u06CC", null)).ToArray());
+        Assert.Equal(new[] { "301" }, (await Find("\u0643\u0631\u064A\u0645\u064A", null)).ToArray());
+        Assert.Equal(new[] { "302" }, (await Find("\u0643\u0627\u0631", null)).ToArray());
+        Assert.Equal(new[] { "302" }, (await Find(null, "\u067E\u0634\u062A\u064A\u0628\u0627\u0646\u064A")).ToArray());
+        Assert.Equal(1, (await Store.ListAsync(new ExtensionFilter("\u0643\u0631\u064A\u0645", null, null, 1, 10), CancellationToken.None)).Total);
+    }
+
+    [SqlFact]
+    public async Task OverlappingBatchesAllSucceed()
+    {
+        var pool = Enumerable.Range(1000, 200).Select(i => E(i.ToString(), "Person " + i)).ToList();
+        var random = new Random(7);
+
+        var batches = Enumerable.Range(0, 20).Select(batch =>
+            (IReadOnlyList<Extension>)pool.OrderBy(item => random.Next()).Take(150).ToList()).ToList();
+
+        // Every call must succeed: rows are written in one order and a deadlock victim retries.
+        await Task.WhenAll(batches.Select(b => Store.UpsertAsync(b, CancellationToken.None)));
+
+        Assert.Equal(200, (await Store.ListAsync(new ExtensionFilter(null, null, null, 1, 1), CancellationToken.None)).Total);
+    }
 }

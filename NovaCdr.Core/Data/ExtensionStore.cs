@@ -17,9 +17,14 @@ public sealed record ExtensionPage(int Total, IReadOnlyList<Extension> Rows);
 public sealed class ExtensionStore
 {
     private const int LookupChunk = 500;
+    private const int DeadlockVictim = 1205;
+    private const int DeadlockAttempts = 5;
 
     // Case- and accent-insensitive whatever the database default is, and fine for Persian text.
     private const string Collation = "Latin1_General_100_CI_AI";
+
+    // Sorts Persian names in Persian alphabetical order.
+    private const string SortCollation = "Persian_100_CI_AI";
 
     private const string UpsertSql = """
         DECLARE @n INT;
@@ -55,10 +60,10 @@ public sealed class ExtensionStore
             var trimmed = row with
             {
                 Dn = row.Dn.Trim(),
-                Name = row.Name.Trim(),
-                Department = row.Department.Trim(),
+                Name = PersianText.Normalize(row.Name).Trim(),
+                Department = PersianText.Normalize(row.Department).Trim(),
                 Kind = ExtensionKinds.Normalize(row.Kind),
-                Label = row.Label.Trim(),
+                Label = PersianText.Normalize(row.Label).Trim(),
                 Destination = row.Destination.Trim()
             };
 
@@ -69,6 +74,24 @@ public sealed class ExtensionStore
 
         if (clean.Count == 0) return 0;
 
+        // The same order in every batch keeps two overlapping batches from waiting for each other.
+        var ordered = clean.OrderBy(r => r.Dn, StringComparer.OrdinalIgnoreCase).ToList();
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await WriteAsync(ordered, ct);
+            }
+            catch (SqlException e) when (e.Number == DeadlockVictim && attempt < DeadlockAttempts)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(40 * attempt), ct);
+            }
+        }
+    }
+
+    private async Task<int> WriteAsync(IReadOnlyList<Extension> clean, CancellationToken ct)
+    {
         await using var connection = await SqlHelper.OpenAsync(_connectionString, ct);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct);
         await using var command = new SqlCommand(UpsertSql, connection, transaction) { CommandTimeout = 300 };
@@ -194,7 +217,7 @@ public sealed class ExtensionStore
     {
         await using var connection = await SqlHelper.OpenAsync(_connectionString, ct);
         await using var command = new SqlCommand(
-            $"SELECT DISTINCT Department COLLATE {Collation} FROM dbo.Extension WHERE Department <> N'' ORDER BY 1", connection);
+            $"SELECT DISTINCT Department COLLATE {SortCollation} FROM dbo.Extension WHERE Department <> N'' ORDER BY 1", connection);
 
         var departments = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -208,20 +231,20 @@ public sealed class ExtensionStore
 
         if (!string.IsNullOrWhiteSpace(filter.Text))
         {
-            parameters.Add("@text", SqlDbType.NVarChar, 300).Value = "%" + SqlHelper.EscapeLike(filter.Text.Trim()) + "%";
+            parameters.Add("@text", SqlDbType.NVarChar, 300).Value = "%" + SqlHelper.EscapeLike(PersianText.Normalize(filter.Text).Trim()) + "%";
             conditions.Add($"(Dn COLLATE {Collation} LIKE @text ESCAPE '\\' OR Name COLLATE {Collation} LIKE @text ESCAPE '\\' " +
                            $"OR Label COLLATE {Collation} LIKE @text ESCAPE '\\')");
         }
 
         if (!string.IsNullOrWhiteSpace(nameContains))
         {
-            parameters.Add("@name", SqlDbType.NVarChar, 300).Value = "%" + SqlHelper.EscapeLike(nameContains.Trim()) + "%";
+            parameters.Add("@name", SqlDbType.NVarChar, 300).Value = "%" + SqlHelper.EscapeLike(PersianText.Normalize(nameContains).Trim()) + "%";
             conditions.Add($"Name COLLATE {Collation} LIKE @name ESCAPE '\\'");
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Department))
         {
-            parameters.Add("@department", SqlDbType.NVarChar, ExtensionRules.DepartmentLength).Value = filter.Department.Trim();
+            parameters.Add("@department", SqlDbType.NVarChar, ExtensionRules.DepartmentLength).Value = PersianText.Normalize(filter.Department).Trim();
             conditions.Add($"Department COLLATE {Collation} = @department");
         }
 

@@ -223,4 +223,14 @@ public class ExtensionCsvTests
         Assert.Equal(new[] { "301", "302" }, rows.Select(r => r.Dn).ToArray());
         Assert.Equal("فروش", rows[0].Department);
     }
+
+    [Fact]
+    public void MisEncodedFileIsRejectedWithItsLine()
+    {
+        // A Windows-1256 file read as UTF-8 turns every Persian letter into U+FFFD.
+        var error = Fails("dn,name\n301,Good\n302,\uFFFD\uFFFD\uFFFD");
+
+        Assert.Equal(3, error.Line);
+        Assert.Contains("UTF-8", error.Message);
+    }
 }

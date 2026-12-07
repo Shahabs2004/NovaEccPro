@@ -25,7 +25,12 @@ public static class ExtensionCsv
     /// </summary>
     public static IReadOnlyList<Extension> Parse(TextReader reader, ExtensionSource source)
     {
-        var records = ReadRecords(reader.ReadToEnd());
+        var text = reader.ReadToEnd();
+        if (text.Contains('\uFFFD'))
+            throw new CsvFormatException(LineOf(text, text.IndexOf('\uFFFD')),
+                "The file has characters that are not valid UTF-8. Save it as CSV UTF-8 and try again.");
+
+        var records = ReadRecords(text);
         if (records.Count == 0) throw new CsvFormatException(1, "The file is empty.");
 
         var (headerLine, header) = records[0];
@@ -111,6 +116,14 @@ public static class ExtensionCsv
                 : c is >= '٠' and <= '٩' ? (char)('0' + (c - '٠'))
                 : c);
         return result.ToString();
+    }
+
+    private static int LineOf(string text, int index)
+    {
+        var line = 1;
+        for (var i = 0; i < index; i++)
+            if (text[i] == '\n' || (text[i] == '\r' && (i + 1 >= text.Length || text[i + 1] != '\n'))) line++;
+        return line;
     }
 
     /// <summary>Splits RFC 4180 text into records with their first line number. Blank lines are skipped.</summary>
