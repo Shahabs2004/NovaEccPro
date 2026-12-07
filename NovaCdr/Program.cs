@@ -21,7 +21,17 @@ var stores = new StoreProvider(settings);
 var status = new ImportStatus();
 var importer = new ImporterFactory(settings, stores, ImportService.Settle, clock);
 
-Api.Configure(builder, new AppServices(settings, new SqlCallSource(stores), new SqlExtensionSource(stores), status, clock));
+var axl = new NovaCdr.Core.Cucm.AxlClient();
+var extensions = new SqlExtensionSource(stores);
+var directory = new DirectorySync(
+    () => AxlApi.Stored(settings), axl.QueryDirectoryAsync, extensions.UpsertAsync, clock);
+
+Api.Configure(builder, new AppServices(
+    settings, new SqlCallSource(stores), extensions, status, clock, directory, axl.TestAsync));
+builder.Services.AddSingleton(directory);
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton<TimeProvider>(clock);
+builder.Services.AddHostedService<DirectorySyncService>();
 builder.Services.AddSingleton(sp => new ImportRunner(
     importer.ScanAsync, status, clock, sp.GetRequiredService<ILoggerFactory>().CreateLogger("NovaCdr.Import")));
 builder.Services.AddHostedService<ImportService>();

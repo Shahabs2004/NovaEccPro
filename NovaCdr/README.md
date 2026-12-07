@@ -150,6 +150,32 @@ Files are imported about 30 seconds after they stop changing, and the service lo
 15 seconds. A file that cannot be read is moved to the Failed folder and shown on the status tab;
 nothing is lost when the database is down, because files stay in Incoming until they are stored.
 
+## 5. Names and departments (Extensions tab)
+
+The call list shows a name and department under each number. They come from the **Extensions** tab, which
+is filled in three ways. A number is never overwritten by a weaker source: hand-edited rows beat CSV rows,
+and CSV rows beat CUCM.
+
+- **By hand**: type a number, name, department and kind (person, shortcut, site, mobile, system, other).
+- **CSV**: columns `dn,name,department,kind,label,destination`, saved as CSV UTF-8, up to 5 MB.
+  *Download all as CSV* gives you a file to edit in Excel and import again.
+- **From CUCM (AXL)**: fill in the *Names from CUCM* form, press **Test**, then **Save** and **Sync now**.
+  Set *Sync every* to a number of minutes to repeat it automatically (0 means only on request).
+
+For the AXL account, create an application user in CUCM and give it only the
+**Standard AXL Read Only API Access** role. The password is stored protected for this machine and is never
+shown again; leave the password box empty to keep the stored one.
+
+CUCM's certificate is usually self-signed. To trust it, copy its SHA-1 thumbprint into
+*Certificate thumbprint* (in CUCM: Cisco Unified OS Administration > Security > Certificate Management >
+`tomcat.pem` > the SHA-1 fingerprint). Only a certificate with exactly that thumbprint is accepted. Leave the
+box empty to use normal certificate checks.
+
+A sync adds and updates numbers; it never deletes numbers that disappeared from CUCM. A directory number
+without a phone that forwards all calls (a shortcut) is stored as kind `shortcut` with its destination.
+The query that reads the directory has not yet been run against a real CUCM: if it is refused, the error
+message says which table or column is wrong.
+
 ## Housekeeping
 
 - Imported files stay in `Archive`. Delete old day folders when you no longer need the raw files; the

@@ -161,6 +161,24 @@
         <input type="file" id="ext-file" accept=".csv,text/csv">
         <button type="button" id="ext-import">Import CSV</button>
       </p>
+      <h3>Names from CUCM</h3>
+      <p class="hint">Reads the directory over AXL. Numbers you saved by hand or imported from CSV are never overwritten.</p>
+      <form id="axl-form">
+        <label>Host <input type="text" id="a-host" dir="ltr" maxlength="255" autocomplete="off"></label>
+        <label>Port <input type="number" id="a-port" min="1" max="65535" dir="ltr" value="8443"></label>
+        <label>AXL version <input type="text" id="a-version" dir="ltr" value="15.0"></label>
+        <label>User <input type="text" id="a-user" maxlength="128" autocomplete="off"></label>
+        <label>Password <input type="password" id="a-password" autocomplete="new-password" maxlength="256">
+          <span class="hint" id="a-password-hint"></span></label>
+        <label>Certificate thumbprint (SHA-1, optional)
+          <input type="text" id="a-thumbprint" dir="ltr" maxlength="100" spellcheck="false"></label>
+        <label>Sync every (minutes, 0 = only on request)
+          <input type="number" id="a-minutes" min="0" max="1440" dir="ltr" value="0"></label>
+        <button type="button" id="axl-test">Test</button>
+        <button type="submit">Save</button>
+        <button type="button" id="axl-sync">Sync now</button>
+      </form>
+      <p id="axl-status" role="status"></p>
     </section>
 
     <section id="status" hidden>

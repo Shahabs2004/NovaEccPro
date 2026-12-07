@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Net;
 using System.Reflection;
 using NovaCdr.Core.Cdr;
+using NovaCdr.Core.Cucm;
 using NovaCdr.Core.Data;
 using NovaCdr.Core.Numbering;
 using NovaCdr.Core.Time;
@@ -15,6 +16,8 @@ public sealed record AppServices(
     IExtensionSource Extensions,
     ImportStatus Import,
     TimeProvider Clock,
+    DirectorySync Directory,
+    Func<AxlSettings, CancellationToken, Task<string>> AxlTest,
     Func<HttpContext, IPAddress?>? RemoteAddress = null);
 
 public sealed record SetupRequest(string? Password, string? ConnectionString);
@@ -71,6 +74,7 @@ public static class Api
         });
 
         ExtensionApi.Map(app, services.Extensions, Guard, log);
+        AxlApi.Map(app, services, Guard);
         MapPage(app);
 
         IPAddress? Remote(HttpContext ctx) => services.RemoteAddress?.Invoke(ctx) ?? ctx.Connection.RemoteIpAddress;
@@ -276,10 +280,18 @@ public static class Api
                 stuckFiles = stuck,
                 failedFiles,
                 recentFailed = RecentFailed(settings.FailedFolder),
+                directory = DirectoryStatus(services.Directory.Status, clock),
                 warnings
             });
         });
     }
+
+    internal static object DirectoryStatus(SyncStatus s, ReportClock clock) => new
+    {
+        lastSync = s.LastSuccessUtc is null ? null : clock.Format(s.LastSuccessUtc.Value.UtcDateTime),
+        lastAttempt = s.LastAttemptUtc is null ? null : clock.Format(s.LastAttemptUtc.Value.UtcDateTime),
+        rows = s.Rows, error = s.Error, running = s.Running
+    };
 
     /// <summary>Null when the text is a well-formed SQL Server connection string.</summary>
     public static string? ConnectionProblem(string connection)

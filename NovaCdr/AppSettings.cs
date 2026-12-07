@@ -18,6 +18,7 @@ public sealed class AppSettings
     public string TimeZoneId { get; set; } = "UTC";
     public CalendarKind Calendar { get; set; } = CalendarKind.Gregorian;
     public NumberingSettings Numbering { get; set; } = new();
+    public AxlConfig Axl { get; set; } = new();
 
     /// <summary>The SQL connection string, protected for this machine. Never stored in clear.</summary>
     public string ConnectionStringProtected { get; set; } = "";
@@ -30,6 +31,20 @@ public sealed class AppSettings
 
     public AppSettings Clone() => JsonSerializer.Deserialize<AppSettings>(
         JsonSerializer.Serialize(this, SettingsStore.Json), SettingsStore.Json)!;
+}
+
+/// <summary>How to reach the CUCM AXL service that supplies names. The password is stored protected, never in clear.</summary>
+public sealed class AxlConfig
+{
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 8443;
+    public string Version { get; set; } = "15.0";
+    public string User { get; set; } = "";
+    public string PasswordProtected { get; set; } = "";
+    public string TrustedThumbprint { get; set; } = "";
+
+    /// <summary>Minutes between automatic syncs; 0 means only when "Sync now" is pressed.</summary>
+    public int SyncMinutes { get; set; }
 }
 
 /// <summary>Protects a secret so it can only be read back on this machine.</summary>
@@ -124,6 +139,7 @@ public sealed class SettingsStore
         if (string.IsNullOrWhiteSpace(s.ArchiveFolder)) s.ArchiveFolder = Path.Combine(_dataFolder, "Archive");
         if (string.IsNullOrWhiteSpace(s.FailedFolder)) s.FailedFolder = Path.Combine(_dataFolder, "Failed");
         s.Numbering ??= new NumberingSettings();
+        s.Axl ??= new AxlConfig();
         if (s.Port is < 1 or > 65535) s.Port = 8090;
     }
 }

@@ -305,7 +305,61 @@ async function openExtensions() {
     select.value = chosen;
   } catch (e) { /* the filter stays on "All" */ }
   await loadExtensions(1);
+  loadAxl();
 }
+
+function axlBody() {
+  return {
+    host: $("a-host").value, port: Number($("a-port").value), version: $("a-version").value,
+    user: $("a-user").value, password: $("a-password").value, trustedThumbprint: $("a-thumbprint").value,
+    syncMinutes: Number($("a-minutes").value || 0)
+  };
+}
+
+function showAxlStatus(s) {
+  if (s.error) $("axl-status").textContent = "Last sync failed: " + s.error;
+  else if (s.lastSync) $("axl-status").textContent = "Last sync " + s.lastSync + ": " + s.rows + " numbers.";
+  else $("axl-status").textContent = "No sync has run yet.";
+}
+
+async function loadAxl() {
+  try {
+    const a = await api("/api/axl");
+    $("a-host").value = a.host;
+    $("a-port").value = a.port;
+    $("a-version").value = a.version;
+    $("a-user").value = a.user;
+    $("a-password").value = "";
+    $("a-password-hint").textContent = a.hasPassword ? "(saved; leave empty to keep it)" : "";
+    $("a-thumbprint").value = a.trustedThumbprint;
+    $("a-minutes").value = a.syncMinutes;
+    showAxlStatus(a.status);
+  } catch (e) { handleError(e); }
+}
+
+$("axl-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/axl", { method: "PUT", body: axlBody() });
+    await loadAxl();
+    say("Saved.");
+  } catch (e) { handleError(e); }
+});
+$("axl-test").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/axl/test", { body: axlBody() });
+    say(r.message, !r.ok);
+  } catch (e) { handleError(e); }
+});
+$("axl-sync").addEventListener("click", async () => {
+  try {
+    say("Syncing...");
+    const r = await api("/api/axl/sync", { method: "POST", body: {} });
+    say(r.message, !r.ok);
+    await loadAxl();
+    await loadExtensions(1);
+  } catch (e) { handleError(e); }
+});
 
 function editExtension(r) {
   $("e-dn").value = r.dn;

@@ -46,6 +46,32 @@ public sealed class FakeCalls : ICallSource
     }
 }
 
+/// <summary>Stands in for CUCM: what the directory query returns, what the test connection says, what was asked.</summary>
+public sealed class FakeAxl
+{
+    public List<NovaCdr.Core.Cucm.AxlDirectoryRow> Rows { get; } = new();
+    public Exception? Failure { get; set; }
+    public TaskCompletionSource? Hold { get; set; }
+    public int QueryCalls { get; private set; }
+    public NovaCdr.Core.Cucm.AxlSettings? LastSettings { get; private set; }
+
+    public async Task<IReadOnlyList<NovaCdr.Core.Cucm.AxlDirectoryRow>> QueryAsync(NovaCdr.Core.Cucm.AxlSettings s, CancellationToken ct)
+    {
+        QueryCalls++;
+        LastSettings = s;
+        if (Hold is not null) await Hold.Task;
+        if (Failure is not null) throw Failure;
+        return Rows.ToList();
+    }
+
+    public Task<string> TestAsync(NovaCdr.Core.Cucm.AxlSettings s, CancellationToken ct)
+    {
+        LastSettings = s;
+        if (Failure is not null) throw Failure;
+        return Task.FromResult("Connected to " + s.Host + ".");
+    }
+}
+
 public sealed class FakeExtensions : IExtensionSource
 {
     public List<Extension> Rows { get; } = new();
@@ -115,6 +141,8 @@ public sealed class TestHost : IAsyncDisposable
     public SettingsStore Settings { get; }
     public FakeCalls Calls { get; }
     public FakeExtensions Extensions { get; }
+    public FakeAxl Axl { get; }
+    public DirectorySync Sync { get; }
     public ManualClock Clock { get; }
     public ImportStatus Import { get; }
     public Uri Address { get; }
@@ -127,7 +155,7 @@ public sealed class TestHost : IAsyncDisposable
     }
 
     private TestHost(WebApplication app, SettingsStore settings, string folder, Uri address,
-        FakeCalls calls, FakeExtensions extensions, ManualClock clock, ImportStatus import, RemoteBox remote)
+        FakeCalls calls, FakeExtensions extensions, FakeAxl axl, DirectorySync sync, ManualClock clock, ImportStatus import, RemoteBox remote)
     {
         _app = app;
         Settings = settings;
@@ -135,6 +163,8 @@ public sealed class TestHost : IAsyncDisposable
         Address = address;
         Calls = calls;
         Extensions = extensions;
+        Axl = axl;
+        Sync = sync;
         Clock = clock;
         Import = import;
         _remote = remote;
@@ -158,16 +188,18 @@ public sealed class TestHost : IAsyncDisposable
 
         var calls = new FakeCalls();
         var extensions = new FakeExtensions();
+        var axl = new FakeAxl();
         var clock = new ManualClock();
+        var sync = new DirectorySync(() => AxlApi.Stored(settings), axl.QueryAsync, extensions.UpsertAsync, clock);
         var import = new ImportStatus();
         var remote = new RemoteBox();
-        Api.Configure(builder, new AppServices(settings, calls, extensions, import, clock, _ => remote.Address));
+        Api.Configure(builder, new AppServices(settings, calls, extensions, import, clock, sync, axl.TestAsync, _ => remote.Address));
 
         var app = builder.Build();
         Api.Map(app);
         await app.StartAsync();
 
-        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, extensions, clock, import, remote);
+        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, extensions, axl, sync, clock, import, remote);
     }
 
     public HttpClient NewClient()
