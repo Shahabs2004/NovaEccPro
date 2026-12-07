@@ -92,6 +92,13 @@ public interface IExtensionSource
     Task<IReadOnlyList<string>> FindDnsAsync(string? name, string? department, int max, CancellationToken ct);
 
     Task<IReadOnlyList<string>> DepartmentsAsync(CancellationToken ct);
+
+    Task<ExtensionPage> ListAsync(ExtensionFilter filter, CancellationToken ct);
+
+    /// <summary>Stores the rows (all or none); a row with a problem throws <see cref="InvalidDataException"/>.</summary>
+    Task<int> UpsertAsync(IReadOnlyList<Extension> rows, CancellationToken ct);
+
+    Task<bool> DeleteAsync(string dn, CancellationToken ct);
 }
 
 public sealed class SqlExtensionSource : IExtensionSource
@@ -108,6 +115,15 @@ public sealed class SqlExtensionSource : IExtensionSource
 
     public async Task<IReadOnlyList<string>> DepartmentsAsync(CancellationToken ct) =>
         await (await _stores.GetExtensionsAsync(ct)).DepartmentsAsync(ct);
+
+    public async Task<ExtensionPage> ListAsync(ExtensionFilter filter, CancellationToken ct) =>
+        await (await _stores.GetExtensionsAsync(ct)).ListAsync(filter, ct);
+
+    public async Task<int> UpsertAsync(IReadOnlyList<Extension> rows, CancellationToken ct) =>
+        await (await _stores.GetExtensionsAsync(ct)).UpsertAsync(rows, ct);
+
+    public async Task<bool> DeleteAsync(string dn, CancellationToken ct) =>
+        await (await _stores.GetExtensionsAsync(ct)).DeleteAsync(dn, ct);
 }
 
 /// <summary>The newest scan outcome, readable from the status endpoint while scans run.</summary>

@@ -70,6 +70,7 @@ public static class Api
             await next();
         });
 
+        ExtensionApi.Map(app, services.Extensions, Guard, log);
         MapPage(app);
 
         IPAddress? Remote(HttpContext ctx) => services.RemoteAddress?.Invoke(ctx) ?? ctx.Connection.RemoteIpAddress;
@@ -450,7 +451,7 @@ public static class Api
         catch (BadHttpRequestException) { return null; }
     }
 
-    private static IResult Error(int status, string message) =>
+    internal static IResult Error(int status, string message) =>
         Results.Json(new { error = message }, statusCode: status);
 
     private static void MapPage(WebApplication app)

@@ -69,6 +69,32 @@ public sealed class FakeExtensions : IExtensionSource
         return Task.FromResult(dns);
     }
 
+    public Task<ExtensionPage> ListAsync(ExtensionFilter filter, CancellationToken ct)
+    {
+        var matching = Rows
+            .Where(r => filter.Text is null || r.Dn.Contains(filter.Text, StringComparison.OrdinalIgnoreCase)
+                        || r.Name.Contains(filter.Text, StringComparison.OrdinalIgnoreCase))
+            .Where(r => filter.Department is null || r.Department.Equals(filter.Department, StringComparison.OrdinalIgnoreCase))
+            .Where(r => filter.Kind is null || r.Kind == filter.Kind)
+            .OrderBy(r => r.Dn, StringComparer.Ordinal).ToList();
+        var size = Math.Clamp(filter.PageSize, 1, ExtensionFilter.MaxPageSize);
+        return Task.FromResult(new ExtensionPage(matching.Count,
+            matching.Skip((Math.Max(1, filter.Page) - 1) * size).Take(size).ToList()));
+    }
+
+    public Task<int> UpsertAsync(IReadOnlyList<Extension> rows, CancellationToken ct)
+    {
+        foreach (var row in rows)
+        {
+            Rows.RemoveAll(r => r.Dn == row.Dn);
+            Rows.Add(row);
+        }
+
+        return Task.FromResult(rows.Count);
+    }
+
+    public Task<bool> DeleteAsync(string dn, CancellationToken ct) => Task.FromResult(Rows.RemoveAll(r => r.Dn == dn) > 0);
+
     public Task<IReadOnlyList<string>> DepartmentsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>(Rows.Select(r => r.Department).Where(d => d.Length > 0)
             .Distinct().OrderBy(d => d, StringComparer.Ordinal).ToList());
