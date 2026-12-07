@@ -53,7 +53,7 @@ async function refreshState() {
   }
   if (state.setupRequired) show("setup");
   else if (!state.signedIn) show("login");
-  else show("calls");
+  else { show("calls"); loadDepartments(); }
 }
 
 function cell(row, text, className) {
@@ -62,6 +62,29 @@ function cell(row, text, className) {
   if (className) td.className = className;
   row.appendChild(td);
   return td;
+}
+
+// The number on the first line, the name (and department) in smaller type under it.
+function partyCell(row, number, name, department) {
+  const td = cell(row, number, "num");
+  const label = [name, department].filter(Boolean).join(" · ");
+  if (label) {
+    const small = document.createElement("div");
+    small.className = "party-name";
+    small.textContent = label;
+    td.appendChild(small);
+  }
+}
+
+async function loadDepartments() {
+  try {
+    const list = await api("/api/departments");
+    const select = $("f-department");
+    const chosen = select.value;
+    select.replaceChildren(new Option("All", ""));
+    for (const name of list) select.appendChild(new Option(name, name));
+    select.value = chosen;
+  } catch (e) { /* the filter stays on "All" */ }
 }
 
 function tag(parent, text) {
@@ -85,12 +108,10 @@ function render(data) {
     if (r.systemAttempt) tr.classList.add("system");
 
     cell(tr, r.time, "num");
-    cell(tr, r.callingName || "", "num");
-    cell(tr, r.callingDepartment || "", "num");
-    cell(tr, r.originalCalled, "num");
-    cell(tr, r.calledName || "", "num");
-    cell(tr, r.calledDepartment || "", "num");
-    cell(tr, r.lastRedirect, "num");
+    partyCell(tr, r.callingUser ? r.calling + " (" + r.callingUser + ")" : r.calling, r.callingName, r.callingDepartment);
+    partyCell(tr, r.originalCalled, r.originalCalledName, "");
+    partyCell(tr, r.calledUser ? r.finalCalled + " (" + r.calledUser + ")" : r.finalCalled, r.calledName, r.calledDepartment);
+    partyCell(tr, r.lastRedirect, r.redirectName, "");
     cell(tr, r.direction);
     cell(tr, r.duration, "num");
     cell(tr, r.answered ? "Yes" : "No");
@@ -114,15 +135,14 @@ function render(data) {
   $("summary").textContent = data.total === 0 ? "No calls match." : "";
 }
 
-
 async function search(page) {
   const q = new URLSearchParams();
   const add = (name, id) => { const v = $(id).value.trim(); if (v) q.set(name, v); };
   add("from", "f-from");
   add("to", "f-to");
+  add("number", "f-number");
   add("name", "f-name");
   add("department", "f-department");
-  add("number", "f-number");
   add("other", "f-other");
   add("direction", "f-direction");
   add("answered", "f-answered");
@@ -139,7 +159,7 @@ async function search(page) {
   } catch (e) {
     handleError(e);
   }
-}
+}
 
 function handleError(e) {
   if (e.status === 401) {

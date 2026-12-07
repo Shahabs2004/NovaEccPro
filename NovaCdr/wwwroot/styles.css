@@ -29,3 +29,5 @@ tr.system { opacity: .6; }
 #pager { display: flex; gap: .8rem; align-items: center; margin-block: .8rem; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
 dt { opacity: .7; } dd { margin: 0; }
+
+.party-name { font-size: .75rem; color: var(--muted, #666); unicode-bidi: plaintext; direction: rtl; text-align: start; }

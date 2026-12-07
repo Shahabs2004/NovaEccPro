@@ -18,11 +18,13 @@ builder.Host.UseWindowsService(o => o.ServiceName = "NovaCdr");
 builder.WebHost.UseUrls($"http://*:{port}");
 
 var stores = new StoreProvider(settings);
-var callSource = new SqlCallSource(stores);
-// Provide extensions source for the API (name/department filtering)
-var extensions = stores.GetExtensionsAsync();
+var status = new ImportStatus();
+var importer = new ImporterFactory(settings, stores, ImportService.Settle, clock);
 
-Api.Configure(builder, new AppServices(settings, callSource, extensions, clock));
+Api.Configure(builder, new AppServices(settings, new SqlCallSource(stores), new SqlExtensionSource(stores), status, clock));
+builder.Services.AddSingleton(sp => new ImportRunner(
+    importer.ScanAsync, status, clock, sp.GetRequiredService<ILoggerFactory>().CreateLogger("NovaCdr.Import")));
+builder.Services.AddHostedService<ImportService>();
 
 var app = builder.Build();
 Api.Map(app);

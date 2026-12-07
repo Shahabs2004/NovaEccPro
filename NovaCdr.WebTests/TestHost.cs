@@ -46,6 +46,34 @@ public sealed class FakeCalls : ICallSource
     }
 }
 
+public sealed class FakeExtensions : IExtensionSource
+{
+    public List<Extension> Rows { get; } = new();
+    public int GetCalls { get; private set; }
+    public IReadOnlyList<string>? ForcedFind { get; set; }
+
+    public Task<IReadOnlyDictionary<string, Extension>> GetAsync(IReadOnlyCollection<string> dns, CancellationToken ct)
+    {
+        GetCalls++;
+        return Task.FromResult<IReadOnlyDictionary<string, Extension>>(
+            Rows.Where(r => dns.Contains(r.Dn)).ToDictionary(r => r.Dn));
+    }
+
+    public Task<IReadOnlyList<string>> FindDnsAsync(string? name, string? department, int max, CancellationToken ct)
+    {
+        if (ForcedFind is not null) return Task.FromResult(ForcedFind);
+        IReadOnlyList<string> dns = Rows
+            .Where(r => (name is null || r.Name.Contains(name, StringComparison.OrdinalIgnoreCase))
+                        && (department is null || r.Department.Equals(department, StringComparison.OrdinalIgnoreCase)))
+            .Select(r => r.Dn).OrderBy(d => d, StringComparer.Ordinal).Take(max).ToList();
+        return Task.FromResult(dns);
+    }
+
+    public Task<IReadOnlyList<string>> DepartmentsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>(Rows.Select(r => r.Department).Where(d => d.Length > 0)
+            .Distinct().OrderBy(d => d, StringComparer.Ordinal).ToList());
+}
+
 /// <summary>The real web app on a real local port, with storage replaced by <see cref="FakeCalls"/>.</summary>
 public sealed class TestHost : IAsyncDisposable
 {
@@ -60,6 +88,7 @@ public sealed class TestHost : IAsyncDisposable
     public string Folder { get; }
     public SettingsStore Settings { get; }
     public FakeCalls Calls { get; }
+    public FakeExtensions Extensions { get; }
     public ManualClock Clock { get; }
     public ImportStatus Import { get; }
     public Uri Address { get; }
@@ -72,13 +101,14 @@ public sealed class TestHost : IAsyncDisposable
     }
 
     private TestHost(WebApplication app, SettingsStore settings, string folder, Uri address,
-        FakeCalls calls, ManualClock clock, ImportStatus import, RemoteBox remote)
+        FakeCalls calls, FakeExtensions extensions, ManualClock clock, ImportStatus import, RemoteBox remote)
     {
         _app = app;
         Settings = settings;
         Folder = folder;
         Address = address;
         Calls = calls;
+        Extensions = extensions;
         Clock = clock;
         Import = import;
         _remote = remote;
@@ -101,16 +131,17 @@ public sealed class TestHost : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
         var calls = new FakeCalls();
+        var extensions = new FakeExtensions();
         var clock = new ManualClock();
         var import = new ImportStatus();
         var remote = new RemoteBox();
-        Api.Configure(builder, new AppServices(settings, calls, import, clock, _ => remote.Address));
+        Api.Configure(builder, new AppServices(settings, calls, extensions, import, clock, _ => remote.Address));
 
         var app = builder.Build();
         Api.Map(app);
         await app.StartAsync();
 
-        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, clock, import, remote);
+        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, extensions, clock, import, remote);
     }
 
     public HttpClient NewClient()
