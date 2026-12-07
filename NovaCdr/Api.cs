@@ -293,7 +293,7 @@ public static class Api
         rows = s.Rows, error = s.Error, running = s.Running
     };
 
-    /// <summary>Null when the text is a well-formed SQL Server connection string.</summary>
+    /// <summary>Null when the text is a well-formed SQL Server connection string that names a server and a database.</summary>
     public static string? ConnectionProblem(string connection)
     {
         if (connection.Length > MaxConnectionStringLength) return "The connection string is too long.";
@@ -301,7 +301,10 @@ public static class Api
         try
         {
             var parsed = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection);
-            return parsed.DataSource.Length == 0 ? "The connection string has no Server (Data Source)." : null;
+            if (parsed.DataSource.Length == 0) return "The connection string has no Server (Data Source).";
+
+            // The importer creates this database when it is missing, but it cannot guess a name.
+            return parsed.InitialCatalog.Length == 0 ? "The connection string has no Database (Initial Catalog), for example Database=NovaCdr." : null;
         }
         catch (Exception e) when (e is ArgumentException or FormatException)
         {
