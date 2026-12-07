@@ -38,9 +38,10 @@ async function api(path, options) {
 }
 
 function show(which) {
-  for (const id of ["setup", "login", "calls", "status"]) $(id).hidden = id !== which;
+  for (const id of ["setup", "login", "calls", "extensions", "status"]) $(id).hidden = id !== which;
   $("nav").hidden = !state.signedIn;
   $("tab-calls").classList.toggle("active", which === "calls");
+  $("tab-extensions").classList.toggle("active", which === "extensions");
   $("tab-status").classList.toggle("active", which === "status");
 }
 
@@ -234,6 +235,129 @@ $("connection-form").addEventListener("submit", async (ev) => {
     await api("/api/connection", { body: { connectionString: $("new-connection").value } });
     $("new-connection").value = "";
     say("Connection saved. The next scan uses it.");
+  } catch (e) { handleError(e); }
+});
+
+const KINDS = ["person", "shortcut", "site", "mobile", "system", "other"];
+let extPage = 1;
+let extPages = 1;
+
+function fillKinds() {
+  for (const id of ["x-kind", "e-kind"]) {
+    const select = $(id);
+    if (select.options.length > (id === "x-kind" ? 1 : 0)) continue;
+    for (const k of KINDS) select.appendChild(new Option(k, k));
+  }
+}
+
+async function loadExtensions(page) {
+  const q = new URLSearchParams({ page: String(page), pageSize: "50" });
+  for (const [param, id] of [["text", "x-text"], ["department", "x-department"], ["kind", "x-kind"]]) {
+    if ($(id).value.trim()) q.set(param, $(id).value.trim());
+  }
+  try {
+    const result = await api("/api/extensions?" + q);
+    extPage = result.page;
+    extPages = Math.max(1, Math.ceil(result.total / result.pageSize));
+    $("ext-summary").textContent = result.total + " numbers";
+    const body = $("ext-rows");
+    body.replaceChildren();
+    for (const r of result.rows) {
+      const tr = document.createElement("tr");
+      cell(tr, r.dn, "num");
+      cell(tr, r.name);
+      cell(tr, r.department);
+      cell(tr, r.kind);
+      cell(tr, r.label);
+      cell(tr, r.destination, "num");
+      cell(tr, r.source);
+      const actions = document.createElement("td");
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "Edit";
+      edit.addEventListener("click", () => editExtension(r));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Delete";
+      del.addEventListener("click", () => deleteExtension(r));
+      actions.append(edit, del);
+      tr.appendChild(actions);
+      body.appendChild(tr);
+    }
+    $("ext-table").hidden = result.rows.length === 0;
+    $("ext-pager").hidden = extPages <= 1;
+    $("ext-page-label").textContent = "Page " + extPage + " of " + extPages;
+    $("ext-prev").disabled = extPage <= 1;
+    $("ext-next").disabled = extPage >= extPages;
+    say("");
+  } catch (e) { handleError(e); }
+}
+
+async function openExtensions() {
+  fillKinds();
+  show("extensions");
+  try {
+    const list = await api("/api/departments");
+    const select = $("x-department");
+    const chosen = select.value;
+    select.replaceChildren(new Option("All", ""));
+    for (const name of list) select.appendChild(new Option(name, name));
+    select.value = chosen;
+  } catch (e) { /* the filter stays on "All" */ }
+  await loadExtensions(1);
+}
+
+function editExtension(r) {
+  $("e-dn").value = r.dn;
+  $("e-name").value = r.name;
+  $("e-department").value = r.department;
+  $("e-kind").value = r.kind;
+  $("e-label").value = r.label;
+  $("e-destination").value = r.destination;
+  $("e-dn").focus();
+}
+
+async function deleteExtension(r) {
+  if (!window.confirm("Delete " + r.dn + (r.name ? " (" + r.name + ")" : "") + "?")) return;
+  try {
+    await api("/api/extensions/" + encodeURIComponent(r.dn), { method: "DELETE" });
+    await loadExtensions(extPage);
+  } catch (e) { handleError(e); }
+}
+
+$("ext-filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadExtensions(1); });
+$("ext-prev").addEventListener("click", () => loadExtensions(extPage - 1));
+$("ext-next").addEventListener("click", () => loadExtensions(extPage + 1));
+$("tab-extensions").addEventListener("click", openExtensions);
+$("ext-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/extensions/" + encodeURIComponent($("e-dn").value.trim()), {
+      method: "PUT",
+      body: {
+        name: $("e-name").value, department: $("e-department").value, kind: $("e-kind").value,
+        label: $("e-label").value, destination: $("e-destination").value
+      }
+    });
+    $("ext-form").reset();
+    await loadExtensions(extPage);
+    say("Saved.");
+  } catch (e) { handleError(e); }
+});
+$("ext-import").addEventListener("click", async () => {
+  const file = $("ext-file").files[0];
+  if (!file) { say("Choose a CSV file first.", true); return; }
+  if (file.size > 5 * 1024 * 1024) { say("The file is larger than 5 MB.", true); return; }
+  try {
+    const response = await fetch("/api/extensions/import", {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "text/csv" }, body: file
+    });
+    let data = null;
+    try { data = await response.json(); } catch (e) { /* no body */ }
+    if (!response.ok) throw new Error((data && data.error) || "Import failed (" + response.status + ").");
+    $("ext-file").value = "";
+    await loadExtensions(1);
+    say(data.imported + " numbers imported.");
   } catch (e) { handleError(e); }
 });
 
