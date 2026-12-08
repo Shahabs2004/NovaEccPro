@@ -28,3 +28,22 @@ jobs:
 
       - name: Test
         run: dotnet test NovaEccPro.Tests -c Release
+
+      - name: Build NOVA CDR
+        run: dotnet build NovaCdr/NovaCdr.csproj -c Release
+
+      - name: Start a LocalDB instance for the NOVA CDR tests
+        run: |
+          sqllocaldb create NovaCdrTest -s
+          if ($LASTEXITCODE -ne 0) { throw "LocalDB is not available on this runner." }
+          "NOVACDR_TEST_SQL=Server=(localdb)\NovaCdrTest;Integrated Security=true;TrustServerCertificate=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Test NOVA CDR
+        run: |
+          # The SQL tests skip themselves when the database is missing, so a skip counts as a failure here.
+          $output = dotnet test NovaCdr.Tests -c Release 2>&1 | Tee-Object -Variable testOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testOutput -match "Skipped:\s*[1-9]") { throw "Some NovaCdr.Tests were skipped." }
+
+      - name: Test NOVA CDR web API
+        run: dotnet test NovaCdr.WebTests -c Release
