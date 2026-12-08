@@ -38,9 +38,10 @@ async function api(path, options) {
 }
 
 function show(which) {
-  for (const id of ["setup", "login", "calls", "extensions", "status"]) $(id).hidden = id !== which;
+  for (const id of ["setup", "login", "calls", "rankings", "extensions", "status"]) $(id).hidden = id !== which;
   $("nav").hidden = !state.signedIn;
   $("tab-calls").classList.toggle("active", which === "calls");
+  $("tab-rankings").classList.toggle("active", which === "rankings");
   $("tab-extensions").classList.toggle("active", which === "extensions");
   $("tab-status").classList.toggle("active", which === "status");
 }
@@ -48,9 +49,14 @@ function show(which) {
 async function refreshState() {
   state = await api("/api/state");
   $("date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
+  $("rank-date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
   if (!$("f-from").value) {
     $("f-from").value = state.today;
     $("f-to").value = state.today;
+  }
+  if (!$("r-from").value) {
+    $("r-from").value = state.today;
+    $("r-to").value = state.today;
   }
   if (state.setupRequired) show("setup");
   else if (!state.signedIn) show("login");
@@ -454,6 +460,56 @@ $("ext-import").addEventListener("click", async () => {
     say(data.imported + " numbers imported.");
   } catch (e) { handleError(e); }
 });
+
+function formatTalk(seconds) {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+}
+
+async function showRankings() {
+  const q = new URLSearchParams();
+  const add = (name, id) => { const v = $(id).value.trim(); if (v) q.set(name, v); };
+  add("from", "r-from");
+  add("to", "r-to");
+  add("by", "r-by");
+  add("metric", "r-metric");
+  add("direction", "r-direction");
+  add("top", "r-top");
+
+  say("Loading...");
+  try {
+    const data = await api("/api/reports/rankings?" + q.toString());
+    const body = $("rank-rows");
+    body.replaceChildren();
+    if (!data.rows || data.rows.length === 0) {
+      $("rank-table").hidden = true;
+      $("rank-summary").textContent = "No calls match.";
+      say("");
+      return;
+    }
+    data.rows.forEach((r, i) => {
+      const tr = document.createElement("tr");
+      cell(tr, String(i + 1), "num");
+      cell(tr, r.key, "num");
+      cell(tr, r.name);
+      cell(tr, r.department);
+      cell(tr, String(r.calls), "num");
+      cell(tr, String(r.answeredCalls), "num");
+      cell(tr, formatTalk(r.talkSeconds), "num");
+      body.appendChild(tr);
+    });
+    $("rank-table").hidden = false;
+    $("rank-summary").textContent = "";
+    say("");
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+$("rank-form").addEventListener("submit", (ev) => { ev.preventDefault(); showRankings(); });
+$("tab-rankings").addEventListener("click", () => show("rankings"));
 
 $("filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); search(1); });
 $("f-export").addEventListener("click", downloadExcel);
