@@ -50,3 +50,6 @@ jobs:
 
       - name: Test NOVA CDR web API
         run: dotnet test NovaCdr.WebTests -c Release
+
+      - name: Test NOVA IVR SIP test
+        run: dotnet test NovaIvr.SipTest.Tests -c Release

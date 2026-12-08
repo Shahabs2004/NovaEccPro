@@ -21,6 +21,10 @@ numbers.csv
 
 # NuGet
 *.nupkg
+
+# SIP test local settings, prompt files and logs (real addresses stay out of Git)
+*.local.json
+logs/
 "
 # Real call records must never be committed
 *CDR*.txt
