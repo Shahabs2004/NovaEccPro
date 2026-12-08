@@ -16,6 +16,9 @@ public interface ICallSource
 {
     Task<CallPage> SearchAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct);
 
+    /// <summary>Rankings report: grouped rows for callers or called numbers.</summary>
+    Task<RankPage> RankAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct);
+
     /// <summary>The number of matching rows, without reading them.</summary>
     Task<int> CountAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct);
 
@@ -36,6 +39,9 @@ public sealed class StoreProvider
     private ExtensionStore? _extensions;
 
     public StoreProvider(SettingsStore settings) => _settings = settings;
+
+    /// <summary>The connection string the store serves; throws via GetAsync when not configured.</summary>
+    public string ConnectionString => _settings.ConnectionString;
 
     /// <summary>The extension directory in the same database; the schema is created first.</summary>
     public async Task<ExtensionStore> GetExtensionsAsync(CancellationToken ct)
@@ -97,6 +103,12 @@ public sealed class SqlCallSource : ICallSource
         var store = await _stores.GetAsync(ct);
         await foreach (var row in store.StreamAsync(query, numbering, ct).WithCancellation(ct))
             yield return row;
+    }
+
+    public async Task<RankPage> RankAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct)
+    {
+        await _stores.GetAsync(ct);
+        return await new RankStore(_stores.ConnectionString).GetRankingsAsync(query, numbering, ct);
     }
 }
 

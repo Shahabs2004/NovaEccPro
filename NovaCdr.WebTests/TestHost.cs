@@ -47,6 +47,10 @@ public sealed class FakeCalls : ICallSource
     public int CountCalls { get; private set; }
     public int Yielded { get; private set; }
 
+    public RankQuery? LastRankQuery { get; private set; }
+    public NumberingSettings? LastRankNumbering { get; private set; }
+    public List<RankRow> RankRows { get; } = new();
+
     /// <summary>Holds the stream after <see cref="GateAfter"/> rows until the test releases it.</summary>
     public TaskCompletionSource? Gate { get; set; }
     public int GateAfter { get; set; } = -1;
@@ -86,6 +90,14 @@ public sealed class FakeCalls : ICallSource
             Yielded++;
             yield return row;
         }
+    }
+
+    public Task<RankPage> RankAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct)
+    {
+        LastRankQuery = query;
+        LastRankNumbering = numbering;
+        if (Fail is not null) throw Fail;
+        return Task.FromResult(new RankPage(RankRows.ToList()));
     }
 }
 

@@ -11,6 +11,7 @@
     <h1>NOVA CDR Reports</h1>
     <nav id="nav" hidden>
       <button type="button" id="tab-calls" class="tab active">Calls</button>
+      <button type="button" id="tab-rankings" class="tab">Rankings</button>
       <button type="button" id="tab-extensions" class="tab">Extensions</button>
       <button type="button" id="tab-status" class="tab">Import status</button>
       <button type="button" id="direction-toggle" class="tab" title="Switch page direction">LTR / RTL</button>
@@ -121,6 +122,62 @@
         <button type="button" id="prev">Previous</button>
         <span id="page-label"></span>
         <button type="button" id="next">Next</button>
+      </div>
+    </section>
+
+    <section id="rankings" hidden>
+      <h2>Rankings</h2>
+      <form id="rank-form">
+        <div class="grid">
+          <label>From date <span class="hint" id="rank-date-hint"></span>
+            <input type="text" id="r-from" inputmode="numeric" dir="ltr" required>
+          </label>
+          <label>To date
+            <input type="text" id="r-to" inputmode="numeric" dir="ltr">
+          </label>
+          <label>Rank by
+            <select id="r-by">
+              <option value="callers">Callers</option>
+              <option value="called">Called numbers</option>
+            </select>
+          </label>
+          <label>Order by
+            <select id="r-metric">
+              <option value="calls">Number of calls</option>
+              <option value="seconds">Talk time</option>
+            </select>
+          </label>
+          <label>Direction
+            <select id="r-direction">
+              <option value="">All</option>
+              <option value="Incoming">Incoming</option>
+              <option value="Outgoing">Outgoing</option>
+              <option value="Internal">Internal</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label>Show top
+            <select id="r-top">
+              <option value="10">10</option>
+              <option value="20" selected>20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit">Show</button>
+      </form>
+
+      <p id="rank-summary"></p>
+      <div class="scroll">
+        <table id="rank-table" hidden>
+          <thead>
+            <tr>
+              <th>#</th><th>Number</th><th>Name</th><th>Department</th><th>Calls</th><th>Answered</th><th>Talk time</th>
+            </tr>
+          </thead>
+          <tbody id="rank-rows"></tbody>
+        </table>
       </div>
     </section>
 
