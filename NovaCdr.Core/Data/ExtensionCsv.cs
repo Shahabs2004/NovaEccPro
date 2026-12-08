@@ -17,7 +17,8 @@ public sealed class CsvFormatException : FormatException
 public static class ExtensionCsv
 {
     private static readonly string[] Header = { "dn", "name", "department", "kind", "label", "destination" };
-    private const string FormulaStarts = "=+-@";
+    // A spreadsheet runs any cell that starts with one of these, after any apostrophes.
+    private const string FormulaStarts = "=+-@\t\r\n";
 
     /// <summary>
     /// The first row names the columns (any order, any case; only <c>dn</c> is required). A leading byte
@@ -85,9 +86,10 @@ public static class ExtensionCsv
 
     /// <summary>
     /// Text that starts like a formula (after any apostrophes) gets one more leading apostrophe,
-    /// which <see cref="Parse"/> takes off again, so every value survives a round trip.
+    /// which <see cref="Parse"/> takes off again, so every value survives a round trip. The Excel
+    /// export uses this same rule, so there is only one definition of what needs protecting.
     /// </summary>
-    private static string Protect(string value) => NeedsProtection(value) ? "'" + value : value;
+    public static string Protect(string value) => NeedsProtection(value) ? "'" + value : value;
 
     private static string Unprotect(string value) =>
         value.Length > 1 && value[0] == '\'' && NeedsProtection(value[1..]) ? value[1..] : value;
