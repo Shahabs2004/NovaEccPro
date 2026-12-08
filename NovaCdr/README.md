@@ -4,8 +4,8 @@ Call reporting for Cisco Unified Communications Manager (CUCM). CUCM pushes its 
 service by SFTP; the service imports them into SQL Server and shows the calls in a web page, with
 Jalali or Gregorian dates.
 
-This first version imports CDR files and lists calls with filters. Rankings, usage reports and Excel
-export come later.
+This first version imports CDR files, lists calls with filters and downloads the result as Excel.
+Rankings and usage reports come later.
 
 ## What you need
 
@@ -175,6 +175,19 @@ A sync adds and updates numbers; it never deletes numbers that disappeared from 
 without a phone that forwards all calls (a shortcut) is stored as kind `shortcut` with its destination.
 The query that reads the directory has not yet been run against a real CUCM: if it is refused, the error
 message says which table or column is wrong.
+
+## 6. Excel export
+
+**Download Excel**, next to **Search** on the Calls tab, saves the calls the current filter matches —
+every page of them, not only the page on screen — as `calls-<from>-<to>.xlsx`. The columns are the call
+list's columns in the same order, dates are shown in the configured calendar and time zone, durations are
+numbers, and names and departments come from the Extensions tab.
+
+The file is written while the calls are read, so a wide date range does not need a lot of memory.
+Excel allows 1,048,576 rows; a larger result is refused with a message asking for a narrower range or
+fewer filters. A text value that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab or a line
+break) is stored as text, exactly as the CSV export does. The export uses the same filters as the list:
+a name or department that matches no number gives a file with only the header row.
 
 ## Housekeeping
 

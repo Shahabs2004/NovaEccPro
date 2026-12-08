@@ -75,6 +75,7 @@ public static class Api
 
         ExtensionApi.Map(app, services.Extensions, Guard, log);
         AxlApi.Map(app, services, Guard);
+        CallExport.Map(app, services, Guard, log);
         MapPage(app);
 
         IPAddress? Remote(HttpContext ctx) => services.RemoteAddress?.Invoke(ctx) ?? ctx.Connection.RemoteIpAddress;
@@ -197,25 +198,18 @@ public static class Api
             IReadOnlyDictionary<string, Extension> names;
             try
             {
-                var query = CallRequest.Parse(ctx.Request.Query, clock, settings.Numbering);
-                var found = await ResolveNamesAsync(ctx, services.Extensions);
-                if (found is not null)
+                // The same preparation the Excel export uses, so the two can never disagree.
+                var selection = await CallSelection.PrepareAsync(
+                    ctx.Request.Query, settings.Numbering, clock, services.Extensions, ctx.RequestAborted);
+                if (selection.MatchesNothing)
                 {
-                    var numbers = query.Numbers.Concat(found).Distinct(StringComparer.Ordinal).ToList();
-                    if (numbers.Count > CallQuery.MaxNumbers)
-                        throw new BadRequestException(
-                            $"That matches more than {CallQuery.MaxNumbers} numbers. Narrow the name, department or number filter.");
-                    query = query with { Numbers = numbers };
-                }
-
-                if (found is { Count: 0 } && query.Numbers.Count == 0)
-                {
-                    result = new CallQueryResult(query, new CallPage(0, Array.Empty<CdrRecord>()));
+                    result = new CallQueryResult(selection.Query, new CallPage(0, Array.Empty<CdrRecord>()));
                     names = new Dictionary<string, Extension>();
                 }
                 else
                 {
-                    result = new CallQueryResult(query, await services.Calls.SearchAsync(query, settings.Numbering, ctx.RequestAborted));
+                    result = new CallQueryResult(selection.Query,
+                        await services.Calls.SearchAsync(selection.Query, settings.Numbering, ctx.RequestAborted));
                     names = await services.Extensions.GetAsync(NumbersOf(result.Page.Rows), ctx.RequestAborted);
                 }
             }
@@ -340,23 +334,6 @@ public static class Api
         }
 
         return new ReportClock(zone, settings.Calendar);
-    }
-
-    /// <summary>The numbers of the name and department filters, or null when neither is given.</summary>
-    private static async Task<IReadOnlyList<string>?> ResolveNamesAsync(HttpContext ctx, IExtensionSource extensions)
-    {
-        var name = ctx.Request.Query["name"].ToString().Trim();
-        var department = ctx.Request.Query["department"].ToString().Trim();
-        if (name.Length == 0 && department.Length == 0) return null;
-
-        var found = await extensions.FindDnsAsync(
-            name.Length == 0 ? null : name, department.Length == 0 ? null : department,
-            CallQuery.MaxNumbers + 1, ctx.RequestAborted);
-        if (found.Count > CallQuery.MaxNumbers)
-            throw new BadRequestException(
-                $"That matches more than {CallQuery.MaxNumbers} numbers. Narrow the name, department or number filter.");
-
-        return found;
     }
 
     private static List<string> NumbersOf(IEnumerable<CdrRecord> rows) =>

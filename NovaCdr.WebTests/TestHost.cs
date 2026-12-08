@@ -37,12 +37,55 @@ public sealed class FakeCalls : ICallSource
     public List<CdrRecord> Rows { get; } = new();
     public Exception? Fail { get; set; }
 
+    /// <summary>Which stored rows a query matches; null means every row, as the older tests expect.</summary>
+    public Func<CallQuery, IEnumerable<CdrRecord>>? Match { get; set; }
+
+    /// <summary>Stands in for a count the fake rows cannot produce (for example one above the Excel limit).</summary>
+    public int? ForcedTotal { get; set; }
+
+    public int StreamCalls { get; private set; }
+    public int CountCalls { get; private set; }
+    public int Yielded { get; private set; }
+
+    /// <summary>Holds the stream after <see cref="GateAfter"/> rows until the test releases it.</summary>
+    public TaskCompletionSource? Gate { get; set; }
+    public int GateAfter { get; set; } = -1;
+
+    private IEnumerable<CdrRecord> Matching(CallQuery query) => Match is null ? Rows : Match(query);
+
     public Task<CallPage> SearchAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct)
     {
         LastQuery = query;
         LastNumbering = numbering;
         if (Fail is not null) throw Fail;
-        return Task.FromResult(new CallPage(Rows.Count, Rows));
+        var rows = Matching(query).ToList();
+        return Task.FromResult(new CallPage(rows.Count, rows));
+    }
+
+    public Task<int> CountAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct)
+    {
+        LastQuery = query;
+        LastNumbering = numbering;
+        if (Fail is not null) throw Fail;
+        CountCalls++;
+        return Task.FromResult(ForcedTotal ?? Matching(query).Count());
+    }
+
+    public async IAsyncEnumerable<CdrRecord> StreamAsync(CallQuery query, NumberingSettings numbering,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        LastQuery = query;
+        LastNumbering = numbering;
+        if (Fail is not null) throw Fail;
+        StreamCalls++;
+        Yielded = 0;
+        foreach (var row in Matching(query))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Gate is not null && Yielded == GateAfter) await Gate.Task;
+            Yielded++;
+            yield return row;
+        }
     }
 }
 

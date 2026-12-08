@@ -136,7 +136,8 @@ function render(data) {
   $("summary").textContent = data.total === 0 ? "No calls match." : "";
 }
 
-async function search(page) {
+// The filter fields alone; searching and downloading use this one list, so they cannot drift apart.
+function filterQuery() {
   const q = new URLSearchParams();
   const add = (name, id) => { const v = $(id).value.trim(); if (v) q.set(name, v); };
   add("from", "f-from");
@@ -149,14 +150,53 @@ async function search(page) {
   add("answered", "f-answered");
   add("minSeconds", "f-min");
   add("maxSeconds", "f-max");
-  q.set("pageSize", $("f-size").value);
   if ($("f-system").checked) q.set("includeSystem", "true");
+  return q;
+}
+
+async function search(page) {
+  const q = filterQuery();
+  q.set("pageSize", $("f-size").value);
   q.set("page", String(page));
 
   say("Searching...");
   try {
     render(await api("/api/calls?" + q.toString()));
     say("");
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+function downloadName(response) {
+  const match = /filename="?([A-Za-z0-9._-]+)"?/.exec(response.headers.get("Content-Disposition") || "");
+  return match ? match[1] : "calls.xlsx";
+}
+
+// Everything the filter matches, every page. An error is shown instead of saving an error file.
+async function downloadExcel() {
+  const q = filterQuery();
+  say("Preparing the Excel file...");
+  try {
+    const response = await fetch("/api/calls/export.xlsx?" + q.toString(), { credentials: "same-origin" });
+    if (!response.ok) {
+      let data = null;
+      try { data = await response.json(); } catch (e) { /* no body */ }
+      const error = new Error((data && data.error) || "The export failed (" + response.status + ").");
+      error.status = response.status;
+      throw error;
+    }
+
+    const blob = await response.blob();
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = downloadName(response);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
+    say("Downloaded " + link.download + ".");
   } catch (e) {
     handleError(e);
   }
@@ -416,6 +456,7 @@ $("ext-import").addEventListener("click", async () => {
 });
 
 $("filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); search(1); });
+$("f-export").addEventListener("click", downloadExcel);
 $("prev").addEventListener("click", () => search(currentPage - 1));
 $("next").addEventListener("click", () => search(currentPage + 1));
 $("tab-calls").addEventListener("click", () => show("calls"));
