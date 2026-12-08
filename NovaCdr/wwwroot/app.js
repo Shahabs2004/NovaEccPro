@@ -468,38 +468,100 @@ function formatTalk(seconds) {
   return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
 }
 
+// The headings and cells of each ranking choice; a choice only ever uses its own set.
+const RANK_COLUMNS = {
+  extension: ["#", "Number", "Name", "Department", "Calls", "Answered", "Talk time"],
+  person: ["#", "Person", "Department", "Calls", "Answered", "Talk time"],
+  department: ["#", "Department", "Calls", "Answered", "Talk time"],
+  longest: ["Time", "From", "Name", "To", "Name", "Duration"]
+};
+
+function rankMode() {
+  return $("r-by").value === "longest" ? "longest" : $("r-group").value;
+}
+
+function clearRankings() {
+  $("rank-head").replaceChildren();
+  $("rank-rows").replaceChildren();
+  $("rank-table").hidden = true;
+  $("rank-summary").textContent = "";
+}
+
+function rankHeadings(mode) {
+  const head = $("rank-head");
+  head.replaceChildren();
+  for (const text of RANK_COLUMNS[mode]) {
+    const th = document.createElement("th");
+    th.textContent = text;
+    head.appendChild(th);
+  }
+}
+
+function rankRow(mode, r, index) {
+  const tr = document.createElement("tr");
+
+  if (mode === "longest") {
+    cell(tr, r.time, "num");
+    cell(tr, r.calling, "num");
+    cell(tr, r.callingName);
+    cell(tr, r.finalCalled, "num");
+    cell(tr, r.calledName);
+    cell(tr, formatTalk(r.durationSeconds), "num");
+    return tr;
+  }
+
+  cell(tr, String(index + 1), "num");
+
+  if (mode === "department") {
+    cell(tr, r.key || "(no department)");
+    cell(tr, String(r.calls), "num");
+    cell(tr, String(r.answeredCalls), "num");
+    cell(tr, formatTalk(r.talkSeconds), "num");
+    return tr;
+  }
+
+  cell(tr, r.key, "num");
+  if (mode === "extension") cell(tr, r.name);
+  cell(tr, r.department);
+  cell(tr, String(r.calls), "num");
+  cell(tr, String(r.answeredCalls), "num");
+  cell(tr, formatTalk(r.talkSeconds), "num");
+  return tr;
+}
+
+function rankFields() {
+  const longest = $("r-by").value === "longest";
+  $("r-group-label").hidden = longest;
+  $("r-metric-label").hidden = longest;
+}
+
 async function showRankings() {
+  const mode = rankMode();
   const q = new URLSearchParams();
   const add = (name, id) => { const v = $(id).value.trim(); if (v) q.set(name, v); };
   add("from", "r-from");
   add("to", "r-to");
   add("by", "r-by");
-  add("metric", "r-metric");
+  if (mode !== "longest") {
+    q.set("group", $("r-group").value);
+    add("metric", "r-metric");
+  }
   add("direction", "r-direction");
   add("top", "r-top");
 
+  // Old rows never stay under the new headings.
+  clearRankings();
+  rankHeadings(mode);
   say("Loading...");
   try {
     const data = await api("/api/reports/rankings?" + q.toString());
     const body = $("rank-rows");
-    body.replaceChildren();
     if (!data.rows || data.rows.length === 0) {
-      $("rank-table").hidden = true;
       $("rank-summary").textContent = "No calls match.";
       say("");
       return;
     }
-    data.rows.forEach((r, i) => {
-      const tr = document.createElement("tr");
-      cell(tr, String(i + 1), "num");
-      cell(tr, r.key, "num");
-      cell(tr, r.name);
-      cell(tr, r.department);
-      cell(tr, String(r.calls), "num");
-      cell(tr, String(r.answeredCalls), "num");
-      cell(tr, formatTalk(r.talkSeconds), "num");
-      body.appendChild(tr);
-    });
+    data.rows.forEach((r, i) => body.appendChild(rankRow(mode, r, i)));
     $("rank-table").hidden = false;
     $("rank-summary").textContent = "";
     say("");
@@ -508,8 +570,10 @@ async function showRankings() {
   }
 }
 
+$("r-by").addEventListener("change", () => { rankFields(); clearRankings(); });
+$("r-group").addEventListener("change", clearRankings);
 $("rank-form").addEventListener("submit", (ev) => { ev.preventDefault(); showRankings(); });
-$("tab-rankings").addEventListener("click", () => show("rankings"));
+$("tab-rankings").addEventListener("click", () => { show("rankings"); rankFields(); });
 
 $("filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); search(1); });
 $("f-export").addEventListener("click", downloadExcel);

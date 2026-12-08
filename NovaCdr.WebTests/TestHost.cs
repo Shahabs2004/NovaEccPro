@@ -50,6 +50,7 @@ public sealed class FakeCalls : ICallSource
     public RankQuery? LastRankQuery { get; private set; }
     public NumberingSettings? LastRankNumbering { get; private set; }
     public List<RankRow> RankRows { get; } = new();
+    public List<LongestRow> LongestRows { get; } = new();
 
     /// <summary>Holds the stream after <see cref="GateAfter"/> rows until the test releases it.</summary>
     public TaskCompletionSource? Gate { get; set; }
@@ -98,6 +99,14 @@ public sealed class FakeCalls : ICallSource
         LastRankNumbering = numbering;
         if (Fail is not null) throw Fail;
         return Task.FromResult(new RankPage(RankRows.ToList()));
+    }
+
+    public Task<LongestPage> LongestAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct)
+    {
+        LastRankQuery = query;
+        LastRankNumbering = numbering;
+        if (Fail is not null) throw Fail;
+        return Task.FromResult(new LongestPage(LongestRows.ToList()));
     }
 }
 

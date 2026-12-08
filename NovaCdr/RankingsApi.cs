@@ -19,6 +19,7 @@ public static class RankingsApi
             var clock = Api.ClockFor(settings, out _);
 
             var by = ctx.Request.Query["by"].ToString().Trim();
+            var group = ctx.Request.Query["group"].ToString().Trim();
             var metric = ctx.Request.Query["metric"].ToString().Trim();
             var topStr = ctx.Request.Query["top"].ToString().Trim();
             var directionStr = ctx.Request.Query["direction"].ToString().Trim();
@@ -27,12 +28,21 @@ public static class RankingsApi
 
             if (string.IsNullOrWhiteSpace(by))
                 return Api.Error(400, "The 'by' parameter is required.");
-            if (by != "callers" && by != "called")
-                return Api.Error(400, $"Invalid 'by' value: {by}. Must be one of: callers, called.");
+            if (by != "callers" && by != "called" && by != "longest")
+                return Api.Error(400, $"Invalid 'by' value: {by}. Must be one of: callers, called, longest.");
 
-            if (string.IsNullOrWhiteSpace(metric)) metric = "calls";
-            if (metric != "calls" && metric != "seconds")
-                return Api.Error(400, $"Invalid metric value: {metric}. Must be one of: calls, seconds.");
+            // The longest calls report is neither grouped nor ordered by a metric; those values are ignored.
+            var longest = by == "longest";
+            if (!longest)
+            {
+                if (string.IsNullOrWhiteSpace(group)) group = "extension";
+                if (group != "extension" && group != "person" && group != "department")
+                    return Api.Error(400, $"Invalid 'group' value: {group}. Must be one of: extension, person, department.");
+
+                if (string.IsNullOrWhiteSpace(metric)) metric = "calls";
+                if (metric != "calls" && metric != "seconds")
+                    return Api.Error(400, $"Invalid metric value: {metric}. Must be one of: calls, seconds.");
+            }
 
             int top = 20;
             if (!string.IsNullOrWhiteSpace(topStr))
@@ -67,8 +77,28 @@ public static class RankingsApi
 
             try
             {
+                if (longest)
+                {
+                    var longestPage = await services.Calls.LongestAsync(
+                        new RankQuery(range.fromUtc, range.toUtcExclusive, by, metric, direction, top),
+                        settings.Numbering, ctx.RequestAborted);
+
+                    return Results.Json(new
+                    {
+                        rows = longestPage.Rows.Select(r => new
+                        {
+                            time = clock.Format(r.OriginationUtc),
+                            calling = r.Calling,
+                            callingName = r.CallingName,
+                            finalCalled = r.FinalCalled,
+                            calledName = r.CalledName,
+                            durationSeconds = r.DurationSeconds
+                        }).ToList()
+                    });
+                }
+
                 var page = await services.Calls.RankAsync(
-                    new RankQuery(range.fromUtc, range.toUtcExclusive, by, metric, direction, top),
+                    new RankQuery(range.fromUtc, range.toUtcExclusive, by, metric, direction, top, group),
                     settings.Numbering, ctx.RequestAborted);
 
                 return Results.Json(new
