@@ -41,8 +41,11 @@ jobs:
       - name: Test NOVA CDR
         run: |
           # The SQL tests skip themselves when the database is missing, so a skip counts as a failure here.
-          $output = dotnet test NovaCdr.Tests -c Release 2>&1 | Tee-Object -Variable testOutput
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Capture first, then echo: piping into Tee-Object inside an assignment swallows the output.
+          $testOutput = dotnet test NovaCdr.Tests -c Release 2>&1
+          $testExit = $LASTEXITCODE
+          $testOutput | ForEach-Object { Write-Host "$_" }
+          if ($testExit -ne 0) { exit $testExit }
           if ($testOutput -match "Skipped:\s*[1-9]") { throw "Some NovaCdr.Tests were skipped." }
 
       - name: Test NOVA CDR web API
