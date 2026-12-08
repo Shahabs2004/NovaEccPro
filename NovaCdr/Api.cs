@@ -76,6 +76,7 @@ public static class Api
         ExtensionApi.Map(app, services.Extensions, Guard, log);
         AxlApi.Map(app, services, Guard);
         CallExport.Map(app, services, Guard, log);
+        RankingsApi.Map(app, services, Guard, log);
         MapPage(app);
 
         IPAddress? Remote(HttpContext ctx) => services.RemoteAddress?.Invoke(ctx) ?? ctx.Connection.RemoteIpAddress;
