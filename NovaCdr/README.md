@@ -9,7 +9,7 @@ Rankings and usage reports come later.
 
 ## What you need
 
-- Windows Server (or Windows 10/11) with .NET 8 and the Windows OpenSSH server
+- Windows Server (or Windows 10/11) with .NET 10 and the Windows OpenSSH server
 - SQL Server (any edition; LocalDB is fine for trying it out)
 - CUCM with CDR enabled (see below)
 

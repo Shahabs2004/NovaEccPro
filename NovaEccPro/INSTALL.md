@@ -22,7 +22,7 @@ Two packages are possible, ask whoever published:
 | Package | Needs on the target server |
 |---|---|
 | **Self-contained** (`-r win-x64 --self-contained`) | nothing — .NET is inside the folder |
-| **Framework-dependent** | .NET 8 **ASP.NET Core Hosting Bundle** (or Desktop Runtime 8.x) |
+| **Framework-dependent** | .NET 10 **ASP.NET Core Hosting Bundle** (or Desktop Runtime 10.x) |
 
 ---
 

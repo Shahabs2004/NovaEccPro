@@ -1,7 +1,7 @@
 # NovaEccPro - Claude Code Instructions
 
 ## Project Summary
-A .NET application for External Call Control (ECC) targeting Cisco Unified Communications Manager (CUCM). Features caller-name display and call control capabilities.
+A .NET 10 application for External Call Control (ECC) targeting Cisco Unified Communications Manager (CUCM). Features caller-name display and call control capabilities.
 
 ## Key Directories
 - `NovaEccPro/` - Main C# project source

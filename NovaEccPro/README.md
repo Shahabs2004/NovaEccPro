@@ -44,7 +44,7 @@ the port the process is actually bound to.
 ## Requirements
 
 - Windows 10/11 or Windows Server 2016+
-- .NET 8 runtime (or publish self-contained, see below)
+- .NET 10 runtime (or publish self-contained, see below)
 - SQL Server 2016+ (Express / Standard / Enterprise), reachable from the app server
 - Administrator rights only for **installing/uninstalling the service**
 
@@ -52,7 +52,7 @@ the port the process is actually bound to.
 
 ```bash
 dotnet build -c Release
-cd bin/Release/net8.0-windows
+cd bin/Release/net10.0-windows
 NovaEccPro.exe
 ```
 
@@ -265,7 +265,7 @@ Passwords (AXL, UDS) are stored with Windows DPAPI (machine scope).
 
 ```
 NovaEccPro/
-  NovaEccPro.csproj      .NET 8 web app (Kestrel), exe icon
+  NovaEccPro.csproj      .NET 10 web app (Kestrel), exe icon
   Program.cs                 console / service / install / import entry points
   AppSettings.cs             settings model
   SettingsStore.cs           settings.json + DPAPI password protection
@@ -292,7 +292,7 @@ Logs: `%ProgramData%\NovaEccPro\logs\app-YYYYMMDD.log` (kept 30 days).
 
 ## Notes
 
-- The app targets `net8.0-windows` because it uses DPAPI and the Windows Service host.
+- The app targets `net10.0-windows` because it uses DPAPI and the Windows Service host.
 - HTTPS is not terminated by the app; keep the ECC endpoint on the management network, use the
   address allow list / API key, and place it behind a reverse proxy if TLS is required.
 - `decision` is always `Permit` by design — this is a caller-name service, not a call blocker.
