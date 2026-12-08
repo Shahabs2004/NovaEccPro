@@ -67,11 +67,7 @@ public static class RankingsApi
 
             try
             {
-                if (services.Settings.ConnectionString.Length == 0)
-                    throw new StorageNotConfiguredException();
-
-                var store = new RankStore(services.Settings.ConnectionString);
-                var page = await store.GetRankingsAsync(
+                var page = await services.Calls.RankAsync(
                     new RankQuery(range.fromUtc, range.toUtcExclusive, by, metric, direction, top),
                     settings.Numbering, ctx.RequestAborted);
 
