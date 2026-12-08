@@ -50,10 +50,13 @@ I did not stop that process; the baseline and every later build/test used
   content as the root README), `NovaCdr/README.md`, and the project overview line of
   `AGENTS.md` and `CLAUDE.md` (they had no explicit version, only ".NET application").
 
-Not touched on purpose: `NovaEccPro/INSTALL.md` still says ".NET 8 ASP.NET Core Hosting
-Bundle" and `Properties/PublishProfiles/FolderProfile.pubxml` still has a
-`bin\Release\net8.0-windows\publish\` path. Both are stale now; say the word and I will fix
-them in a follow-up.
+Two other .NET 8 leftovers were fixed in a follow-up commit on the same branch:
+`NovaEccPro/INSTALL.md` now says ".NET 10 ASP.NET Core Hosting Bundle (or Desktop Runtime
+10.x)", and `NovaEccPro/Properties/PublishProfiles/FolderProfile.pubxml` now publishes into
+`bin\Release\net10.0-windows\publish\`. The publish profile was not executed (its
+`LaunchSiteAfterPublish` is `true`, so running it would start the app); the file was checked
+by reading it back. Historical records were left alone on purpose: the dated design/plan
+documents under `docs/superpowers/` describe the stack as it was when they were written.
 
 ## Step 7 - Final build and tests
 
