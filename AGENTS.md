@@ -1,7 +1,7 @@
 # NovaEccPro - Agent Instructions
 
 ## Project Overview
-NovaEccPro is a .NET application for External Call Control (ECC) related to Cisco Unified Communications Manager (CUCM). It provides caller-name lookup and call control functionality.
+NovaEccPro is a .NET 10 application for External Call Control (ECC) related to Cisco Unified Communications Manager (CUCM). It provides caller-name lookup and call control functionality.
 
 ## Project Structure
 ```

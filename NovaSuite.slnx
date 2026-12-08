@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="NovaEccPro/NovaEccPro.csproj" />
+  <Project Path="NovaEccPro.Tests/NovaEccPro.Tests.csproj" />
+  <Project Path="NovaCdr/NovaCdr.csproj" />
+  <Project Path="NovaCdr.Core/NovaCdr.Core.csproj" />
+  <Project Path="NovaCdr.Tests/NovaCdr.Tests.csproj" />
+  <Project Path="NovaCdr.WebTests/NovaCdr.WebTests.csproj" />
+</Solution>
