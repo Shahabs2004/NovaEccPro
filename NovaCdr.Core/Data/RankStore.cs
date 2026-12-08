@@ -11,6 +11,14 @@ public sealed record RankRow(string Key, string Name, string Department, int Cal
 /// <summary>The rankings report result.</summary>
 public sealed record RankPage(IReadOnlyList<RankRow> Rows);
 
+/// <summary>One answered call in the longest-calls report: the call's longest row.</summary>
+public sealed record LongestRow(
+    DateTime OriginationUtc, string Calling, string CallingName,
+    string FinalCalled, string CalledName, int DurationSeconds);
+
+/// <summary>The longest-calls report result.</summary>
+public sealed record LongestPage(IReadOnlyList<LongestRow> Rows);
+
 /// <summary>Rankings report storage: groups calls in SQL by caller or called party.</summary>
 public sealed class RankStore
 {
@@ -54,49 +62,90 @@ public sealed class RankStore
 
         string filteredWhere = whereClause + " AND (" + keyFilter + ")";
 
-        const string sqlTemplate = @"
-WITH Filtered AS (
-    SELECT ClusterId, CallManagerId, CallId, {0} AS KeyValue, DurationSeconds, ConnectUtc
-    FROM dbo.[Call]
-    {1}
+        // A person's department is used only when every number of that name has the same one.
+        string nameCte = q.Group == "person"
+            ? @"ExtensionName AS (
+    SELECT Name, CASE WHEN COUNT(DISTINCT Department) = 1 THEN MAX(Department) ELSE N'' END AS Department
+    FROM dbo.Extension
+    WHERE Name <> N''
+    GROUP BY Name
+),"
+            : "";
+
+        string extensionJoin = $"LEFT JOIN dbo.Extension e ON e.Dn = c.{keyColumn}";
+        string keyExpression, nameExpression, departmentExpression;
+        switch (q.Group)
+        {
+            case "person":
+                // Numbers with the same name are one row; a number with no name stays its own row.
+                keyExpression = $"CASE WHEN ISNULL(e.Name, N'') = N'' THEN c.{keyColumn} ELSE e.Name END";
+                nameExpression = "ISNULL(e.Name, N'')";
+                departmentExpression = "ISNULL(en.Department, N'')";
+                extensionJoin += " LEFT JOIN ExtensionName en ON en.Name = e.Name";
+                break;
+            case "department":
+                keyExpression = "ISNULL(e.Department, N'')";
+                nameExpression = "N''";
+                departmentExpression = "ISNULL(e.Department, N'')";
+                break;
+            default:
+                keyExpression = $"c.{keyColumn}";
+                nameExpression = "ISNULL(e.Name, N'')";
+                departmentExpression = "ISNULL(e.Department, N'')";
+                break;
+        }
+
+        command.CommandText = $@"
+WITH {nameCte}
+Base AS (
+    SELECT c.ClusterId, c.CallManagerId, c.CallId,
+           {keyExpression} AS GroupKey,
+           {nameExpression} AS RowName,
+           {departmentExpression} AS RowDepartment,
+           c.DurationSeconds, c.ConnectUtc
+    FROM dbo.[Call] c
+    {extensionJoin}
+    {filteredWhere}
+),
+Meta AS (
+    SELECT GroupKey, MAX(RowName) AS Name, MAX(RowDepartment) AS Department
+    FROM Base
+    GROUP BY GroupKey
 ),
 DistinctCalls AS (
-    SELECT DISTINCT ClusterId, CallManagerId, CallId, KeyValue
-    FROM Filtered
+    SELECT DISTINCT ClusterId, CallManagerId, CallId, GroupKey
+    FROM Base
 ),
 KeySeconds AS (
-    SELECT KeyValue, SUM(DurationSeconds) AS TalkSeconds
-    FROM Filtered
-    GROUP BY KeyValue
+    SELECT GroupKey, SUM(DurationSeconds) AS TalkSeconds
+    FROM Base
+    GROUP BY GroupKey
 ),
 KeyAnswered AS (
-    SELECT KeyValue, COUNT(*) AS AnsweredCalls
+    SELECT GroupKey, COUNT(*) AS AnsweredCalls
     FROM (
-        SELECT DISTINCT ClusterId, CallManagerId, CallId, KeyValue
-        FROM Filtered
+        SELECT DISTINCT ClusterId, CallManagerId, CallId, GroupKey
+        FROM Base
         WHERE ConnectUtc IS NOT NULL
     ) a
-    GROUP BY KeyValue
+    GROUP BY GroupKey
 )
-SELECT d.KeyValue,
-       ISNULL(e.Name, N'') AS Name,
-       ISNULL(e.Department, N'') AS Department,
+SELECT d.GroupKey,
+       ISNULL(m.Name, N'') AS Name,
+       ISNULL(m.Department, N'') AS Department,
        COUNT(*) AS Calls,
        ISNULL(ka.AnsweredCalls, 0) AS AnsweredCalls,
        ISNULL(ks.TalkSeconds, 0) AS TalkSeconds
 FROM DistinctCalls d
-LEFT JOIN KeyAnswered ka ON ka.KeyValue = d.KeyValue
-LEFT JOIN KeySeconds ks ON ks.KeyValue = d.KeyValue
-LEFT JOIN dbo.Extension e ON e.Dn = d.KeyValue
-GROUP BY d.KeyValue, e.Name, e.Department, ka.AnsweredCalls, ks.TalkSeconds
+LEFT JOIN KeyAnswered ka ON ka.GroupKey = d.GroupKey
+LEFT JOIN KeySeconds ks ON ks.GroupKey = d.GroupKey
+LEFT JOIN Meta m ON m.GroupKey = d.GroupKey
+GROUP BY d.GroupKey, m.Name, m.Department, ka.AnsweredCalls, ks.TalkSeconds
 ORDER BY
     CASE WHEN @metric = N'calls' THEN COUNT(*) END DESC,
     CASE WHEN @metric = N'seconds' THEN ISNULL(ks.TalkSeconds, 0) END DESC,
-    d.KeyValue ASC
+    d.GroupKey ASC
 OFFSET 0 ROWS FETCH NEXT @top ROWS ONLY";
-
-        string sql = string.Format(sqlTemplate, keyColumn, filteredWhere);
-        command.CommandText = sql;
 
         command.Parameters.Add("@metric", SqlDbType.NVarChar, 20).Value = q.Metric;
         command.Parameters.Add("@top", SqlDbType.Int).Value = top;
@@ -115,6 +164,66 @@ OFFSET 0 ROWS FETCH NEXT @top ROWS ONLY";
         }
 
         return new RankPage(rows);
+    }
+
+    /// <summary>The longest answered calls: one row per call, its longest row, newest first on a tie.</summary>
+    public async Task<LongestPage> GetLongestAsync(RankQuery q, NumberingSettings n, CancellationToken ct)
+    {
+        var top = Math.Clamp(q.Top, RankQuery.MinTop, RankQuery.MaxTop);
+
+        await using var connection = await OpenAsync(_connectionString, ct);
+
+        // Answered calls only: the shared WHERE builder adds that rule and drops system attempts.
+        var callQuery = new CallQuery(
+            q.FromUtc, q.ToUtcExclusive,
+            Array.Empty<string>(), Array.Empty<string>(),
+            q.Direction, true, 1, null,
+            false, 1, 1);
+
+        await using var command = new SqlCommand { Connection = connection, CommandTimeout = 300 };
+        var whereClause = CallSql.Where(callQuery, n, command.Parameters);
+
+        if (!command.Parameters.Contains("@digits"))
+            command.Parameters.Add("@digits", SqlDbType.Int).Value = n.InternalMaxDigits;
+
+        command.CommandText = $@"
+WITH Numbered AS (
+    SELECT c.ClusterId, c.CallManagerId, c.CallId, c.Calling, c.FinalCalled,
+           c.OriginationUtc, c.DurationSeconds,
+           ROW_NUMBER() OVER (PARTITION BY c.ClusterId, c.CallManagerId, c.CallId
+                              ORDER BY c.DurationSeconds DESC, c.OriginationUtc DESC) AS RowNumber
+    FROM dbo.[Call] c
+    {whereClause}
+)
+SELECT l.OriginationUtc,
+       l.Calling,
+       ISNULL(e.Name, N'') AS CallingName,
+       l.FinalCalled,
+       ISNULL(f.Name, N'') AS CalledName,
+       l.DurationSeconds
+FROM Numbered l
+LEFT JOIN dbo.Extension e ON e.Dn = l.Calling
+LEFT JOIN dbo.Extension f ON f.Dn = l.FinalCalled
+WHERE l.RowNumber = 1
+ORDER BY l.DurationSeconds DESC, l.OriginationUtc DESC
+OFFSET 0 ROWS FETCH NEXT @top ROWS ONLY";
+
+        command.Parameters.Add("@top", SqlDbType.Int).Value = top;
+
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var rows = new List<LongestRow>();
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add(new LongestRow(
+                reader.GetDateTime(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? "" : reader.GetString(2),
+                reader.GetString(3),
+                reader.IsDBNull(4) ? "" : reader.GetString(4),
+                reader.GetInt32(5)));
+        }
+
+        return new LongestPage(rows);
     }
 
     private static async Task<SqlConnection> OpenAsync(string connectionString, CancellationToken ct)

@@ -24,6 +24,7 @@ public class RankingsApiTests
     [InlineData("")]
     [InlineData("from=2026/12/05")]
     [InlineData("from=2026/12/05&by=callers&metric=nope")]
+    [InlineData("from=2026/12/05&by=callers&group=xyz")]
     public async Task RankingsWithBadInput_400(string query)
     {
         await using var host = await TestHost.StartAsync(setUp: true);
@@ -73,6 +74,45 @@ public class RankingsApiTests
         Assert.Equal(5, q.Top);
         Assert.Equal(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), q.FromUtc);
         Assert.Equal(new DateTime(2026, 12, 6, 0, 0, 0, DateTimeKind.Utc), q.ToUtcExclusive);
+    }
+
+    [Fact]
+    public async Task RankingsGroup_ReachesTheFake()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+        var client = await host.SignedInClientAsync();
+
+        var response = await client.GetAsync("/api/reports/rankings?from=2026/12/05&by=callers&group=person");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("person", host.Calls.LastRankQuery!.Group);
+    }
+
+    [Fact]
+    public async Task RankingsLongest_200WithItsOwnRows()
+    {
+        await using var host = await TestHost.StartAsync(setUp: true);
+        host.Calls.LongestRows.Add(new LongestRow(
+            new DateTime(2026, 12, 5, 8, 30, 0, DateTimeKind.Utc), "301", "Ali", "09120000000", "Outside", 120));
+        var client = await host.SignedInClientAsync();
+
+        var response = await client.GetAsync("/api/reports/rankings?from=2026/12/05&by=longest&top=5&metric=nope&group=xyz");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var q = host.Calls.LastRankQuery!;
+        Assert.Equal("longest", q.By);
+        Assert.Equal(5, q.Top);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var rows = doc.RootElement.GetProperty("rows");
+        Assert.Equal(1, rows.GetArrayLength());
+        var r = rows[0];
+        Assert.Equal("2026/12/05 08:30:00", r.GetProperty("time").GetString());
+        Assert.Equal("301", r.GetProperty("calling").GetString());
+        Assert.Equal("Ali", r.GetProperty("callingName").GetString());
+        Assert.Equal("09120000000", r.GetProperty("finalCalled").GetString());
+        Assert.Equal("Outside", r.GetProperty("calledName").GetString());
+        Assert.Equal(120, r.GetProperty("durationSeconds").GetInt32());
     }
 
     [Fact]

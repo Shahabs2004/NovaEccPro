@@ -139,9 +139,17 @@
             <select id="r-by">
               <option value="callers">Callers</option>
               <option value="called">Called numbers</option>
+              <option value="longest">Longest calls</option>
             </select>
           </label>
-          <label>Order by
+          <label id="r-group-label">Group by
+            <select id="r-group">
+              <option value="extension">Extension</option>
+              <option value="person">Person</option>
+              <option value="department">Department</option>
+            </select>
+          </label>
+          <label id="r-metric-label">Order by
             <select id="r-metric">
               <option value="calls">Number of calls</option>
               <option value="seconds">Talk time</option>
@@ -172,9 +180,7 @@
       <div class="scroll">
         <table id="rank-table" hidden>
           <thead>
-            <tr>
-              <th>#</th><th>Number</th><th>Name</th><th>Department</th><th>Calls</th><th>Answered</th><th>Talk time</th>
-            </tr>
+            <tr id="rank-head"></tr>
           </thead>
           <tbody id="rank-rows"></tbody>
         </table>

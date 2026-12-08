@@ -19,6 +19,9 @@ public interface ICallSource
     /// <summary>Rankings report: grouped rows for callers or called numbers.</summary>
     Task<RankPage> RankAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct);
 
+    /// <summary>Longest calls report: the longest answered calls, one row per call.</summary>
+    Task<LongestPage> LongestAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct);
+
     /// <summary>The number of matching rows, without reading them.</summary>
     Task<int> CountAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct);
 
@@ -109,6 +112,12 @@ public sealed class SqlCallSource : ICallSource
     {
         await _stores.GetAsync(ct);
         return await new RankStore(_stores.ConnectionString).GetRankingsAsync(query, numbering, ct);
+    }
+
+    public async Task<LongestPage> LongestAsync(RankQuery query, NumberingSettings numbering, CancellationToken ct)
+    {
+        await _stores.GetAsync(ct);
+        return await new RankStore(_stores.ConnectionString).GetLongestAsync(query, numbering, ct);
     }
 }
 
