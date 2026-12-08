@@ -1,4 +1,5 @@
 using System.Data.Common;
+using NovaCdr.Core.Cdr;
 using NovaCdr.Core.Data;
 using NovaCdr.Core.Import;
 using NovaCdr.Core.Numbering;
@@ -14,6 +15,12 @@ public sealed class StorageNotConfiguredException : Exception
 public interface ICallSource
 {
     Task<CallPage> SearchAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct);
+
+    /// <summary>The number of matching rows, without reading them.</summary>
+    Task<int> CountAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct);
+
+    /// <summary>Every matching row in the search order, read as the caller asks for them.</summary>
+    IAsyncEnumerable<CdrRecord> StreamAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct);
 }
 
 /// <summary>
@@ -80,6 +87,17 @@ public sealed class SqlCallSource : ICallSource
 
     public async Task<CallPage> SearchAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct) =>
         await (await _stores.GetAsync(ct)).SearchAsync(query, numbering, ct);
+
+    public async Task<int> CountAsync(CallQuery query, NumberingSettings numbering, CancellationToken ct) =>
+        await (await _stores.GetAsync(ct)).CountAsync(query, numbering, ct);
+
+    public async IAsyncEnumerable<CdrRecord> StreamAsync(CallQuery query, NumberingSettings numbering,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var store = await _stores.GetAsync(ct);
+        await foreach (var row in store.StreamAsync(query, numbering, ct).WithCancellation(ct))
+            yield return row;
+    }
 }
 
 /// <summary>What the web API needs from the extension directory (names and departments of numbers).</summary>

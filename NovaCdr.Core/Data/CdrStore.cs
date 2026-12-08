@@ -1,4 +1,5 @@
 using System.Data;
+using System.Runtime.CompilerServices;
 using Microsoft.Data.SqlClient;
 using NovaCdr.Core.Cdr;
 using NovaCdr.Core.Numbering;
@@ -118,14 +119,7 @@ public sealed class CdrStore
     public async Task<CallPage> SearchAsync(CallQuery q, NumberingSettings n, CancellationToken ct)
     {
         await using var connection = await OpenAsync(_connectionString, ct);
-
-        int total;
-        await using (var count = new SqlCommand { Connection = connection, CommandTimeout = 120 })
-        {
-            var where = CallSql.Where(q, n, count.Parameters);
-            count.CommandText = $"SELECT COUNT(*) FROM dbo.[Call] {where};";
-            total = (int)(await count.ExecuteScalarAsync(ct))!;
-        }
+        var total = await CountAsync(connection, q, n, ct);
 
         var rows = new List<CdrRecord>();
         await using (var select = new SqlCommand { Connection = connection, CommandTimeout = 120 })
@@ -145,6 +139,39 @@ public sealed class CdrStore
         }
 
         return new CallPage(total, rows);
+    }
+
+    /// <summary>The number of matching rows: the same count <see cref="SearchAsync"/> reports.</summary>
+    public async Task<int> CountAsync(CallQuery q, NumberingSettings n, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(_connectionString, ct);
+        return await CountAsync(connection, q, n, ct);
+    }
+
+    private static async Task<int> CountAsync(SqlConnection connection, CallQuery q, NumberingSettings n, CancellationToken ct)
+    {
+        await using var command = new SqlCommand { Connection = connection, CommandTimeout = 120 };
+        var where = CallSql.Where(q, n, command.Parameters);
+        command.CommandText = $"SELECT COUNT(*) FROM dbo.[Call] {where};";
+        return (int)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>
+    /// Every matching row, newest first, read from the server as the caller asks for them: the same
+    /// WHERE clause and the same order as <see cref="SearchAsync"/>, but without OFFSET paging, so a
+    /// result of any size can be written out without holding it in memory.
+    /// </summary>
+    public async IAsyncEnumerable<CdrRecord> StreamAsync(CallQuery q, NumberingSettings n,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(_connectionString, ct);
+        await using var select = new SqlCommand { Connection = connection, CommandTimeout = 600 };
+        var where = CallSql.Where(q, n, select.Parameters);
+        select.CommandText = $"SELECT {ColumnList} FROM dbo.[Call] {where} ORDER BY OriginationUtc DESC, Id DESC;";
+
+        await using var reader = await select.ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleResult, ct);
+        while (await reader.ReadAsync(ct))
+            yield return ReadRecord(reader);
     }
 
     // Ordinals follow Columns.
