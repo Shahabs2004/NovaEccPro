@@ -103,7 +103,7 @@ public sealed class CallSession : IDisposable
             ApplyOffer(offer);
             StartMediaReceive();
 
-            _okResponse = BuildOk(SdpHelper.Build(_settings.MediaIp, _rtp!.LocalPort));
+            _okResponse = BuildOk(BuildOurSdp());
             _log.Trace($"[{_record.CallId}] -> 200 OK. Codec {_record.Codec}, telephone-event offered: {_record.TelephoneEventOffered}.");
             await _transport.SendResponseAsync(_okResponse);
 
@@ -496,7 +496,7 @@ public sealed class CallSession : IDisposable
             new(null, new SIPURI(SIPSchemesEnum.sip, _bindAddress, _settings.SipPort)),
         };
         response.Header.ContentType = "application/sdp";
-        response.Body = SdpHelper.Build(_settings.MediaIp, _rtp?.LocalPort ?? 0, _held ? "a=sendonly" : null);
+        response.Body = BuildOurSdp(_held ? "a=sendonly" : null);
         await _transport.SendResponseAsync(response);
     }
 
@@ -571,6 +571,22 @@ public sealed class CallSession : IDisposable
                 return;
             }
         }
+    }
+
+    /// <summary>Our SDP names the codec and telephone-event payload type we negotiated with the caller.</summary>
+    private string BuildOurSdp(string? direction = null)
+    {
+        var telephoneEventPayloadType = _telephoneEventPayloadType == 255
+            ? OurTelephoneEventPayloadType
+            : _telephoneEventPayloadType;
+
+        return SdpHelper.Build(
+            _settings.MediaIp,
+            _rtp?.LocalPort ?? 0,
+            _payloadType,
+            _payloadType == 8 ? "PCMA" : "PCMU",
+            telephoneEventPayloadType,
+            direction);
     }
 
     private SIPResponse BuildOk(string sdp)

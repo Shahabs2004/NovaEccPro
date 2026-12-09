@@ -143,6 +143,31 @@ public sealed class SipTestServerTests
     }
 
     [Fact]
+    public async Task PcmaOnlyOfferIsAnsweredWithPcmaAndAudioArrivesWithPayloadType8()
+    {
+        using var server = CreateServer();
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync(pcmaOnly: true, telephoneEventPayloadType: 96);
+
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+        Assert.Contains("m=audio", response.Body);
+        Assert.DoesNotContain("PCMU", response.Body);
+        Assert.Contains("a=rtpmap:8 PCMA/8000", response.Body);
+        Assert.Contains("a=rtpmap:96 telephone-event/8000", response.Body);
+
+        Assert.True(
+            await WaitUntilAsync(() => caller.PacketsWithPayloadType(8) > 3),
+            "The caller received no RTP audio with payload type 8 (PCMA).");
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after the caller hung up.");
+
+        Assert.Equal("PCMA", server.Calls[0].Codec);
+        Assert.Equal(96, server.Calls[0].TelephoneEventPayloadType);
+    }
+
+    [Fact]
     public async Task InviteWithoutSdpIsAnsweredWithAnOfferAndTheCallCompletes()
     {
         using var server = CreateServer();
