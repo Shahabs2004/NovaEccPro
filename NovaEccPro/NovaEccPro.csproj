@@ -17,6 +17,7 @@
     <AssemblyTitle>NOVA ECC Pro</AssemblyTitle>
     <Copyright>Copyright © 2026 Shahab Sadeghi</Copyright>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <CETCompat>false</CETCompat>
   </PropertyGroup>
 
   <ItemGroup>
