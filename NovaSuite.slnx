@@ -7,4 +7,6 @@
   <Project Path="NovaCdr.WebTests/NovaCdr.WebTests.csproj" />
   <Project Path="NovaIvr.SipTest/NovaIvr.SipTest.csproj" />
   <Project Path="NovaIvr.SipTest.Tests/NovaIvr.SipTest.Tests.csproj" />
+  <Project Path="NovaIvr.Workflow/NovaIvr.Workflow.csproj" />
+  <Project Path="NovaIvr.Workflow.Tests/NovaIvr.Workflow.Tests.csproj" />
 </Solution>
