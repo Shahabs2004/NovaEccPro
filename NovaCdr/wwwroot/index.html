@@ -26,12 +26,12 @@
       <h2>First-time setup</h2>
       <p>Choose the admin password. This can only be done on the server itself.</p>
       <form id="setup-form">
-        <label>Password (at least 10 characters)
-          <input type="password" id="setup-password" autocomplete="new-password" minlength="10" required>
+        <label>Password (at least 8 characters)
+          <input type="password" id="setup-password" autocomplete="new-password" minlength="8" required>
         </label>
         <label>SQL Server connection string
           <input type="text" id="setup-connection" autocomplete="off" spellcheck="false"
-                 placeholder="Server=...;Database=NovaCdr;Integrated Security=true;TrustServerCertificate=true">
+                 placeholder="Server=10.7.1.42;Database=NovaCdr;User Id=sa;Password=P@ssw0rd;Encrypt=True;TrustServerCertificate=True;">
         </label>
         <button type="submit">Save</button>
       </form>

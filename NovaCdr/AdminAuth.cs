@@ -16,7 +16,7 @@ public static class PasswordHasher
     private const int SaltBytes = 16;
     private const int KeyBytes = 32;
 
-    public const int MinLength = 10;
+    public const int MinLength = 8;
     public const int MaxLength = 200;
 
     /// <summary>Used until a password is chosen during setup, as in Nova ECC Pro.</summary>

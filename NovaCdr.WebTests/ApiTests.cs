@@ -101,10 +101,11 @@ public class ApiTests
     {
         await using var host = await TestHost.StartAsync();
 
-        var response = await host.NewClient().PostAsJsonAsync("/api/setup", new { password = "123456789" });
+        var shortPassword = new string('a', PasswordHasher.MinLength - 1);
+        var response = await host.NewClient().PostAsJsonAsync("/api/setup", new { password = shortPassword });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Contains("10", (await Json(response)).GetProperty("error").GetString());
+        Assert.Contains(PasswordHasher.MinLength.ToString(), (await Json(response)).GetProperty("error").GetString());
         Assert.False(host.Settings.Current.IsSetUp);
     }
 
