@@ -56,3 +56,12 @@ jobs:
 
       - name: Test NOVA IVR workflow core
         run: dotnet test NovaIvr.Workflow.Tests -c Release
+
+      - name: Test NOVA IVR data
+        run: |
+          # The SQL tests skip themselves when the database is missing, so a skip counts as a failure here.
+          $testOutput = dotnet test NovaIvr.Data.Tests -c Release 2>&1
+          $testExit = $LASTEXITCODE
+          $testOutput | ForEach-Object { Write-Host "$_" }
+          if ($testExit -ne 0) { exit $testExit }
+          if ($testOutput -match "Skipped:\s*[1-9]") { throw "Some NovaIvr.Data.Tests were skipped." }
