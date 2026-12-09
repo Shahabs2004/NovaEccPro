@@ -39,7 +39,7 @@ public class ApiTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/api/calls?from=2026/12/05")).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/api/status")).StatusCode);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable,
+        Assert.Equal(HttpStatusCode.Unauthorized,
             (await client.PostAsJsonAsync("/api/login", new { password = "anything at all" })).StatusCode);
     }
 

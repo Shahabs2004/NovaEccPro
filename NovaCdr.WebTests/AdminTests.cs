@@ -27,9 +27,10 @@ public class AdminTests
         Assert.False(PasswordHasher.Verify("anything", stored));
 
     [Fact]
-    public void ThereIsNoDefaultPassword()
+    public void DefaultPasswordIsAcceptedWhenNoHashIsStored()
     {
-        Assert.False(PasswordHasher.Verify("P@ssw0rd", ""));
+        Assert.True(PasswordHasher.Verify("P@ssw0rd", ""));
+        Assert.False(PasswordHasher.Verify("not the default", ""));
         Assert.False(new AppSettings().IsSetUp);
     }
 

@@ -1,12 +1,13 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace NovaCdr;
 
 /// <summary>
 /// The single admin password: salted PBKDF2 hashes, server-side sessions and a limit on wrong
-/// guesses. There is no built-in or default password: until setup has stored a hash, nobody can sign in.
+/// guesses. An empty stored hash means the built-in default password is used, as in Nova ECC Pro.
 /// </summary>
 public static class PasswordHasher
 {
@@ -17,6 +18,9 @@ public static class PasswordHasher
 
     public const int MinLength = 10;
     public const int MaxLength = 200;
+
+    /// <summary>Used until a password is chosen during setup, as in Nova ECC Pro.</summary>
+    public const string DefaultPassword = "P@ssw0rd";
 
     /// <summary>Self-describing: scheme$iterations$salt$key.</summary>
     public static string Hash(string password)
@@ -29,6 +33,9 @@ public static class PasswordHasher
     public static bool Verify(string? password, string stored)
     {
         if (password is null || password.Length > MaxLength) return false;
+
+        if (string.IsNullOrEmpty(stored))
+            return FixedTimeEquals(password, DefaultPassword);
 
         var parts = stored.Split('$');
         if (parts.Length != 4 || parts[0] != Scheme) return false;
@@ -46,6 +53,14 @@ public static class PasswordHasher
 
         var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
         return CryptographicOperations.FixedTimeEquals(actual, expected);
+    }
+
+    /// <summary>Compares digests so the comparison takes the same time whatever was supplied.</summary>
+    private static bool FixedTimeEquals(string provided, string expected)
+    {
+        var a = SHA256.HashData(Encoding.UTF8.GetBytes(provided));
+        var b = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(a, b);
     }
 }
 
