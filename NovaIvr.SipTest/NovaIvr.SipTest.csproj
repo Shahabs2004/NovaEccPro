@@ -10,6 +10,7 @@
     <Version>0.1.0</Version>
     <Product>NOVA IVR SIP Test</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <CETCompat>false</CETCompat>
   </PropertyGroup>
 
   <ItemGroup>
