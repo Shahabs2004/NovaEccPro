@@ -1,0 +1,324 @@
+using System.Net;
+using System.Net.Sockets;
+using NovaIvr.SipTest;
+using SIPSorcery.SIP;
+
+namespace NovaIvr.SipTest.Tests;
+
+/// <summary>A SIPSorcery caller for the tests. Sends SIP over UDP on the loopback and sends/receives RTP.</summary>
+internal sealed class TestSipCaller : IDisposable
+{
+    private readonly SIPTransport _transport;
+    private readonly SIPUDPChannel _channel;
+    private readonly UdpClient _rtp;
+    private readonly IPAddress _address;
+    private readonly int _sipPort;
+    private readonly int _rtpPort;
+    private readonly SIPURI _serverUri;
+    private readonly SIPURI _localUri;
+    private readonly string _fromTag = $"caller{Guid.NewGuid():N}"[..12];
+    private readonly TaskCompletionSource<SIPResponse> _inviteResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<SIPResponse> _optionsResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _byeReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly CancellationTokenSource _cts = new();
+    private readonly List<string> _keys = new();
+    private readonly object _sync = new();
+
+    private IPEndPoint? _serverMedia;
+    private string? _serverTag;
+    private int _cseq;
+    private int _lastInviteCSeq;
+    private ushort _sequence = 1000;
+    private uint _timestamp;
+    private int _currentKeyEvent = -1;
+    private int _rtpPacketsReceived;
+
+    public TestSipCaller(IPEndPoint serverEndPoint, string localAddress = "127.0.0.1")
+    {
+        _address = IPAddress.Parse(localAddress);
+        _sipPort = FreeUdpPort(_address);
+        _rtpPort = FreeUdpPort(_address);
+        _rtp = new UdpClient(new IPEndPoint(_address, _rtpPort));
+        _transport = new SIPTransport();
+        _channel = new SIPUDPChannel(new IPEndPoint(_address, _sipPort));
+        _transport.AddSIPChannel(_channel);
+        _transport.SIPTransportRequestReceived += OnRequestAsync;
+        _transport.SIPTransportResponseReceived += OnResponseAsync;
+        _serverUri = SIPURI.ParseSIPURI($"sip:{serverEndPoint.Address}:{serverEndPoint.Port}");
+        _localUri = SIPURI.ParseSIPURI($"sip:{_address}:{_sipPort}");
+        _ = Task.Run(ReceiveRtpAsync);
+    }
+
+    public string CallId { get; } = Guid.NewGuid().ToString("N");
+
+    public int RtpPacketsReceived => Volatile.Read(ref _rtpPacketsReceived);
+
+    public bool ByeReceived => _byeReceived.Task.IsCompleted;
+
+    public IReadOnlyList<string> Keys
+    {
+        get { lock (_sync) { return _keys.ToArray(); } }
+    }
+
+    public static int FreeUdpPort(IPAddress address)
+    {
+        using var probe = new UdpClient(new IPEndPoint(address, 0));
+        return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+    }
+
+    public async Task<SIPResponse> InviteAsync(bool withOffer = true, string direction = "a=sendrecv", int timeoutMs = 8000)
+    {
+        var invite = SIPRequest.GetRequest(SIPMethodsEnum.INVITE, _serverUri);
+        invite.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
+        invite.Header.To = new SIPToHeader(null, _serverUri, null);
+        invite.Header.CallId = CallId;
+        invite.Header.CSeq = _lastInviteCSeq = ++_cseq;
+        invite.Header.Contact = new List<SIPContactHeader> { new(null, _localUri) };
+        invite.Header.MaxForwards = 70;
+        invite.Header.UserAgent = "NovaIvr.SipTest.Tests";
+
+        if (withOffer)
+        {
+            invite.Header.ContentType = "application/sdp";
+            invite.Body = BuildSdp(direction);
+        }
+
+        await _transport.SendRequestAsync(invite);
+        var response = await WaitAsync(_inviteResponse.Task, timeoutMs);
+
+        if (response.Status == SIPResponseStatusCodesEnum.Ok)
+        {
+            _serverTag = response.Header.To?.ToTag;
+            ApplyServerSdp(response.Body);
+            await SendAckAsync(!withOffer);
+        }
+
+        return response;
+    }
+
+    public async Task<SIPResponse> OptionsAsync(int timeoutMs = 8000)
+    {
+        var options = SIPRequest.GetRequest(SIPMethodsEnum.OPTIONS, _serverUri);
+        options.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
+        options.Header.To = new SIPToHeader(null, _serverUri, null);
+        options.Header.CallId = CallId;
+        options.Header.CSeq = ++_cseq;
+        options.Header.Contact = new List<SIPContactHeader> { new(null, _localUri) };
+        options.Header.MaxForwards = 70;
+        await _transport.SendRequestAsync(options);
+        return await WaitAsync(_optionsResponse.Task, timeoutMs);
+    }
+
+    public async Task HangUpAsync()
+    {
+        var bye = SIPRequest.GetRequest(SIPMethodsEnum.BYE, _serverUri);
+        bye.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
+        bye.Header.To = new SIPToHeader(null, _serverUri, _serverTag);
+        bye.Header.CallId = CallId;
+        bye.Header.CSeq = ++_cseq;
+        bye.Header.MaxForwards = 70;
+        await _transport.SendRequestAsync(bye);
+    }
+
+    /// <summary>Sends one RFC 4733 key press: several packets of the same event, the last one with the end bit.</summary>
+    public async Task SendKeyAsync(char digit)
+    {
+        var keyEvent = digit switch
+        {
+            >= '0' and <= '9' => digit - '0',
+            '*' => 10,
+            '#' => 11,
+            _ => throw new ArgumentOutOfRangeException(nameof(digit)),
+        };
+
+        for (var i = 0; i < 4; i++)
+        {
+            var packet = BuildEventPacket(keyEvent, 160 * (i + 1), i == 3);
+            _rtp.Send(packet, packet.Length, _serverMedia);
+            _timestamp += 160;
+            await Task.Delay(30);
+        }
+    }
+
+    private async Task<SIPResponse> WaitAsync(Task<SIPResponse> task, int timeoutMs)
+    {
+        var completed = await Task.WhenAny(task, Task.Delay(timeoutMs)).ConfigureAwait(false);
+        if (completed != task)
+        {
+            throw new TimeoutException($"No SIP response within {timeoutMs} ms.");
+        }
+
+        return await task.ConfigureAwait(false);
+    }
+
+    private Task OnResponseAsync(SIPEndPoint local, SIPEndPoint remote, SIPResponse response)
+    {
+        if (response.Header.CSeqMethod == SIPMethodsEnum.INVITE && response.Status >= SIPResponseStatusCodesEnum.Ok)
+        {
+            _inviteResponse.TrySetResult(response);
+        }
+        else if (response.Header.CSeqMethod == SIPMethodsEnum.OPTIONS && response.Status >= SIPResponseStatusCodesEnum.Ok)
+        {
+            _optionsResponse.TrySetResult(response);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task OnRequestAsync(SIPEndPoint local, SIPEndPoint remote, SIPRequest request)
+    {
+        if (request.Method == SIPMethodsEnum.BYE)
+        {
+            var ok = SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.Ok, null);
+            await _transport.SendResponseAsync(ok);
+            _byeReceived.TrySetResult(true);
+        }
+        else if (request.Method == SIPMethodsEnum.INVITE)
+        {
+            var trying = SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.Trying, null);
+            await _transport.SendResponseAsync(trying);
+        }
+    }
+
+    private async Task SendAckAsync(bool withAnswer)
+    {
+        var ack = SIPRequest.GetRequest(SIPMethodsEnum.ACK, _serverUri);
+        ack.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
+        ack.Header.To = new SIPToHeader(null, _serverUri, _serverTag);
+        ack.Header.CallId = CallId;
+        ack.Header.CSeq = _lastInviteCSeq;
+        ack.Header.MaxForwards = 70;
+
+        if (withAnswer)
+        {
+            ack.Header.ContentType = "application/sdp";
+            ack.Body = BuildSdp("a=sendrecv");
+        }
+
+        await _transport.SendRequestAsync(ack);
+    }
+
+    private string BuildSdp(string direction)
+    {
+        var sdp =
+            "v=0\r\n" +
+            $"o=- {Random.Shared.Next(1, int.MaxValue)} 1 IN IP4 {_address}\r\n" +
+            "s=caller\r\n" +
+            $"c=IN IP4 {_address}\r\n" +
+            "t=0 0\r\n" +
+            $"m=audio {_rtpPort} RTP/AVP 0 8 101\r\n" +
+            "a=rtpmap:0 PCMU/8000\r\n" +
+            "a=rtpmap:8 PCMA/8000\r\n" +
+            "a=rtpmap:101 telephone-event/8000\r\n" +
+            "a=fmtp:101 0-16\r\n" +
+            direction + "\r\n";
+        return sdp;
+    }
+
+    private void ApplyServerSdp(string? sdp)
+    {
+        var offer = SdpHelper.Parse(sdp);
+        if (offer == null || offer.MediaPort <= 0)
+        {
+            return;
+        }
+
+        var address = IPAddress.TryParse(offer.ConnectionAddress, out var parsed) ? parsed : _address;
+        _serverMedia = new IPEndPoint(address, offer.MediaPort);
+    }
+
+    private byte[] BuildEventPacket(int keyEvent, int duration, bool end)
+    {
+        var packet = new byte[16];
+        packet[0] = 0x80;
+        packet[1] = 101;
+        packet[2] = (byte)(_sequence >> 8);
+        packet[3] = (byte)_sequence;
+        packet[4] = (byte)(_timestamp >> 24);
+        packet[5] = (byte)(_timestamp >> 16);
+        packet[6] = (byte)(_timestamp >> 8);
+        packet[7] = (byte)_timestamp;
+        packet[8] = 0x11;
+        packet[9] = 0x22;
+        packet[10] = 0x33;
+        packet[11] = 0x44;
+        packet[12] = (byte)keyEvent;
+        packet[13] = (byte)((end ? 0x80 : 0x00) | 10);
+        packet[14] = (byte)(duration >> 8);
+        packet[15] = (byte)duration;
+        _sequence++;
+        return packet;
+    }
+
+    private async Task ReceiveRtpAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                var result = await _rtp.ReceiveAsync(_cts.Token).ConfigureAwait(false);
+                if (result.Buffer.Length < 12)
+                {
+                    continue;
+                }
+
+                Interlocked.Increment(ref _rtpPacketsReceived);
+
+                if ((result.Buffer[1] & 0x7F) != 101 || result.Buffer.Length < 16)
+                {
+                    continue;
+                }
+
+                var payload = result.Buffer.AsSpan(12);
+                var keyEvent = payload[0];
+                var endOfEvent = (payload[1] & 0x80) != 0;
+
+                if (_currentKeyEvent != keyEvent)
+                {
+                    _currentKeyEvent = keyEvent;
+                    var digit = keyEvent switch
+                    {
+                        >= 0 and <= 9 => ((char)('0' + keyEvent)).ToString(),
+                        10 => "*",
+                        11 => "#",
+                        _ => "?",
+                    };
+                    lock (_sync) { _keys.Add(digit); }
+                }
+
+                if (endOfEvent)
+                {
+                    _currentKeyEvent = -1;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (SocketException)
+            {
+                break;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try
+        {
+            _transport.Shutdown();
+            _transport.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+
+        _rtp.Dispose();
+        _cts.Dispose();
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "listenIp": "192.0.2.10",
+  "sipPort": 5060,
+  "mediaIp": "192.0.2.10",
+  "rtpPortStart": 40000,
+  "rtpPortEnd": 40100,
+  "allowedPeers": [ "192.0.2.20" ],
+  "promptWav": "",
+  "maxCallSeconds": 60
+}
