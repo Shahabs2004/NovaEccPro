@@ -127,8 +127,8 @@ public static class SdpHelper
         return offer;
     }
 
-    /// <summary>Our SDP. PCMU is payload type 0 and telephone-event is 101.</summary>
-    public static string Build(string mediaIp, int port, string? direction = null)
+    /// <summary>Our SDP. It names the codec we send and the telephone-event payload type.</summary>
+    public static string Build(string mediaIp, int port, byte payloadType, string encodingName, byte telephoneEventPayloadType, string? direction = null)
     {
         var builder = new StringBuilder();
         builder.Append("v=0\r\n");
@@ -136,10 +136,10 @@ public static class SdpHelper
         builder.Append("s=NOVA IVR SIP test\r\n");
         builder.Append($"c=IN IP4 {mediaIp}\r\n");
         builder.Append("t=0 0\r\n");
-        builder.Append($"m=audio {port} RTP/AVP 0 101\r\n");
-        builder.Append("a=rtpmap:0 PCMU/8000\r\n");
-        builder.Append("a=rtpmap:101 telephone-event/8000\r\n");
-        builder.Append("a=fmtp:101 0-16\r\n");
+        builder.Append($"m=audio {port} RTP/AVP {payloadType} {telephoneEventPayloadType}\r\n");
+        builder.Append($"a=rtpmap:{payloadType} {encodingName}/8000\r\n");
+        builder.Append($"a=rtpmap:{telephoneEventPayloadType} telephone-event/8000\r\n");
+        builder.Append($"a=fmtp:{telephoneEventPayloadType} 0-16\r\n");
         builder.Append(direction ?? "a=sendrecv");
         builder.Append("\r\n");
         return builder.ToString();

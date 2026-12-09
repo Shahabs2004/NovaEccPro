@@ -22,6 +22,7 @@ internal sealed class TestSipCaller : IDisposable
     private readonly TaskCompletionSource<bool> _byeReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _cts = new();
     private readonly List<string> _keys = new();
+    private readonly Dictionary<int, int> _payloadTypeCounts = new();
     private readonly object _sync = new();
 
     private IPEndPoint? _serverMedia;
@@ -53,6 +54,14 @@ internal sealed class TestSipCaller : IDisposable
 
     public int RtpPacketsReceived => Volatile.Read(ref _rtpPacketsReceived);
 
+    public int PacketsWithPayloadType(int payloadType)
+    {
+        lock (_sync)
+        {
+            return _payloadTypeCounts.TryGetValue(payloadType, out var count) ? count : 0;
+        }
+    }
+
     public bool ByeReceived => _byeReceived.Task.IsCompleted;
 
     public IReadOnlyList<string> Keys
@@ -66,7 +75,7 @@ internal sealed class TestSipCaller : IDisposable
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
     }
 
-    public async Task<SIPResponse> InviteAsync(bool withOffer = true, string direction = "a=sendrecv", int timeoutMs = 8000)
+    public async Task<SIPResponse> InviteAsync(bool withOffer = true, string direction = "a=sendrecv", bool pcmaOnly = false, int telephoneEventPayloadType = 101, int timeoutMs = 8000)
     {
         var invite = SIPRequest.GetRequest(SIPMethodsEnum.INVITE, _serverUri);
         invite.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
@@ -80,7 +89,7 @@ internal sealed class TestSipCaller : IDisposable
         if (withOffer)
         {
             invite.Header.ContentType = "application/sdp";
-            invite.Body = BuildSdp(direction);
+            invite.Body = BuildSdp(direction, pcmaOnly, telephoneEventPayloadType);
         }
 
         await _transport.SendRequestAsync(invite);
@@ -192,25 +201,30 @@ internal sealed class TestSipCaller : IDisposable
         if (withAnswer)
         {
             ack.Header.ContentType = "application/sdp";
-            ack.Body = BuildSdp("a=sendrecv");
+            ack.Body = BuildSdp("a=sendrecv", false, 101);
         }
 
         await _transport.SendRequestAsync(ack);
     }
 
-    private string BuildSdp(string direction)
+    private string BuildSdp(string direction, bool pcmaOnly, int telephoneEventPayloadType)
     {
+        var audio = pcmaOnly
+            ? $"m=audio {_rtpPort} RTP/AVP 8 {telephoneEventPayloadType}\r\n" +
+              "a=rtpmap:8 PCMA/8000\r\n"
+            : $"m=audio {_rtpPort} RTP/AVP 0 8 {telephoneEventPayloadType}\r\n" +
+              "a=rtpmap:0 PCMU/8000\r\n" +
+              "a=rtpmap:8 PCMA/8000\r\n";
+
         var sdp =
             "v=0\r\n" +
             $"o=- {Random.Shared.Next(1, int.MaxValue)} 1 IN IP4 {_address}\r\n" +
             "s=caller\r\n" +
             $"c=IN IP4 {_address}\r\n" +
             "t=0 0\r\n" +
-            $"m=audio {_rtpPort} RTP/AVP 0 8 101\r\n" +
-            "a=rtpmap:0 PCMU/8000\r\n" +
-            "a=rtpmap:8 PCMA/8000\r\n" +
-            "a=rtpmap:101 telephone-event/8000\r\n" +
-            "a=fmtp:101 0-16\r\n" +
+            audio +
+            $"a=rtpmap:{telephoneEventPayloadType} telephone-event/8000\r\n" +
+            $"a=fmtp:{telephoneEventPayloadType} 0-16\r\n" +
             direction + "\r\n";
         return sdp;
     }
@@ -264,7 +278,14 @@ internal sealed class TestSipCaller : IDisposable
 
                 Interlocked.Increment(ref _rtpPacketsReceived);
 
-                if ((result.Buffer[1] & 0x7F) != 101 || result.Buffer.Length < 16)
+                var receivedPayloadType = result.Buffer[1] & 0x7F;
+                lock (_sync)
+                {
+                    _payloadTypeCounts[receivedPayloadType] =
+                        (_payloadTypeCounts.TryGetValue(receivedPayloadType, out var count) ? count : 0) + 1;
+                }
+
+                if (receivedPayloadType != 101 || result.Buffer.Length < 16)
                 {
                     continue;
                 }
