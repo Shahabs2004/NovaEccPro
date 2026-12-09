@@ -28,7 +28,7 @@ Rankings and usage reports come later.
    database. With Integrated Security, give a dedicated account those rights and run the service as it.
 
 4. On the server itself, open `http://localhost:8090`. The first-run page asks for:
-   - the admin password (at least 10 characters; there is no default password), and
+       - the admin password (at least 10 characters; the built-in default is "P@ssw0rd" until one is chosen during setup), and
    - the SQL Server connection string, for example
      `Server=SQLHOST;Database=NovaCdr;Integrated Security=true;TrustServerCertificate=true`.
      The database is created if the account may create databases; otherwise create it first.

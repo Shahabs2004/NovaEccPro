@@ -98,7 +98,7 @@ public static class Api
             var clock = ClockFor(settings, out _);
             return Results.Json(new
             {
-                setupRequired = !settings.IsSetUp,
+                                setupRequired = !settings.IsSetUp,
                 signedIn = sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName]),
                 calendar = settings.Calendar.ToString(),
                 timeZone = settings.TimeZoneId,
@@ -111,7 +111,7 @@ public static class Api
             if (!IsLocalRequest(ctx, Remote(ctx)))
                 return Error(403, "Setup is only allowed on the server itself (http://localhost).");
             if (!ctx.Request.HasJsonContentType()) return Error(415, "Send JSON.");
-            if (services.Settings.Current.IsSetUp) return Error(409, "Setup has already been done.");
+                        if (services.Settings.Current.PasswordHash.Length > 0) return Error(409, "Setup has already been done.");
 
             var body = await ReadBody<SetupRequest>(ctx);
             if (body is null) return Error(400, "The request is not valid JSON.");
@@ -140,8 +140,6 @@ public static class Api
 
         app.MapPost("/api/login", async (HttpContext ctx) =>
         {
-            if (!services.Settings.Current.IsSetUp)
-                return Error(503, "Setup has not been run. Open this page on the server itself and choose a password.");
             if (!ctx.Request.HasJsonContentType()) return Error(415, "Send JSON.");
 
             var key = LoginLimiter.KeyFor(Remote(ctx));
