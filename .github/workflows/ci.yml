@@ -53,3 +53,6 @@ jobs:
 
       - name: Test NOVA IVR SIP test
         run: dotnet test NovaIvr.SipTest.Tests -c Release
+
+      - name: Test NOVA IVR workflow core
+        run: dotnet test NovaIvr.Workflow.Tests -c Release
