@@ -9,4 +9,6 @@
   <Project Path="NovaIvr.SipTest.Tests/NovaIvr.SipTest.Tests.csproj" />
   <Project Path="NovaIvr.Workflow/NovaIvr.Workflow.csproj" />
   <Project Path="NovaIvr.Workflow.Tests/NovaIvr.Workflow.Tests.csproj" />
+  <Project Path="NovaIvr.Data/NovaIvr.Data.csproj" />
+  <Project Path="NovaIvr.Data.Tests/NovaIvr.Data.Tests.csproj" />
 </Solution>
