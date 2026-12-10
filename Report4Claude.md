@@ -95,6 +95,8 @@ Whole solution, with `NOVACDR_TEST_SQL` set: **535 passed, 0 failed, 0 skipped**
 (NovaIvr.SipTest 31, NovaIvr.Workflow 46, NovaEccPro 97, NovaCdr 201, NovaCdr web 131, NovaIvr.Data 29).
 One NovaCdr.WebTests test failed once during a full run and passed when that project ran again. Two later full runs were green.
 
+CI on GitHub: run 48488031825 for `feature/ivr-sip-test` (commit `800b88a`) passed. The step `Test NOVA IVR SIP test` succeeded.
+
 ## Package for the server
 
 - Zip: `C:\NovaPackages\NovaIvr.SipTest-0.2.0-win-x64.zip`
@@ -111,7 +113,7 @@ One NovaCdr.WebTests test failed once during a full run and passed when that pro
 - 30 calls at the same time under real load. The tests use a limit of 1 and 2.
 - Listening on `0.0.0.0` on a second interface. All tests bind `127.0.0.1` with free ports and never use 5060.
 - The Windows firewall rules and the CUCM trunk configuration.
-- The GitHub Actions run of the new tests on this branch. I will check it after the push.
+- Nothing else. The GitHub Actions run for this branch (`48488031825`, commit `800b88a`) passed: the step `Test NOVA IVR SIP test` succeeded, and so did every other step.
 
 ## Checklist for your real CUCM test
 
