@@ -11,6 +11,7 @@ internal sealed class TestSipCaller : IDisposable
     private readonly SIPTransport _transport;
     private readonly UdpClient _rtp;
     private readonly IPAddress _address;
+    private readonly IPAddress _rtpAddress;
     private readonly int _rtpPort;
     private readonly SIPURI _serverUri;
     private readonly SIPURI _localUri;
@@ -21,6 +22,7 @@ internal sealed class TestSipCaller : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly List<string> _keys = new();
     private readonly Dictionary<int, int> _payloadTypeCounts = new();
+    private readonly Dictionary<byte, int> _payloadByteCounts = new();
     private readonly object _sync = new();
     private readonly string _number;
 
@@ -32,13 +34,18 @@ internal sealed class TestSipCaller : IDisposable
     private uint _timestamp;
     private int _rtpPacketsReceived;
 
-    public TestSipCaller(IPEndPoint serverEndPoint, string number = "888", string localAddress = "127.0.0.1")
+    public TestSipCaller(
+        IPEndPoint serverEndPoint,
+        string number = "888",
+        string localAddress = "127.0.0.1",
+        string? rtpAddress = null)
     {
         _number = number;
         _address = IPAddress.Parse(localAddress);
+        _rtpAddress = IPAddress.Parse(rtpAddress ?? localAddress);
         var sipPort = FreeUdpPort(_address);
-        _rtpPort = FreeUdpPort(_address);
-        _rtp = new UdpClient(new IPEndPoint(_address, _rtpPort));
+        _rtpPort = FreeUdpPort(_rtpAddress);
+        _rtp = new UdpClient(new IPEndPoint(_rtpAddress, _rtpPort));
         _transport = new SIPTransport();
         _transport.AddSIPChannel(new SIPUDPChannel(new IPEndPoint(_address, sipPort)));
         _transport.SIPTransportRequestReceived += OnRequestAsync;
@@ -52,6 +59,14 @@ internal sealed class TestSipCaller : IDisposable
 
     public int RtpPacketsReceived => Volatile.Read(ref _rtpPacketsReceived);
 
+    /// <summary>The address this caller puts in its SDP and sends its RTP from.</summary>
+    public IPAddress RtpAddress => _rtpAddress;
+
+    /// <summary>The socket this caller sends its RTP from.</summary>
+    public UdpClient RtpSocket => _rtp;
+
+    public int RtpPort => _rtpPort;
+
     public int PacketsWithPayloadType(int payloadType)
     {
         lock (_sync)
@@ -60,7 +75,38 @@ internal sealed class TestSipCaller : IDisposable
         }
     }
 
+    /// <summary>How many audio packets carried this payload byte in the first sample position.</summary>
+    public int PacketsWithFirstPayloadByte(byte value)
+    {
+        lock (_sync)
+        {
+            return _payloadByteCounts.TryGetValue(value, out var count) ? count : 0;
+        }
+    }
+
+    /// <summary>The number of different payload bytes seen in the first sample position.</summary>
+    public int DistinctFirstPayloadBytes
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _payloadByteCounts.Count;
+            }
+        }
+    }
+
     public bool ByeReceived => _byeReceived.Task.IsCompleted;
+
+    /// <summary>The RTP address and port that the program put in its SDP answer.</summary>
+    public IPEndPoint? ServerMediaEndPoint => _serverMedia;
+
+    /// <summary>Binds a second RTP socket on another loopback address, for a media-address change.</summary>
+    public static (UdpClient Socket, int Port) OpenRtpOn(string address)
+    {
+        var socket = new UdpClient(new IPEndPoint(IPAddress.Parse(address), 0));
+        return (socket, ((IPEndPoint)socket.Client.LocalEndPoint!).Port);
+    }
 
     public static int FreeUdpPort(IPAddress address)
     {
@@ -146,8 +192,12 @@ internal sealed class TestSipCaller : IDisposable
         await _transport.SendRequestAsync(bye);
     }
 
-    /// <summary>Sends one RFC 4733 key press: several packets of the same event, the last one with the end bit.</summary>
-    public async Task SendKeyAsync(char digit)
+    /// <summary>
+    /// Sends one RFC 4733 key press: several packets of the same event with one RTP timestamp,
+    /// the last one with the end bit. The end bit is repeated <paramref name="endRepeats"/> times,
+    /// as some phones do.
+    /// </summary>
+    public async Task SendKeyAsync(char digit, int endRepeats = 1)
     {
         var keyEvent = digit switch
         {
@@ -157,16 +207,31 @@ internal sealed class TestSipCaller : IDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(digit)),
         };
 
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 3; i++)
         {
-            var packet = BuildEventPacket(keyEvent, 160 * (i + 1), i == 3);
+            var packet = BuildEventPacket(keyEvent, 160 * (i + 1), end: false);
             _rtp.Send(packet, packet.Length, _serverMedia!);
-            _timestamp += 160;
             await Task.Delay(30);
         }
+
+        for (var i = 0; i < endRepeats; i++)
+        {
+            var packet = BuildEventPacket(keyEvent, 160 * 4, end: true);
+            _rtp.Send(packet, packet.Length, _serverMedia!);
+            await Task.Delay(30);
+        }
+
+        // RFC 4733: all packets of one event carry the same timestamp. The next event starts after it.
+        _timestamp += 160 * 4;
     }
 
-    private SIPRequest BuildInvite(bool withOffer, string direction, string[]? codecs, int telephoneEventPayloadType)
+    private SIPRequest BuildInvite(
+        bool withOffer,
+        string direction,
+        string[]? codecs,
+        int telephoneEventPayloadType,
+        string? sdpAddress = null,
+        int? sdpPort = null)
     {
         var invite = SIPRequest.GetRequest(SIPMethodsEnum.INVITE, _serverUri);
         invite.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
@@ -180,7 +245,7 @@ internal sealed class TestSipCaller : IDisposable
         if (withOffer)
         {
             invite.Header.ContentType = "application/sdp";
-            invite.Body = BuildSdp(direction, codecs, telephoneEventPayloadType);
+            invite.Body = BuildSdp(direction, codecs, telephoneEventPayloadType, sdpAddress, sdpPort);
         }
 
         return invite;
@@ -239,7 +304,48 @@ internal sealed class TestSipCaller : IDisposable
         await _transport.SendRequestAsync(ack);
     }
 
-    private string BuildSdp(string direction, string[]? codecs, int telephoneEventPayloadType)
+    /// <summary>Sends one ordinary G.711 audio packet from this caller's RTP address.</summary>
+    public async Task SendAudioAsync()
+    {
+        await SendAudioFromAsync(_rtp);
+    }
+
+    /// <summary>Sends <paramref name="count"/> ordinary G.711 audio packets from the given socket.</summary>
+    public async Task SendAudioFromAsync(UdpClient socket, int count = 1)
+    {
+        var payload = new byte[160];
+        Array.Fill(payload, (byte)0xFF);
+        for (var i = 0; i < count; i++)
+        {
+            var packet = BuildPacket(0, payload);
+            await socket.SendAsync(packet, packet.Length, _serverMedia!);
+            await Task.Delay(20);
+        }
+    }
+
+    /// <summary>Sends a re-INVITE that moves the media address and port, then ACKs it.</summary>
+    public async Task<SIPResponse> ReInviteWithMediaAddressAsync(string address, int port, int timeoutMs = 8000)
+    {
+        _inviteResponse = new TaskCompletionSource<SIPResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reInvite = BuildInvite(true, "a=sendrecv", null, 101, address, port);
+        await _transport.SendRequestAsync(reInvite);
+
+        var response = await WaitAsync(_inviteResponse.Task, timeoutMs);
+        if (response.Status == SIPResponseStatusCodesEnum.Ok)
+        {
+            _serverTag = response.Header.To?.ToTag;
+            await SendAckAsync(false);
+        }
+
+        return response;
+    }
+
+    private string BuildSdp(
+        string direction,
+        string[]? codecs,
+        int telephoneEventPayloadType,
+        string? sdpAddress = null,
+        int? sdpPort = null)
     {
         codecs ??= new[] { "PCMU", "PCMA" };
         var payloadTypes = new List<int>();
@@ -265,9 +371,9 @@ internal sealed class TestSipCaller : IDisposable
             "v=0\r\n" +
             $"o=- {Random.Shared.Next(1, int.MaxValue)} 1 IN IP4 {_address}\r\n" +
             "s=caller\r\n" +
-            $"c=IN IP4 {_address}\r\n" +
+            $"c=IN IP4 {sdpAddress ?? _rtpAddress.ToString()}\r\n" +
             "t=0 0\r\n" +
-            $"m=audio {_rtpPort} RTP/AVP {string.Join(' ', payloadTypes)}\r\n" +
+            $"m=audio {sdpPort ?? _rtpPort} RTP/AVP {string.Join(' ', payloadTypes)}\r\n" +
             map +
             $"a=rtpmap:{telephoneEventPayloadType} telephone-event/8000\r\n" +
             $"a=fmtp:{telephoneEventPayloadType} 0-16\r\n" +
@@ -288,9 +394,21 @@ internal sealed class TestSipCaller : IDisposable
 
     private byte[] BuildEventPacket(int keyEvent, int duration, bool end)
     {
-        var packet = new byte[16];
+        var packet = BuildPacket(101, new byte[]
+        {
+            (byte)keyEvent,
+            (byte)((end ? 0x80 : 0x00) | 10),
+            (byte)(duration >> 8),
+            (byte)duration,
+        });
+        return packet;
+    }
+
+    private byte[] BuildPacket(byte payloadType, byte[] payload)
+    {
+        var packet = new byte[12 + payload.Length];
         packet[0] = 0x80;
-        packet[1] = 101;
+        packet[1] = payloadType;
         packet[2] = (byte)(_sequence >> 8);
         packet[3] = (byte)_sequence;
         packet[4] = (byte)(_timestamp >> 24);
@@ -301,10 +419,7 @@ internal sealed class TestSipCaller : IDisposable
         packet[9] = 0x22;
         packet[10] = 0x33;
         packet[11] = 0x44;
-        packet[12] = (byte)keyEvent;
-        packet[13] = (byte)((end ? 0x80 : 0x00) | 10);
-        packet[14] = (byte)(duration >> 8);
-        packet[15] = (byte)duration;
+        Array.Copy(payload, 0, packet, 12, payload.Length);
         _sequence++;
         return packet;
     }
@@ -328,6 +443,13 @@ internal sealed class TestSipCaller : IDisposable
                 {
                     _payloadTypeCounts[receivedPayloadType] =
                         (_payloadTypeCounts.TryGetValue(receivedPayloadType, out var count) ? count : 0) + 1;
+
+                    if (result.Buffer.Length > 12)
+                    {
+                        var first = result.Buffer[12];
+                        _payloadByteCounts[first] =
+                            (_payloadByteCounts.TryGetValue(first, out var seen) ? seen : 0) + 1;
+                    }
                 }
             }
             catch (OperationCanceledException)

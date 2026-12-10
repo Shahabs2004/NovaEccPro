@@ -18,6 +18,9 @@ public sealed class SipTestSettingsTests
         Assert.Equal(20100, settings.RtpPortEnd);
         Assert.Equal(new[] { "10.7.7.0/24" }, settings.AllowedPeers);
         Assert.Equal(new[] { "888" }, settings.AcceptedNumbers);
+        Assert.Equal("Silence", settings.MediaMode);
+        Assert.True(settings.SilenceMedia);
+        Assert.False(settings.LogKeyValues);
         Assert.Equal(440, settings.ToneFrequency);
         Assert.Equal(1000, settings.ToneOnMilliseconds);
         Assert.Equal(1000, settings.ToneOffMilliseconds);
@@ -36,6 +39,9 @@ public sealed class SipTestSettingsTests
         settings.Validate();
 
         Assert.Equal("10.7.7.14", settings.MediaIp);
+        Assert.Equal("Silence", settings.MediaMode);
+        Assert.True(settings.SilenceMedia);
+        Assert.True(settings.LogKeyValues, "The server settings file must log the key values for the real test.");
         Assert.True(settings.IsAllowedPeer(IPAddress.Parse("10.7.7.10")));
         Assert.True(settings.IsAcceptedNumber("888"));
         Assert.False(settings.IsAcceptedNumber("999"));
@@ -54,6 +60,30 @@ public sealed class SipTestSettingsTests
         var settings = new SipTestSettings { AllowedPeers = new List<string> { entry } };
 
         Assert.Equal(allowed, settings.IsAllowedPeer(IPAddress.Parse(address)));
+    }
+
+    [Theory]
+    [InlineData("Silence", true)]
+    [InlineData("silence", true)]
+    [InlineData("TestTone", false)]
+    [InlineData("testtone", false)]
+    public void MediaModeSelectsSilenceOrTheTestTone(string mode, bool silence)
+    {
+        var settings = new SipTestSettings { MediaMode = mode };
+        settings.Validate();
+
+        Assert.Equal(silence, settings.SilenceMedia);
+    }
+
+    [Fact]
+    public void AnUnknownMediaModeIsRejected()
+    {
+        var settings = new SipTestSettings { MediaMode = "Music" };
+        var error = Assert.Throws<SipTestConfigurationException>(settings.Validate);
+
+        Assert.Contains("mediaMode", error.Message);
+        Assert.Contains("Silence", error.Message);
+        Assert.Contains("TestTone", error.Message);
     }
 
     [Fact]

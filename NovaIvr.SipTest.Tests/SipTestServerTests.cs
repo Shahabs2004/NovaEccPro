@@ -17,7 +17,10 @@ public sealed class SipTestServerTests
         int maxCalls = 4,
         int maxCallSeconds = 20,
         int? sipPort = null,
-        string? logDirectory = null)
+        string? logDirectory = null,
+        bool logKeyValues = false,
+        string mediaMode = "Silence",
+        string logLevel = "None")
     {
         var rtpStart = TestSipCaller.FreeUdpPort(IPAddress.Loopback);
         var settings = new SipTestSettings
@@ -29,11 +32,13 @@ public sealed class SipTestServerTests
             RtpPortEnd = rtpStart + maxCalls + 4,
             AllowedPeers = allowedPeers?.ToList() ?? new List<string> { "127.0.0.0/8" },
             AcceptedNumbers = numbers?.ToList() ?? new List<string> { "888" },
+            MediaMode = mediaMode,
+            LogKeyValues = logKeyValues,
             ToneOnMilliseconds = 200,
             ToneOffMilliseconds = 100,
             MaxCallSeconds = maxCallSeconds,
             MaxConcurrentCalls = maxCalls,
-            LogLevel = "None",
+            LogLevel = logLevel,
         };
         settings.Validate();
 
@@ -296,6 +301,257 @@ public sealed class SipTestServerTests
     }
 
     [Fact]
+    public async Task RtpFromTheAddressInTheSdpIsAcceptedWhenTheSipComesFromAnotherAddress()
+    {
+        using var server = CreateServer();
+        using var caller = new TestSipCaller(server.LocalEndPoint, localAddress: "127.0.0.1", rtpAddress: "127.0.0.2");
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 10), "The caller received no audio.");
+
+        // SIP comes from 127.0.0.1. The audio and the audio address in the SDP are 127.0.0.2.
+        for (var i = 0; i < 10; i++)
+        {
+            await caller.SendAudioAsync();
+            await Task.Delay(20);
+        }
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        Assert.True(
+            server.Calls[0].RtpPacketsReceived > 0,
+            "The program dropped the RTP that came from the address in the SDP.");
+    }
+
+    [Fact]
+    public async Task EveryDigitFromZeroToNineStarAndHashDecodesToTheRightCharacter()
+    {
+        using var server = CreateServer(logKeyValues: true);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        foreach (var digit in "0123456789*#")
+        {
+            await caller.SendKeyAsync(digit);
+            await Task.Delay(30);
+        }
+
+        await Task.Delay(300);
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.Equal("0123456789*#", call.KeyDigits);
+        Assert.Equal(12, call.KeyEventsReceived);
+        Assert.Contains("digits=0123456789*#", call.Summary());
+    }
+
+    [Fact]
+    public async Task OnePressWithThreeEndPacketsGivesExactlyOneDigit()
+    {
+        using var server = CreateServer(logKeyValues: true);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        await caller.InviteAsync();
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        // Three packets without the end bit, then the end bit repeated three times. One press.
+        await caller.SendKeyAsync('5', endRepeats: 3);
+        await Task.Delay(300);
+        await caller.HangUpAsync();
+
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.Equal(1, call.KeyEventsReceived);
+        Assert.Equal("5", call.KeyDigits);
+    }
+
+    [Fact]
+    public async Task TwoPressesOfTheSameDigitGiveTwoDigits()
+    {
+        using var server = CreateServer(logKeyValues: true);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        await caller.InviteAsync();
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        await caller.SendKeyAsync('7');
+        await Task.Delay(60);
+        await caller.SendKeyAsync('7');
+        await Task.Delay(300);
+        await caller.HangUpAsync();
+
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.Equal(2, call.KeyEventsReceived);
+        Assert.Equal("77", call.KeyDigits);
+    }
+
+    [Fact]
+    public async Task AudioPacketsAreNeverCountedAsDigits()
+    {
+        using var server = CreateServer(logKeyValues: true);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        await caller.InviteAsync();
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        await caller.SendAudioFromAsync(
+            new UdpClient(new IPEndPoint(caller.RtpAddress, 0)), count: 5);
+        await caller.SendAudioAsync();
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.True(call.RtpPacketsReceived >= 5, $"Only {call.RtpPacketsReceived} RTP packets were received.");
+        Assert.Equal(0, call.KeyEventsReceived);
+        Assert.Equal("", call.KeyDigits);
+    }
+
+    [Fact]
+    public async Task RtpFromAnAddressThatWasNotNegotiatedIsIgnoredCountedAndLoggedOnce()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"novasip-ignored-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var server = CreateServer(logDirectory: directory, logLevel: "Information");
+            using var caller = new TestSipCaller(server.LocalEndPoint, rtpAddress: "127.0.0.2");
+
+            await caller.InviteAsync();
+            Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+            // A third address, never named in the SDP, sends 5 audio packets.
+            using var rogue = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0.9"), 0));
+            var payload = new byte[160];
+            for (var i = 0; i < 5; i++)
+            {
+                var packet = new byte[12 + payload.Length];
+                packet[0] = 0x80;
+                packet[1] = 0;
+                packet[2] = 0;
+                packet[3] = (byte)i;
+                packet[8] = 0x55;
+                await rogue.SendAsync(packet, packet.Length, caller.ServerMediaEndPoint!);
+                await Task.Delay(20);
+            }
+
+            await Task.Delay(300);
+            await caller.HangUpAsync();
+            Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+            var call = server.Calls[0];
+            Assert.Equal(5, call.RtpPacketsIgnored);
+            Assert.Equal(0, call.RtpPacketsReceived);
+            Assert.Contains("RTP ignored=5", call.Summary());
+
+            using var reader = new StreamReader(new FileStream(
+                Path.Combine(directory, $"nova-ivr-siptest-{DateTime.Today:yyyyMMdd}.log"),
+                FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            var logText = reader.ReadToEnd();
+            var warnings = logText.Split('\n').Count(line => line.Contains("ignored an RTP packet from 127.0.0.9"));
+            Assert.Equal(1, warnings);
+            Assert.Contains("the negotiated media address is 127.0.0.2", logText);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AReInviteThatChangesTheMediaAddressAcceptsTheNewAddressAndIgnoresTheOld()
+    {
+        using var server = CreateServer();
+        using var caller = new TestSipCaller(server.LocalEndPoint, rtpAddress: "127.0.0.2");
+
+        await caller.InviteAsync();
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        var (newSocket, newPort) = TestSipCaller.OpenRtpOn("127.0.0.3");
+        using (newSocket)
+        {
+            var reInvite = await caller.ReInviteWithMediaAddressAsync("127.0.0.3", newPort);
+            Assert.Equal(SIPResponseStatusCodesEnum.Ok, reInvite.Status);
+
+            // Five packets from the old address, then five from the new address in the re-INVITE.
+            await caller.SendAudioFromAsync(caller.RtpSocket, count: 5);
+            await caller.SendAudioFromAsync(newSocket, count: 5);
+            await Task.Delay(300);
+        }
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.Equal(5, call.RtpPacketsReceived);
+        Assert.Equal(5, call.RtpPacketsIgnored);
+        Assert.StartsWith("127.0.0.3:", call.RemoteRtpEndPoint);
+    }
+
+    [Fact]
+    public async Task SilenceModeSendsG711SilenceWithTheRightByteAndNoTone()
+    {
+        using var server = CreateServer(mediaMode: "Silence");
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        Assert.True(
+            await WaitUntilAsync(() => caller.PacketsWithPayloadType(0) > 10),
+            "The caller received no G.711 packets in Silence mode.");
+        Assert.True(
+            caller.PacketsWithFirstPayloadByte(0xFF) > 10,
+            "The G.711 mu-law silence byte 0xFF was not in the packets.");
+        Assert.Equal(1, caller.DistinctFirstPayloadBytes);
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.Equal("Silence", call.MediaMode);
+        Assert.True(call.RtpPacketsSent > 10);
+        Assert.Contains("media mode=Silence", call.Summary());
+    }
+
+    [Fact]
+    public async Task TestToneModeStillSendsTheTone()
+    {
+        using var server = CreateServer(mediaMode: "TestTone");
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        Assert.True(
+            await WaitUntilAsync(() => caller.PacketsWithPayloadType(0) > 10),
+            "The caller received no G.711 packets in TestTone mode.");
+        // A 440 Hz tone sampled every 20 ms repeats its phase every 5 frames, so a tone gives at
+        // least 4 different first bytes. Silence gives exactly one: 0xFF.
+        Assert.True(
+            caller.DistinctFirstPayloadBytes >= 4,
+            $"The packets look like silence, not a tone: {caller.DistinctFirstPayloadBytes} different first bytes in " +
+            $"{caller.PacketsWithPayloadType(0)} packets, {caller.PacketsWithFirstPayloadByte(0xFF)} of them 0xFF.");
+        Assert.True(
+            caller.PacketsWithFirstPayloadByte(0xFF) < caller.PacketsWithPayloadType(0),
+            "Every packet was 0xFF, so no tone was sent.");
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        Assert.Equal("TestTone", server.Calls[0].MediaMode);
+    }
+
+    [Fact]
     public async Task AKeyEventIsCountedOnceAndTheValueIsNotRecorded()
     {
         using var server = CreateServer();
@@ -313,6 +569,10 @@ public sealed class SipTestServerTests
 
         // Four RTP packets of one RFC 4733 event count as one key event.
         Assert.Equal(1, server.Calls[0].KeyEventsReceived);
+
+        // logKeyValues is false, so the summary shows the count only.
+        Assert.DoesNotContain("digits=", server.Calls[0].Summary());
+        Assert.Contains("key events received=1", server.Calls[0].Summary());
     }
 
     [Fact]
