@@ -103,7 +103,10 @@ public static class Program
         Console.WriteLine($"  RTP ports: {settings.RtpPortStart}-{settings.RtpPortEnd}");
         Console.WriteLine($"  allowed peers: {string.Join(", ", settings.AllowedPeers)}");
         Console.WriteLine($"  accepted numbers: {string.Join(", ", settings.AcceptedNumbers)} (other numbers get 404)");
-        Console.WriteLine($"  tone: {settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating");
+        Console.WriteLine(settings.SilenceMedia
+            ? "  media mode: Silence (G.711 silence, no tone)"
+            : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+        Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
         Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");
         Console.WriteLine($"  max concurrent calls: {settings.MaxConcurrentCalls}");
         Console.WriteLine($"  log level: {settings.LogLevel}");

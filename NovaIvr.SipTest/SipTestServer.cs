@@ -66,7 +66,10 @@ public sealed class SipTestServer : IIvrSipEndpoint
         _transport.SIPTransportRequestReceived += OnRequestAsync;
         _transport.SIPTransportResponseReceived += OnResponseAsync;
 
-        _log.Info($"Listening for SIP over UDP on {endpoint}.");
+        _log.Info(
+            $"Listening for SIP over UDP on {endpoint}. Media mode: " +
+            (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." : "TestTone.") +
+            $" Key values in the log: {_settings.LogKeyValues}.");
     }
 
     private async Task OnRequestAsync(SIPEndPoint local, SIPEndPoint remoteSipEndPoint, SIPRequest request)

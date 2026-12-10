@@ -18,11 +18,18 @@ public sealed class RtpSession : IDisposable
 
     public int LocalPort { get; }
 
+    /// <summary>The media address and port the caller negotiated in its SDP.</summary>
     public IPEndPoint? RemoteEndPoint { get; private set; }
 
     public void SetRemote(IPEndPoint? remote) => RemoteEndPoint = remote;
 
-    public void StartReceiving(Action<byte[]> onPacket, IPAddress peerAddress)
+    /// <summary>
+    /// Starts the receive loop. A packet is accepted only when its source address equals the
+    /// media address the caller negotiated in its SDP. The address is read for every packet,
+    /// so a re-INVITE that changes the media address takes effect at once.
+    /// <paramref name="onIgnored"/> is called for a packet from any other address.
+    /// </summary>
+    public void StartReceiving(Action<byte[]> onPacket, Action<IPEndPoint, IPAddress?> onIgnored)
     {
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
@@ -33,8 +40,10 @@ public sealed class RtpSession : IDisposable
                 try
                 {
                     var result = await _udp.ReceiveAsync(token).ConfigureAwait(false);
-                    if (!result.RemoteEndPoint.Address.Equals(peerAddress))
+                    var negotiated = RemoteEndPoint;
+                    if (negotiated == null || !result.RemoteEndPoint.Address.Equals(negotiated.Address))
                     {
+                        onIgnored(result.RemoteEndPoint, negotiated?.Address);
                         continue;
                     }
 

@@ -2,11 +2,17 @@ namespace NovaIvr.SipTest;
 
 /// <summary>
 /// Audio for the test call: a tone on, then silence, then again. No audio file is needed.
-/// Also the G.711 encoders.
+/// Also the G.711 encoders and the G.711 silence byte.
 /// </summary>
 public static class ToneAudio
 {
     public const int SampleRate = 8000;
+
+    /// <summary>The G.711 mu-law byte for silence (digital zero).</summary>
+    public const byte MuLawSilence = 0xFF;
+
+    /// <summary>The G.711 A-law byte for silence (digital zero).</summary>
+    public const byte ALawSilence = 0xD5;
 
     /// <summary>
     /// Returns <paramref name="count"/> samples that start at <paramref name="offset"/> in the

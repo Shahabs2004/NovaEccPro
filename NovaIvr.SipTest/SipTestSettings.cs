@@ -23,6 +23,8 @@ public sealed class SipTestSettings
     public int RtpPortEnd { get; set; } = 20100;
     public List<string> AllowedPeers { get; set; } = new() { "10.7.7.0/24" };
     public List<string> AcceptedNumbers { get; set; } = new() { "888" };
+    public string MediaMode { get; set; } = "Silence";
+    public bool LogKeyValues { get; set; }
     public int ToneFrequency { get; set; } = 440;
     public int ToneOnMilliseconds { get; set; } = 1000;
     public int ToneOffMilliseconds { get; set; } = 1000;
@@ -123,6 +125,12 @@ public sealed class SipTestSettings
             }
         }
 
+        if (!SilenceMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SipTestConfigurationException(
+                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence) or TestTone (the test tone).");
+        }
+
         if (ToneFrequency < 100 || ToneFrequency > 4000)
         {
             throw new SipTestConfigurationException($"toneFrequency {ToneFrequency} is not valid. Use a value between 100 and 4000 Hz.");
@@ -150,6 +158,9 @@ public sealed class SipTestSettings
 
         SipLog.ParseLevel(LogLevel);
     }
+
+    /// <summary>True when the call sends G.711 silence instead of the test tone.</summary>
+    public bool SilenceMedia => string.Equals(MediaMode, "Silence", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the address is in allowedPeers. An entry is a single address or a subnet in CIDR form.</summary>
     public bool IsAllowedPeer(IPAddress address)

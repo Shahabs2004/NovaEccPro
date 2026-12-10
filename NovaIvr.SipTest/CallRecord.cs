@@ -4,6 +4,7 @@ namespace NovaIvr.SipTest;
 public sealed class CallRecord
 {
     private readonly List<string> _reInvites = new();
+    private readonly System.Text.StringBuilder _keyDigits = new();
     private readonly object _sync = new();
 
     public string CallId { get; set; } = "";
@@ -11,11 +12,17 @@ public sealed class CallRecord
     public string Called { get; set; } = "";
     public bool InviteHadSdp { get; set; }
     public string Codec { get; set; } = "none";
+    public int CodecPayloadType { get; set; } = -1;
     public bool TelephoneEventOffered { get; set; }
     public int TelephoneEventPayloadType { get; set; } = -1;
+    public string MediaMode { get; set; } = "";
+    public bool LogKeyValues { get; set; }
     public int KeyEventsReceived { get; set; }
+    public string LocalRtpEndPoint { get; set; } = "";
+    public string RemoteRtpEndPoint { get; set; } = "(none)";
     public long RtpPacketsSent { get; set; }
     public long RtpPacketsReceived { get; set; }
+    public long RtpPacketsIgnored { get; set; }
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
     public string EndReason { get; set; } = "";
@@ -25,21 +32,37 @@ public sealed class CallRecord
         get { lock (_sync) { return _reInvites.ToArray(); } }
     }
 
+    /// <summary>The digit characters received, in order. Empty when no digit came in.</summary>
+    public string KeyDigits
+    {
+        get { lock (_sync) { return _keyDigits.ToString(); } }
+    }
+
     public void AddReInvite(string kind)
     {
         lock (_sync) { _reInvites.Add($"{DateTimeOffset.Now:HH:mm:ss.fff} {kind}"); }
     }
 
+    public void AddKeyDigit(char digit)
+    {
+        lock (_sync) { _keyDigits.Append(digit); }
+    }
+
     public string Summary()
     {
         var seconds = EndedAt.HasValue ? (EndedAt.Value - StartedAt).TotalSeconds : 0;
+        var keys = $"key events received={KeyEventsReceived}" +
+                   (LogKeyValues ? $", digits={(KeyDigits.Length > 0 ? KeyDigits : "(none)")}" : "");
         return $"Call summary [{CallId}]: caller={Caller}, called={Called}, " +
-               $"INVITE had SDP={InviteHadSdp}, codec={Codec}, " +
+               $"INVITE had SDP={InviteHadSdp}, codec={Codec} (payload type {CodecPayloadType}), " +
                $"telephone-event offered={TelephoneEventOffered}" +
                (TelephoneEventPayloadType >= 0 ? $" (pt {TelephoneEventPayloadType})" : "") + ", " +
-               $"key events received={KeyEventsReceived}, re-INVITE events={ReInvites.Count}" +
+               $"media mode={MediaMode}, local RTP={LocalRtpEndPoint}, remote RTP={RemoteRtpEndPoint}, " +
+               keys + ", " +
+               $"re-INVITE events={ReInvites.Count}" +
                (ReInvites.Count > 0 ? $" ({string.Join("; ", ReInvites)})" : "") + ", " +
                $"RTP sent={RtpPacketsSent}, RTP received={RtpPacketsReceived}, " +
+               $"RTP ignored={RtpPacketsIgnored}, " +
                $"duration={seconds:F1}s, ended because: {EndReason}";
     }
 }

@@ -25,6 +25,7 @@ public sealed class CallSession : IDisposable
     private readonly TaskCompletionSource<bool> _byeAnswered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _cts = new();
     private readonly object _sync = new();
+    private readonly object _dtmfSync = new();
     private readonly string _localTag = $"nova{Guid.NewGuid():N}"[..12];
     private readonly uint _ssrc = (uint)Random.Shared.Next(1, int.MaxValue);
 
@@ -42,10 +43,13 @@ public sealed class CallSession : IDisposable
     private ushort _sequence = (ushort)Random.Shared.Next(1, 30000);
     private uint _timestamp = (uint)Random.Shared.Next(1, 100000);
     private int _toneOffset;
-    private int _currentKeyEvent = -1;
+    private int _lastKeyEvent = -1;
+    private uint _lastKeyTimestamp;
     private long _packetsSent;
     private long _packetsReceived;
+    private long _packetsIgnored;
     private bool _firstPacketLogged;
+    private bool _firstIgnoredLogged;
     private bool _finished;
     private SipTestServer? _server;
 
@@ -73,6 +77,8 @@ public sealed class CallSession : IDisposable
         _record.Caller = _invite.Header.From?.FromURI?.User ?? _remoteSip.Address.ToString();
         _record.Called = _invite.Header.To?.ToURI?.User ?? "";
         _record.InviteHadSdp = !string.IsNullOrWhiteSpace(_invite.Body);
+        _record.MediaMode = _settings.MediaMode;
+        _record.LogKeyValues = _settings.LogKeyValues;
         _record.StartedAt = DateTimeOffset.Now;
         _ = Task.Run(RunAsync);
     }
@@ -149,6 +155,7 @@ public sealed class CallSession : IDisposable
             try
             {
                 _rtp = new RtpSession(_bindAddress, port);
+                _record.LocalRtpEndPoint = $"{_bindAddress}:{_rtp.LocalPort}";
                 _log.Debug($"[{_record.CallId}] RTP port {port} is open for this call.");
                 return;
             }
@@ -198,10 +205,36 @@ public sealed class CallSession : IDisposable
         }
 
         var address = IPAddress.TryParse(offer.ConnectionAddress, out var parsed) ? parsed : _remoteSip.Address;
-        _rtp!.SetRemote(new IPEndPoint(address, offer.MediaPort));
+        SetRemote(new IPEndPoint(address, offer.MediaPort));
+        _log.Info(
+            $"[{_record.CallId}] negotiated media address from the SDP: {_record.RemoteRtpEndPoint} " +
+            $"(the SIP peer is {_remoteSip.Address}). RTP from other addresses is ignored.");
     }
 
-    private void StartMediaReceive() => _rtp!.StartReceiving(OnRtpPacket, _remoteSip.Address);
+    /// <summary>The media address of the caller. Read for every RTP packet, so a re-INVITE takes effect at once.</summary>
+    private void SetRemote(IPEndPoint remote)
+    {
+        _rtp?.SetRemote(remote);
+        _record.RemoteRtpEndPoint = remote.ToString();
+    }
+
+    private void StartMediaReceive() => _rtp!.StartReceiving(OnRtpPacket, OnRtpIgnored);
+
+    /// <summary>An RTP packet came from an address that the caller did not negotiate. Drop it and say so once.</summary>
+    private void OnRtpIgnored(IPEndPoint source, IPAddress? negotiated)
+    {
+        Interlocked.Increment(ref _packetsIgnored);
+        if (_firstIgnoredLogged)
+        {
+            return;
+        }
+
+        _firstIgnoredLogged = true;
+        var expected = negotiated == null ? "no media address is negotiated yet" : $"the negotiated media address is {negotiated}";
+        _log.Warn(
+            $"[{_record.CallId}] ignored an RTP packet from {source} because {expected}. " +
+            "Further packets from an unnegotiated address are counted but not logged.");
+    }
 
     private void StartMedia()
     {
@@ -216,7 +249,9 @@ public sealed class CallSession : IDisposable
         }
 
         _ = HangUpAfterMaxSecondsAsync();
-        _log.Info($"[{_record.CallId}] call answered. Playing the test tone.");
+        _log.Info(_settings.SilenceMedia
+            ? $"[{_record.CallId}] call answered. Media mode Silence: sending G.711 silence."
+            : $"[{_record.CallId}] call answered. Media mode TestTone: playing the test tone.");
     }
 
     private async Task MediaLoopAsync()
@@ -225,13 +260,20 @@ public sealed class CallSession : IDisposable
         {
             if (!_held)
             {
-                SendAudio(ToneAudio.Generate(
-                    _settings.ToneFrequency,
-                    _settings.ToneOnMilliseconds,
-                    _settings.ToneOffMilliseconds,
-                    _toneOffset,
-                    SamplesPerFrame));
-                _toneOffset += SamplesPerFrame;
+                if (_settings.SilenceMedia)
+                {
+                    SendSilence();
+                }
+                else
+                {
+                    SendAudio(ToneAudio.Generate(
+                        _settings.ToneFrequency,
+                        _settings.ToneOnMilliseconds,
+                        _settings.ToneOffMilliseconds,
+                        _toneOffset,
+                        SamplesPerFrame));
+                    _toneOffset += SamplesPerFrame;
+                }
             }
 
             try
@@ -255,9 +297,22 @@ public sealed class CallSession : IDisposable
                 : ToneAudio.LinearToMuLaw(samples[i]);
         }
 
+        SendPayload(payload);
+    }
+
+    /// <summary>A G.711 frame of digital silence. RTP keeps flowing, so the phone does not time out.</summary>
+    private void SendSilence()
+    {
+        var payload = new byte[SamplesPerFrame];
+        Array.Fill(payload, _payloadType == 8 ? ToneAudio.ALawSilence : ToneAudio.MuLawSilence);
+        SendPayload(payload);
+    }
+
+    private void SendPayload(byte[] payload)
+    {
         _rtp?.Send(BuildRtpPacket(_payloadType, payload));
         Interlocked.Increment(ref _packetsSent);
-        _timestamp += (uint)samples.Length;
+        _timestamp += (uint)payload.Length;
     }
 
     private byte[] BuildRtpPacket(byte payloadType, byte[] payload)
@@ -295,27 +350,52 @@ public sealed class CallSession : IDisposable
             _log.Info($"[{_record.CallId}] first RTP packet received, {packet.Length} bytes, payload type {packet[1] & 0x7F}.");
         }
 
+        // Only the payload type that CUCM offered for telephone-event can carry a key. Audio is never a key.
         if (_telephoneEventPayloadType == 255 || (packet[1] & 0x7F) != _telephoneEventPayloadType || packet.Length < 16)
         {
             return;
         }
 
-        // RFC 4733: one event is sent as several packets. Count the event once, not each packet.
+        // RFC 4733: one press is several packets with the same RTP timestamp, then the end bit,
+        // which a phone may repeat. All packets of one press carry the same timestamp, so a new
+        // timestamp means a new press. This gives exactly one digit per press.
         var payload = packet.AsSpan(12);
         var keyEvent = payload[0];
-        var endOfEvent = (payload[1] & 0x80) != 0;
+        var timestamp = ((uint)packet[4] << 24) | ((uint)packet[5] << 16) | ((uint)packet[6] << 8) | packet[7];
 
-        if (_currentKeyEvent != keyEvent)
+        lock (_dtmfSync)
         {
-            _currentKeyEvent = keyEvent;
-            _record.KeyEventsReceived++;
-            _log.Info($"[{_record.CallId}] received a key event. Total key events so far: {_record.KeyEventsReceived}.");
+            if (keyEvent == _lastKeyEvent && timestamp == _lastKeyTimestamp)
+            {
+                return;
+            }
+
+            _lastKeyEvent = keyEvent;
+            _lastKeyTimestamp = timestamp;
         }
 
-        if (endOfEvent)
+        _record.KeyEventsReceived++;
+
+        var digit = keyEvent switch
         {
-            _currentKeyEvent = -1;
+            >= 0 and <= 9 => (char)('0' + keyEvent),
+            10 => '*',
+            11 => '#',
+            _ => '\0',
+        };
+
+        if (digit == '\0')
+        {
+            _log.Info(
+                $"[{_record.CallId}] received a telephone-event {keyEvent}, which is not a digit. " +
+                $"Total key events so far: {_record.KeyEventsReceived}.");
+            return;
         }
+
+        _record.AddKeyDigit(digit);
+        _log.Info(_settings.LogKeyValues
+            ? $"[{_record.CallId}] received key '{digit}'. Total key events so far: {_record.KeyEventsReceived}. Digits so far: {_record.KeyDigits}."
+            : $"[{_record.CallId}] received a key event. Total key events so far: {_record.KeyEventsReceived}.");
     }
 
     private async Task HangUpAfterMaxSecondsAsync()
@@ -360,7 +440,7 @@ public sealed class CallSession : IDisposable
             if (answer != null && answer.MediaPort > 0)
             {
                 var address = IPAddress.TryParse(answer.ConnectionAddress, out var parsed) ? parsed : _remoteSip.Address;
-                _rtp?.SetRemote(new IPEndPoint(address, answer.MediaPort));
+                SetRemote(new IPEndPoint(address, answer.MediaPort));
             }
 
             if (answer != null && answer.TelephoneEventPayloadType >= 0)
@@ -421,7 +501,10 @@ public sealed class CallSession : IDisposable
 
             if (offer.MediaPort > 0 && IPAddress.TryParse(offer.ConnectionAddress, out var address))
             {
-                _rtp?.SetRemote(new IPEndPoint(address, offer.MediaPort));
+                SetRemote(new IPEndPoint(address, offer.MediaPort));
+                _log.Info(
+                    $"[{_record.CallId}] the re-INVITE changed the media address to {_record.RemoteRtpEndPoint}. " +
+                    "RTP from the old address is now ignored.");
             }
         }
 
@@ -560,8 +643,10 @@ public sealed class CallSession : IDisposable
 
         _record.EndReason = reason;
         _record.EndedAt = DateTimeOffset.Now;
+        _record.CodecPayloadType = _payloadType;
         _record.RtpPacketsSent = Interlocked.Read(ref _packetsSent);
         _record.RtpPacketsReceived = Interlocked.Read(ref _packetsReceived);
+        _record.RtpPacketsIgnored = Interlocked.Read(ref _packetsIgnored);
         _log.Info($"[{_record.CallId}] call ended: {reason}");
         _log.Info(_record.Summary());
         _rtp?.Dispose();
