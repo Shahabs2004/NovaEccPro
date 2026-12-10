@@ -146,7 +146,7 @@ Whole solution: `dotnet build NovaSuite.slnx -c Release` gives **0 errors** (18 
 - Listening on `0.0.0.0` on a second interface. All tests bind loopback addresses (`127.0.0.1` to
   `127.0.0.9`) with free ports and never use 5060.
 - The Windows firewall rules and the CUCM trunk configuration.
-- The CI run for this step: not started yet when this report was written; the local build and tests are green.
+- Nothing else. The GitHub Actions run for this branch (`48595320139`, the report commit) passed. The step `Test NOVA IVR SIP test` gave `Passed! - Failed: 0, Passed: 45, Skipped: 0`, and every other test step passed too.
 
 ## Checklist for your real CUCM test
 
