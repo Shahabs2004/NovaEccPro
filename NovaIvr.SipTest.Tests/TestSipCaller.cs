@@ -9,21 +9,20 @@ namespace NovaIvr.SipTest.Tests;
 internal sealed class TestSipCaller : IDisposable
 {
     private readonly SIPTransport _transport;
-    private readonly SIPUDPChannel _channel;
     private readonly UdpClient _rtp;
     private readonly IPAddress _address;
-    private readonly int _sipPort;
     private readonly int _rtpPort;
     private readonly SIPURI _serverUri;
     private readonly SIPURI _localUri;
     private readonly string _fromTag = $"caller{Guid.NewGuid():N}"[..12];
-    private readonly TaskCompletionSource<SIPResponse> _inviteResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource<SIPResponse> _inviteResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<SIPResponse> _optionsResponse = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<bool> _byeReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _cts = new();
     private readonly List<string> _keys = new();
     private readonly Dictionary<int, int> _payloadTypeCounts = new();
     private readonly object _sync = new();
+    private readonly string _number;
 
     private IPEndPoint? _serverMedia;
     private string? _serverTag;
@@ -31,22 +30,21 @@ internal sealed class TestSipCaller : IDisposable
     private int _lastInviteCSeq;
     private ushort _sequence = 1000;
     private uint _timestamp;
-    private int _currentKeyEvent = -1;
     private int _rtpPacketsReceived;
 
-    public TestSipCaller(IPEndPoint serverEndPoint, string localAddress = "127.0.0.1")
+    public TestSipCaller(IPEndPoint serverEndPoint, string number = "888", string localAddress = "127.0.0.1")
     {
+        _number = number;
         _address = IPAddress.Parse(localAddress);
-        _sipPort = FreeUdpPort(_address);
+        var sipPort = FreeUdpPort(_address);
         _rtpPort = FreeUdpPort(_address);
         _rtp = new UdpClient(new IPEndPoint(_address, _rtpPort));
         _transport = new SIPTransport();
-        _channel = new SIPUDPChannel(new IPEndPoint(_address, _sipPort));
-        _transport.AddSIPChannel(_channel);
+        _transport.AddSIPChannel(new SIPUDPChannel(new IPEndPoint(_address, sipPort)));
         _transport.SIPTransportRequestReceived += OnRequestAsync;
         _transport.SIPTransportResponseReceived += OnResponseAsync;
-        _serverUri = SIPURI.ParseSIPURI($"sip:{serverEndPoint.Address}:{serverEndPoint.Port}");
-        _localUri = SIPURI.ParseSIPURI($"sip:{_address}:{_sipPort}");
+        _serverUri = SIPURI.ParseSIPURI($"sip:{number}@{serverEndPoint.Address}:{serverEndPoint.Port}");
+        _localUri = SIPURI.ParseSIPURI($"sip:{_number}@{_address}:{sipPort}");
         _ = Task.Run(ReceiveRtpAsync);
     }
 
@@ -64,34 +62,20 @@ internal sealed class TestSipCaller : IDisposable
 
     public bool ByeReceived => _byeReceived.Task.IsCompleted;
 
-    public IReadOnlyList<string> Keys
-    {
-        get { lock (_sync) { return _keys.ToArray(); } }
-    }
-
     public static int FreeUdpPort(IPAddress address)
     {
         using var probe = new UdpClient(new IPEndPoint(address, 0));
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
     }
 
-    public async Task<SIPResponse> InviteAsync(bool withOffer = true, string direction = "a=sendrecv", bool pcmaOnly = false, int telephoneEventPayloadType = 101, int timeoutMs = 8000)
+    public async Task<SIPResponse> InviteAsync(
+        bool withOffer = true,
+        string direction = "a=sendrecv",
+        string[]? codecs = null,
+        int telephoneEventPayloadType = 101,
+        int timeoutMs = 8000)
     {
-        var invite = SIPRequest.GetRequest(SIPMethodsEnum.INVITE, _serverUri);
-        invite.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
-        invite.Header.To = new SIPToHeader(null, _serverUri, null);
-        invite.Header.CallId = CallId;
-        invite.Header.CSeq = _lastInviteCSeq = ++_cseq;
-        invite.Header.Contact = new List<SIPContactHeader> { new(null, _localUri) };
-        invite.Header.MaxForwards = 70;
-        invite.Header.UserAgent = "NovaIvr.SipTest.Tests";
-
-        if (withOffer)
-        {
-            invite.Header.ContentType = "application/sdp";
-            invite.Body = BuildSdp(direction, pcmaOnly, telephoneEventPayloadType);
-        }
-
+        var invite = BuildInvite(withOffer, direction, codecs, telephoneEventPayloadType);
         await _transport.SendRequestAsync(invite);
         var response = await WaitAsync(_inviteResponse.Task, timeoutMs);
 
@@ -103,6 +87,39 @@ internal sealed class TestSipCaller : IDisposable
         }
 
         return response;
+    }
+
+    /// <summary>Sends a re-INVITE in the same dialog, for hold or resume.</summary>
+    public async Task<SIPResponse> ReInviteAsync(string direction, int timeoutMs = 8000)
+    {
+        _inviteResponse = new TaskCompletionSource<SIPResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reInvite = BuildInvite(true, direction, null, 101);
+        await _transport.SendRequestAsync(reInvite);
+
+        var response = await WaitAsync(_inviteResponse.Task, timeoutMs);
+        if (response.Status == SIPResponseStatusCodesEnum.Ok)
+        {
+            _serverTag = response.Header.To?.ToTag;
+            ApplyServerSdp(response.Body);
+            await SendAckAsync(false);
+        }
+
+        return response;
+    }
+
+    /// <summary>Sends the INVITE and a CANCEL at once, to test a call that is cancelled.</summary>
+    public async Task InviteAndCancelAsync()
+    {
+        var invite = BuildInvite(true, "a=sendrecv", null, 101);
+        await _transport.SendRequestAsync(invite);
+
+        var cancel = SIPRequest.GetRequest(SIPMethodsEnum.CANCEL, _serverUri);
+        cancel.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
+        cancel.Header.To = new SIPToHeader(null, _serverUri, null);
+        cancel.Header.CallId = CallId;
+        cancel.Header.CSeq = _lastInviteCSeq;
+        cancel.Header.MaxForwards = 70;
+        await _transport.SendRequestAsync(cancel);
     }
 
     public async Task<SIPResponse> OptionsAsync(int timeoutMs = 8000)
@@ -143,10 +160,30 @@ internal sealed class TestSipCaller : IDisposable
         for (var i = 0; i < 4; i++)
         {
             var packet = BuildEventPacket(keyEvent, 160 * (i + 1), i == 3);
-            _rtp.Send(packet, packet.Length, _serverMedia);
+            _rtp.Send(packet, packet.Length, _serverMedia!);
             _timestamp += 160;
             await Task.Delay(30);
         }
+    }
+
+    private SIPRequest BuildInvite(bool withOffer, string direction, string[]? codecs, int telephoneEventPayloadType)
+    {
+        var invite = SIPRequest.GetRequest(SIPMethodsEnum.INVITE, _serverUri);
+        invite.Header.From = new SIPFromHeader(null, _localUri, _fromTag);
+        invite.Header.To = new SIPToHeader(null, _serverUri, null);
+        invite.Header.CallId = CallId;
+        invite.Header.CSeq = _lastInviteCSeq = ++_cseq;
+        invite.Header.Contact = new List<SIPContactHeader> { new(null, _localUri) };
+        invite.Header.MaxForwards = 70;
+        invite.Header.UserAgent = "NovaIvr.SipTest.Tests";
+
+        if (withOffer)
+        {
+            invite.Header.ContentType = "application/sdp";
+            invite.Body = BuildSdp(direction, codecs, telephoneEventPayloadType);
+        }
+
+        return invite;
     }
 
     private async Task<SIPResponse> WaitAsync(Task<SIPResponse> task, int timeoutMs)
@@ -182,11 +219,6 @@ internal sealed class TestSipCaller : IDisposable
             await _transport.SendResponseAsync(ok);
             _byeReceived.TrySetResult(true);
         }
-        else if (request.Method == SIPMethodsEnum.INVITE)
-        {
-            var trying = SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.Trying, null);
-            await _transport.SendResponseAsync(trying);
-        }
     }
 
     private async Task SendAckAsync(bool withAnswer)
@@ -201,32 +233,45 @@ internal sealed class TestSipCaller : IDisposable
         if (withAnswer)
         {
             ack.Header.ContentType = "application/sdp";
-            ack.Body = BuildSdp("a=sendrecv", false, 101);
+            ack.Body = BuildSdp("a=sendrecv", null, 101);
         }
 
         await _transport.SendRequestAsync(ack);
     }
 
-    private string BuildSdp(string direction, bool pcmaOnly, int telephoneEventPayloadType)
+    private string BuildSdp(string direction, string[]? codecs, int telephoneEventPayloadType)
     {
-        var audio = pcmaOnly
-            ? $"m=audio {_rtpPort} RTP/AVP 8 {telephoneEventPayloadType}\r\n" +
-              "a=rtpmap:8 PCMA/8000\r\n"
-            : $"m=audio {_rtpPort} RTP/AVP 0 8 {telephoneEventPayloadType}\r\n" +
-              "a=rtpmap:0 PCMU/8000\r\n" +
-              "a=rtpmap:8 PCMA/8000\r\n";
+        codecs ??= new[] { "PCMU", "PCMA" };
+        var payloadTypes = new List<int>();
+        var map = new System.Text.StringBuilder();
+        foreach (var codec in codecs)
+        {
+            var payloadType = codec switch
+            {
+                "PCMA" => 8,
+                "G722" => 9,
+                _ => 0,
+            };
+            if (!payloadTypes.Contains(payloadType))
+            {
+                payloadTypes.Add(payloadType);
+                map.Append($"a=rtpmap:{payloadType} {codec}/8000\r\n");
+            }
+        }
 
-        var sdp =
+        payloadTypes.Add(telephoneEventPayloadType);
+
+        return
             "v=0\r\n" +
             $"o=- {Random.Shared.Next(1, int.MaxValue)} 1 IN IP4 {_address}\r\n" +
             "s=caller\r\n" +
             $"c=IN IP4 {_address}\r\n" +
             "t=0 0\r\n" +
-            audio +
+            $"m=audio {_rtpPort} RTP/AVP {string.Join(' ', payloadTypes)}\r\n" +
+            map +
             $"a=rtpmap:{telephoneEventPayloadType} telephone-event/8000\r\n" +
             $"a=fmtp:{telephoneEventPayloadType} 0-16\r\n" +
             direction + "\r\n";
-        return sdp;
     }
 
     private void ApplyServerSdp(string? sdp)
@@ -283,33 +328,6 @@ internal sealed class TestSipCaller : IDisposable
                 {
                     _payloadTypeCounts[receivedPayloadType] =
                         (_payloadTypeCounts.TryGetValue(receivedPayloadType, out var count) ? count : 0) + 1;
-                }
-
-                if (receivedPayloadType != 101 || result.Buffer.Length < 16)
-                {
-                    continue;
-                }
-
-                var payload = result.Buffer.AsSpan(12);
-                var keyEvent = payload[0];
-                var endOfEvent = (payload[1] & 0x80) != 0;
-
-                if (_currentKeyEvent != keyEvent)
-                {
-                    _currentKeyEvent = keyEvent;
-                    var digit = keyEvent switch
-                    {
-                        >= 0 and <= 9 => ((char)('0' + keyEvent)).ToString(),
-                        10 => "*",
-                        11 => "#",
-                        _ => "?",
-                    };
-                    lock (_sync) { _keys.Add(digit); }
-                }
-
-                if (endOfEvent)
-                {
-                    _currentKeyEvent = -1;
                 }
             }
             catch (OperationCanceledException)

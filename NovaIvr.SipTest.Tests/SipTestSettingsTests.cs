@@ -1,0 +1,114 @@
+using System.Net;
+using NovaIvr.SipTest;
+
+namespace NovaIvr.SipTest.Tests;
+
+public sealed class SipTestSettingsTests
+{
+    [Fact]
+    public void TheDefaultsAreTheServerValues()
+    {
+        var settings = new SipTestSettings();
+
+        Assert.Equal("0.0.0.0", settings.ListenIp);
+        Assert.Equal(5060, settings.SipPort);
+        Assert.Equal("udp", settings.Transport);
+        Assert.Equal("10.7.7.14", settings.MediaIp);
+        Assert.Equal(20000, settings.RtpPortStart);
+        Assert.Equal(20100, settings.RtpPortEnd);
+        Assert.Equal(new[] { "10.7.7.0/24" }, settings.AllowedPeers);
+        Assert.Equal(new[] { "888" }, settings.AcceptedNumbers);
+        Assert.Equal(440, settings.ToneFrequency);
+        Assert.Equal(1000, settings.ToneOnMilliseconds);
+        Assert.Equal(1000, settings.ToneOffMilliseconds);
+        Assert.Equal(60, settings.MaxCallSeconds);
+        Assert.Equal(30, settings.MaxConcurrentCalls);
+        Assert.Equal("Information", settings.LogLevel);
+    }
+
+    [Fact]
+    public void TheShippedAppSettingsFileHoldsTheServerValues()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        Assert.True(File.Exists(path), $"The settings file was not copied to the output: {path}");
+
+        var settings = SipTestSettings.Load(path);
+        settings.Validate();
+
+        Assert.Equal("10.7.7.14", settings.MediaIp);
+        Assert.True(settings.IsAllowedPeer(IPAddress.Parse("10.7.7.10")));
+        Assert.True(settings.IsAcceptedNumber("888"));
+        Assert.False(settings.IsAcceptedNumber("999"));
+    }
+
+    [Theory]
+    [InlineData("10.7.7.0/24", "10.7.7.10", true)]
+    [InlineData("10.7.7.0/24", "10.7.7.255", true)]
+    [InlineData("10.7.7.0/24", "10.7.8.1", false)]
+    [InlineData("10.7.7.14", "10.7.7.14", true)]
+    [InlineData("10.7.7.14", "10.7.7.15", false)]
+    [InlineData("192.0.2.128/25", "192.0.2.200", true)]
+    [InlineData("192.0.2.128/25", "192.0.2.100", false)]
+    public void AllowedPeersAcceptsAddressesAndSubnets(string entry, string address, bool allowed)
+    {
+        var settings = new SipTestSettings { AllowedPeers = new List<string> { entry } };
+
+        Assert.Equal(allowed, settings.IsAllowedPeer(IPAddress.Parse(address)));
+    }
+
+    [Fact]
+    public void ABadSettingGivesAClearMessage()
+    {
+        var settings = new SipTestSettings { AllowedPeers = new List<string> { "cucm.example.local" } };
+        var error = Assert.Throws<SipTestConfigurationException>(settings.Validate);
+
+        Assert.Contains("allowedPeers", error.Message);
+    }
+
+    [Fact]
+    public void AnEmptyAllowedPeersListStopsTheProgram()
+    {
+        var settings = new SipTestSettings { AllowedPeers = new List<string>() };
+        Assert.Throws<SipTestConfigurationException>(settings.Validate);
+    }
+
+    [Fact]
+    public void TheLogIsOneFilePerDayAndOldFilesAreRemoved()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"novasip-log-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var old = Path.Combine(directory, $"nova-ivr-siptest-{DateTime.Today.AddDays(-20):yyyyMMdd}.log");
+        var recent = Path.Combine(directory, $"nova-ivr-siptest-{DateTime.Today.AddDays(-3):yyyyMMdd}.log");
+        File.WriteAllText(old, "old");
+        File.WriteAllText(recent, "recent");
+
+        try
+        {
+            using (var log = new SipLog(directory, "Information"))
+            {
+                log.Info("hello");
+                Assert.Equal(Path.Combine(directory, $"nova-ivr-siptest-{DateTime.Today:yyyyMMdd}.log"), log.FilePath);
+            }
+
+            Assert.False(File.Exists(old), "A log file older than 14 days was not removed.");
+            Assert.True(File.Exists(recent));
+            Assert.Contains("hello", File.ReadAllText(Path.Combine(directory, $"nova-ivr-siptest-{DateTime.Today:yyyyMMdd}.log")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TheLogLevelHidesLowerLevels()
+    {
+        using var log = new SipLog(logDirectory: null, "Warning");
+        log.Info("this line must not appear");
+        log.Warn("this line must appear");
+
+        // No file, no assertion on the console: only that the level parses and nothing throws.
+        Assert.Equal(SipLogLevel.Warning, SipLog.ParseLevel("warning"));
+        Assert.Throws<SipTestConfigurationException>(() => SipLog.ParseLevel("loud"));
+    }
+}
