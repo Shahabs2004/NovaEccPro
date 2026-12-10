@@ -3,10 +3,13 @@ NOVA IVR SIP test - server instructions
 
 What this program does
 ----------------------
-It waits for a call from CUCM on UDP 5060 and answers it. It plays a test tone
-(440 Hz, 1 second on, 1 second off, repeated), counts key presses, and hangs up
-after 60 seconds or when the caller hangs up.
+It waits for a call from CUCM on UDP 5060 and answers it. By default it sends
+G.711 silence (no tone), counts key presses, and hangs up after 60 seconds or
+when the caller hangs up.
 It never places a call and never changes CUCM.
+
+The media mode is Silence by default. If you want the tone, set
+"mediaMode": "TestTone" in appsettings.json: 440 Hz, 1 second on, 1 second off.
 
 1. Unzip
 --------
@@ -41,12 +44,13 @@ The startup output must show:
     RTP ports: 20000-20100
     allowed peers: 10.7.7.0/24
     accepted numbers: 888 (other numbers get 404)
-    tone: 440 Hz, 1000 ms on, 1000 ms off, repeating
+    media mode: Silence (G.711 silence, no tone)
+    key values in the log: True
     max call length: 60 s
     max concurrent calls: 30
     log level: Information
   Log file: C:\NovaIvrSipTest\logs\nova-ivr-siptest-<date>.log
-  Listening for SIP over UDP on 0.0.0.0:5060.
+  Listening for SIP over UDP on 0.0.0.0:5060. Media mode: Silence (G.711 silence, no tone). Key values in the log: True.
   Press Ctrl+C to stop.
 
 If the port cannot be bound, the program prints an error that names the port
@@ -55,14 +59,35 @@ and exits with a non-zero code. It does not keep running.
 4. Make the test call
 ---------------------
 Dial 888 from the test phone.
-You must hear the tone. The log must show the INVITE, the 200 OK, the ACK,
-RTP packets, and the reason the call ended.
+The log must show the INVITE, the 200 OK, the ACK, and the RTP packets.
+Press 1 2 3 * #. Each press gives one line, for example:
+  received key '1'. Total key events so far: 1. Digits so far: 1.
+The default settings put the digit in the log. No beep or tone is sent.
+Then say a few words and hang up.
 
-5. Stop the program
+5. Check the call summary
+-------------------------
+The last lines of the call give the call summary. For a good test:
+  RTP received=     must be greater than 0 (the phone sent audio to us)
+  RTP ignored=      must be 0 (all audio came from the address in the SDP)
+  digits=           must show 123*#  (with logKeyValues true)
+  media mode=Silence
+  local RTP=        must be 10.7.7.14:20xxx
+  remote RTP=       must be the phone address and port, for example 10.7.7.119:16xxx
+
+  A line in the log names the media address that the phone put in its SDP:
+    negotiated media address from the SDP: 10.7.7.119:16xxx (the SIP peer is 10.7.7.11).
+  Audio from any other address gives one warning:
+    ignored an RTP packet from <address> because the negotiated media address is <address>.
+
+If RTP received is 0, the phone sent no audio to the address in our SDP, or a
+firewall blocks UDP 20000-20100. Send me the log file.
+
+6. Stop the program
 -------------------
 Press Ctrl+C. The program ends the active call and exits.
 
-6. Logs
+7. Logs
 -------
 The logs are in C:\NovaIvrSipTest\logs
 There is one file per day, named nova-ivr-siptest-YYYYMMDD.log

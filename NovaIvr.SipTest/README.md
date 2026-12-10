@@ -13,8 +13,10 @@ It listens for SIP over UDP, answers calls to an accepted number, plays a genera
 - More active calls than `maxConcurrentCalls` gets `486 Busy Here`.
 - An offer with no PCMU or PCMA gets `488 Not Acceptable Here`.
 - Answers with `100 Trying`, then `200 OK` with SDP that lists the G.711 codecs from the offer and the telephone-event payload type from the offer.
-- Plays a tone made in code: `toneFrequency` Hz for `toneOnMilliseconds`, then silence for `toneOffMilliseconds`, repeated. No audio file is needed.
-- Counts RFC 4733 key events and logs the number of events. It does not log the key value.
+- Media mode `TestTone`: plays a tone made in code, `toneFrequency` Hz for `toneOnMilliseconds`, then silence for `toneOffMilliseconds`, repeated. No audio file is needed.
+- Media mode `Silence`: sends G.711 digital silence (0xFF for PCMU, 0xD5 for PCMA) every 20 ms, so RTP keeps flowing and the phone does not time out. This is the default.
+- Accepts RTP only from the media address that the caller put in its SDP `c=` line. The address is checked for every packet, so a re-INVITE that changes it takes effect at once. Packets from any other address are dropped, counted as `RTP ignored`, and the first one is logged as a warning.
+- Counts RFC 4733 key events. All packets of one press carry the same RTP timestamp, so the repeat of the end bit gives one digit, not several. With `logKeyValues` false it logs the count only; with true it logs the digit.
 - Handles an INVITE without SDP (the `200 OK` carries the offer), CANCEL, re-INVITE (hold, resume) and session refresh.
 - Every call log line carries the SIP Call-ID.
 
@@ -33,6 +35,8 @@ The SIP part is behind `IIvrSipEndpoint` (`SipTestServer` implements it), so lat
 | `rtpPortStart`, `rtpPortEnd` | `20000`, `20100` | UDP ports for RTP. One port is used per call. |
 | `allowedPeers` | `10.7.7.0/24` | Addresses or subnets that may call. |
 | `acceptedNumbers` | `888` | Called numbers that are answered. Others get 404. |
+| `mediaMode` | `Silence` | `Silence` sends G.711 silence; `TestTone` sends the tone below. |
+| `logKeyValues` | `false` | `true` logs the digit of each key press and puts the digits in the call summary. |
 | `toneFrequency` | `440` | Tone in Hz. |
 | `toneOnMilliseconds` | `1000` | Length of the tone. |
 | `toneOffMilliseconds` | `1000` | Length of the silence. |
@@ -86,8 +90,9 @@ A loopback test with a SIPSorcery caller is not a CUCM test. Only this list prov
 2. The log shows `OPTIONS` from the CUCM node and `Sent 200 OK`.
 3. Dial 888: the log shows the `INVITE`, `100 Trying`, `200 OK`, and `ACK`.
 4. The tone is heard clearly.
-5. Each key press adds one to `Total key events so far`.
-6. The caller hears nothing unexpected and the call ends on hang-up: `the caller hung up`.
+5. Each key press adds one to `Total key events so far`. With `logKeyValues` true the line also shows the digit and `Digits so far`.
+6. The caller hears nothing: the default media mode is `Silence`. The call ends on hang-up: `the caller hung up`.
 7. Hold and resume: the log shows a hold re-INVITE, then a resume re-INVITE.
-8. In the call summary: `INVITE had SDP`, `codec`, `telephone-event offered`, `RTP sent`, `RTP received`, and `ended because` are all filled in.
+8. In the call summary: `codec` and its payload type, `media mode`, `local RTP`, `remote RTP`, `RTP sent`, `RTP received`, `RTP ignored`, and `ended because` are all filled in.
+   `RTP received` must be greater than 0 and `RTP ignored` must be 0. With `logKeyValues` true the summary shows `digits=`.
 9. A call to another number gets `404`. A call from a peer outside `allowedPeers` gets `403`.
