@@ -9,23 +9,33 @@ public sealed class SipTestConfigurationException : Exception
     public SipTestConfigurationException(string message) : base(message) { }
 }
 
-/// <summary>Settings for the SIP test program, read from a JSON file.</summary>
+/// <summary>
+/// Settings for the SIP test program. The defaults are the values of the IVR server.
+/// They are read from appsettings.json next to the program, and tests set them in code.
+/// </summary>
 public sealed class SipTestSettings
 {
     public string ListenIp { get; set; } = "0.0.0.0";
     public int SipPort { get; set; } = 5060;
-    public string MediaIp { get; set; } = "";
-    public int RtpPortStart { get; set; } = 40000;
-    public int RtpPortEnd { get; set; } = 40100;
-    public List<string> AllowedPeers { get; set; } = new();
-    public string PromptWav { get; set; } = "";
+    public string Transport { get; set; } = "udp";
+    public string MediaIp { get; set; } = "10.7.7.14";
+    public int RtpPortStart { get; set; } = 20000;
+    public int RtpPortEnd { get; set; } = 20100;
+    public List<string> AllowedPeers { get; set; } = new() { "10.7.7.0/24" };
+    public List<string> AcceptedNumbers { get; set; } = new() { "888" };
+    public int ToneFrequency { get; set; } = 440;
+    public int ToneOnMilliseconds { get; set; } = 1000;
+    public int ToneOffMilliseconds { get; set; } = 1000;
     public int MaxCallSeconds { get; set; } = 60;
+    public int MaxConcurrentCalls { get; set; } = 30;
+    public string LogLevel { get; set; } = "Information";
 
     public static SipTestSettings Load(string path)
     {
         if (!File.Exists(path))
         {
-            throw new SipTestConfigurationException($"The settings file '{path}' does not exist.");
+            throw new SipTestConfigurationException(
+                $"The settings file '{path}' does not exist. Put appsettings.json next to the program, or give the path of a settings file.");
         }
 
         SipTestSettings? settings;
@@ -61,7 +71,7 @@ public sealed class SipTestSettings
 
         if (!IPAddress.TryParse(MediaIp, out _))
         {
-            throw new SipTestConfigurationException($"mediaIp '{MediaIp}' is not a valid IP address. It is the address the other side is told to send audio to.");
+            throw new SipTestConfigurationException($"mediaIp '{MediaIp}' is not a valid IP address. It is the address that is put in the SDP, so the other side sends audio to it.");
         }
 
         if (SipPort < 1 || SipPort > 65535)
@@ -69,22 +79,63 @@ public sealed class SipTestSettings
             throw new SipTestConfigurationException($"sipPort {SipPort} is not a valid UDP port (1-65535).");
         }
 
+        if (!string.Equals(Transport, "udp", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SipTestConfigurationException($"transport '{Transport}' is not supported. This program uses UDP only.");
+        }
+
         if (RtpPortStart < 1024 || RtpPortEnd > 65535 || RtpPortStart > RtpPortEnd)
         {
-            throw new SipTestConfigurationException($"The RTP port range {RtpPortStart}-{RtpPortEnd} is not valid. It must be inside 1024-65535 and the start must not be above the end.");
+            throw new SipTestConfigurationException(
+                $"The RTP port range {RtpPortStart}-{RtpPortEnd} is not valid. It must be inside 1024-65535 and the start must not be above the end.");
+        }
+
+        if (RtpPortEnd - RtpPortStart + 1 < MaxConcurrentCalls)
+        {
+            throw new SipTestConfigurationException(
+                $"The RTP port range {RtpPortStart}-{RtpPortEnd} has {RtpPortEnd - RtpPortStart + 1} ports, but maxConcurrentCalls is {MaxConcurrentCalls}. Give at least one port per call.");
         }
 
         if (AllowedPeers == null || AllowedPeers.Count == 0)
         {
-            throw new SipTestConfigurationException("allowedPeers is empty. No call can be accepted. Add the CUCM address (or the test address) to allowedPeers. This program refuses to start with an empty list.");
+            throw new SipTestConfigurationException("allowedPeers is empty. No call can be accepted. Add the CUCM address, or the subnet, to allowedPeers.");
         }
 
         foreach (var peer in AllowedPeers)
         {
-            if (!IPAddress.TryParse(peer, out _))
+            if (!IsValidPeerEntry(peer))
             {
-                throw new SipTestConfigurationException($"allowedPeers entry '{peer}' is not a valid IP address. Use addresses, not host names.");
+                throw new SipTestConfigurationException(
+                    $"allowedPeers entry '{peer}' is not a valid IP address or subnet. Use an address such as 10.7.7.10, or a subnet such as 10.7.7.0/24.");
             }
+        }
+
+        if (AcceptedNumbers == null || AcceptedNumbers.Count == 0)
+        {
+            throw new SipTestConfigurationException("acceptedNumbers is empty. Every call would get 404. Add at least one number, for example 888.");
+        }
+
+        foreach (var number in AcceptedNumbers)
+        {
+            if (string.IsNullOrWhiteSpace(number) || !number.All(char.IsAsciiDigit))
+            {
+                throw new SipTestConfigurationException($"acceptedNumbers entry '{number}' is not a number. Use digits only, for example 888.");
+            }
+        }
+
+        if (ToneFrequency < 100 || ToneFrequency > 4000)
+        {
+            throw new SipTestConfigurationException($"toneFrequency {ToneFrequency} is not valid. Use a value between 100 and 4000 Hz.");
+        }
+
+        if (ToneOnMilliseconds < 50 || ToneOnMilliseconds > 10000)
+        {
+            throw new SipTestConfigurationException($"toneOnMilliseconds {ToneOnMilliseconds} is not valid. Use a value between 50 and 10000.");
+        }
+
+        if (ToneOffMilliseconds < 0 || ToneOffMilliseconds > 10000)
+        {
+            throw new SipTestConfigurationException($"toneOffMilliseconds {ToneOffMilliseconds} is not valid. Use a value between 0 and 10000.");
         }
 
         if (MaxCallSeconds < 1)
@@ -92,22 +143,87 @@ public sealed class SipTestSettings
             throw new SipTestConfigurationException($"maxCallSeconds {MaxCallSeconds} must be 1 or more.");
         }
 
-        if (!string.IsNullOrWhiteSpace(PromptWav) && !File.Exists(PromptWav))
+        if (MaxConcurrentCalls < 1)
         {
-            throw new SipTestConfigurationException($"The prompt file '{PromptWav}' does not exist. Set promptWav to an 8 kHz, 16-bit, mono WAV file, or leave it empty to play a generated tone.");
+            throw new SipTestConfigurationException($"maxConcurrentCalls {MaxConcurrentCalls} must be 1 or more.");
         }
+
+        SipLog.ParseLevel(LogLevel);
     }
 
+    /// <summary>True when the address is in allowedPeers. An entry is a single address or a subnet in CIDR form.</summary>
     public bool IsAllowedPeer(IPAddress address)
     {
-        foreach (var peer in AllowedPeers)
+        foreach (var entry in AllowedPeers)
         {
-            if (IPAddress.TryParse(peer, out var allowed) && allowed.Equals(address))
+            var slash = entry.IndexOf('/');
+            if (slash < 0)
+            {
+                if (IPAddress.TryParse(entry, out var single) && single.Equals(address))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!IPAddress.TryParse(entry[..slash], out var network) ||
+                !int.TryParse(entry[(slash + 1)..], out var bits))
+            {
+                continue;
+            }
+
+            if (InSameSubnet(network, address, bits))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>True when the called number from the INVITE is in acceptedNumbers.</summary>
+    public bool IsAcceptedNumber(string? called)
+        => !string.IsNullOrWhiteSpace(called) && AcceptedNumbers.Contains(called, StringComparer.Ordinal);
+
+    private static bool IsValidPeerEntry(string entry)
+    {
+        var slash = entry.IndexOf('/');
+        if (slash < 0)
+        {
+            return IPAddress.TryParse(entry, out _);
+        }
+
+        return IPAddress.TryParse(entry[..slash], out var network) &&
+               int.TryParse(entry[(slash + 1)..], out var bits) &&
+               bits >= 0 && bits <= network.GetAddressBytes().Length * 8;
+    }
+
+    private static bool InSameSubnet(IPAddress network, IPAddress address, int bits)
+    {
+        var networkBytes = network.GetAddressBytes();
+        var addressBytes = address.GetAddressBytes();
+        if (networkBytes.Length != addressBytes.Length)
+        {
+            return false;
+        }
+
+        var fullBytes = bits / 8;
+        for (var i = 0; i < fullBytes; i++)
+        {
+            if (networkBytes[i] != addressBytes[i])
+            {
+                return false;
+            }
+        }
+
+        var restBits = bits % 8;
+        if (restBits == 0)
+        {
+            return true;
+        }
+
+        var mask = (byte)(0xFF << (8 - restBits));
+        return (networkBytes[fullBytes] & mask) == (addressBytes[fullBytes] & mask);
     }
 }
