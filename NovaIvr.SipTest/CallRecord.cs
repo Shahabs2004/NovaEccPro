@@ -23,6 +23,8 @@ public sealed class CallRecord
     public long RtpPacketsSent { get; set; }
     public long RtpPacketsReceived { get; set; }
     public long RtpPacketsIgnored { get; set; }
+    public long RtcpPacketsReceived { get; set; }
+    public long RtpSocketResets { get; set; }
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
     public string EndReason { get; set; } = "";
@@ -62,7 +64,8 @@ public sealed class CallRecord
                $"re-INVITE events={ReInvites.Count}" +
                (ReInvites.Count > 0 ? $" ({string.Join("; ", ReInvites)})" : "") + ", " +
                $"RTP sent={RtpPacketsSent}, RTP received={RtpPacketsReceived}, " +
-               $"RTP ignored={RtpPacketsIgnored}, " +
+               $"RTP ignored={RtpPacketsIgnored}, RTCP received={RtcpPacketsReceived}, " +
+               $"RTP socket resets={RtpSocketResets}, " +
                $"duration={seconds:F1}s, ended because: {EndReason}";
     }
 }

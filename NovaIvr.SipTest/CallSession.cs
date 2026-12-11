@@ -30,6 +30,7 @@ public sealed class CallSession : IDisposable
     private readonly uint _ssrc = (uint)Random.Shared.Next(1, int.MaxValue);
 
     private RtpSession? _rtp;
+    private RtcpSession? _rtcp;
     private SIPResponse? _okResponse;
     private int _localCSeq;
     private bool _weSentOffer;
@@ -48,8 +49,11 @@ public sealed class CallSession : IDisposable
     private long _packetsSent;
     private long _packetsReceived;
     private long _packetsIgnored;
+    private long _socketResets;
     private bool _firstPacketLogged;
     private bool _firstIgnoredLogged;
+    private bool _firstResetLogged;
+    private bool _firstRtcpErrorLogged;
     private bool _finished;
     private SipTestServer? _server;
 
@@ -147,27 +151,41 @@ public sealed class CallSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Opens one RTP socket and the RTCP socket on the next odd port. The ports are used as a pair,
+    /// so the RTP port is always even. When either port cannot be bound, the RTP socket is released
+    /// and the next pair is tried.
+    /// </summary>
     private void BindRtp()
     {
         SocketException? last = null;
-        for (var port = _settings.RtpPortStart; port <= _settings.RtpPortEnd; port++)
+        var start = _settings.RtpPortStart % 2 == 0 ? _settings.RtpPortStart : _settings.RtpPortStart + 1;
+        for (var port = start; port + 1 <= _settings.RtpPortEnd; port += 2)
         {
+            RtpSession? rtp = null;
             try
             {
-                _rtp = new RtpSession(_bindAddress, port);
+                rtp = new RtpSession(_bindAddress, port);
+                var rtcp = new RtcpSession(_bindAddress, port + 1, OnRtcpError);
+                _rtp = rtp;
+                _rtcp = rtcp;
                 _record.LocalRtpEndPoint = $"{_bindAddress}:{_rtp.LocalPort}";
-                _log.Debug($"[{_record.CallId}] RTP port {port} is open for this call.");
+                _log.Debug(
+                    $"[{_record.CallId}] RTP port {_rtp.LocalPort} and RTCP port {_rtcp.LocalPort} " +
+                    "are open for this call.");
                 return;
             }
             catch (SocketException ex)
             {
                 last = ex;
+                rtp?.Dispose();
             }
         }
 
         throw new SipTestConfigurationException(
-            $"no free UDP port in the RTP range {_settings.RtpPortStart}-{_settings.RtpPortEnd}" +
-            (last != null ? $" ({last.Message})" : "") + ". Change rtpPortStart and rtpPortEnd, or end the calls that hold the ports.");
+            $"no free UDP port pair for RTP and RTCP in the range {_settings.RtpPortStart}-{_settings.RtpPortEnd}" +
+            (last != null ? $" ({last.Message})" : "") + ". Each call needs an even RTP port and the next odd port for RTCP. " +
+            "Change rtpPortStart and rtpPortEnd, or end the calls that hold the ports.");
     }
 
     private void ApplyOffer(SdpAudioOffer? offer)
@@ -218,7 +236,43 @@ public sealed class CallSession : IDisposable
         _record.RemoteRtpEndPoint = remote.ToString();
     }
 
-    private void StartMediaReceive() => _rtp!.StartReceiving(OnRtpPacket, OnRtpIgnored);
+    private void StartMediaReceive() => _rtp!.StartReceiving(OnRtpPacket, OnRtpIgnored, OnRtpSocketReset, OnRtpSocketError);
+
+    /// <summary>A Windows ICMP port unreachable after a send. It does not end the receive loop.</summary>
+    private void OnRtpSocketReset()
+    {
+        Interlocked.Increment(ref _socketResets);
+        if (_firstResetLogged)
+        {
+            return;
+        }
+
+        _firstResetLogged = true;
+        _log.Warn(
+            $"[{_record.CallId}] the RTP socket reported a connection reset, which is an ICMP port unreachable " +
+            "from the address we send to. The receive loop continues. Further resets are counted but not logged.");
+    }
+
+    /// <summary>Any other socket error ends the receive loop. It is logged with the call id.</summary>
+    private void OnRtpSocketError(SocketException ex)
+    {
+        _log.Error(
+            $"[{_record.CallId}] the RTP receive loop stopped after a socket error: " +
+            $"{ex.SocketErrorCode} ({ex.Message}).");
+    }
+
+    private void OnRtcpError(SocketException ex)
+    {
+        if (_firstRtcpErrorLogged)
+        {
+            return;
+        }
+
+        _firstRtcpErrorLogged = true;
+        _log.Error(
+            $"[{_record.CallId}] the RTCP receive loop stopped after a socket error: " +
+            $"{ex.SocketErrorCode} ({ex.Message}). RTP is not affected.");
+    }
 
     /// <summary>An RTP packet came from an address that the caller did not negotiate. Drop it and say so once.</summary>
     private void OnRtpIgnored(IPEndPoint source, IPAddress? negotiated)
@@ -647,8 +701,11 @@ public sealed class CallSession : IDisposable
         _record.RtpPacketsSent = Interlocked.Read(ref _packetsSent);
         _record.RtpPacketsReceived = Interlocked.Read(ref _packetsReceived);
         _record.RtpPacketsIgnored = Interlocked.Read(ref _packetsIgnored);
+        _record.RtcpPacketsReceived = _rtcp?.Packets ?? 0;
+        _record.RtpSocketResets = Interlocked.Read(ref _socketResets);
         _log.Info($"[{_record.CallId}] call ended: {reason}");
         _log.Info(_record.Summary());
+        _rtcp?.Dispose();
         _rtp?.Dispose();
         _server?.OnCallFinished(this);
     }
@@ -663,6 +720,7 @@ public sealed class CallSession : IDisposable
         {
         }
 
+        _rtcp?.Dispose();
         _rtp?.Dispose();
         _cts.Dispose();
     }

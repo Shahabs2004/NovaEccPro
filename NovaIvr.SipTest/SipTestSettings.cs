@@ -92,10 +92,14 @@ public sealed class SipTestSettings
                 $"The RTP port range {RtpPortStart}-{RtpPortEnd} is not valid. It must be inside 1024-65535 and the start must not be above the end.");
         }
 
-        if (RtpPortEnd - RtpPortStart + 1 < MaxConcurrentCalls)
+        // Each call takes a pair: an even RTP port and the next odd port for RTCP.
+        var firstEven = RtpPortStart % 2 == 0 ? RtpPortStart : RtpPortStart + 1;
+        var pairs = Math.Max(0, (RtpPortEnd - firstEven + 1) / 2);
+        if (pairs < MaxConcurrentCalls)
         {
             throw new SipTestConfigurationException(
-                $"The RTP port range {RtpPortStart}-{RtpPortEnd} has {RtpPortEnd - RtpPortStart + 1} ports, but maxConcurrentCalls is {MaxConcurrentCalls}. Give at least one port per call.");
+                $"The RTP port range {RtpPortStart}-{RtpPortEnd} has {pairs} even/odd port pairs, but maxConcurrentCalls is {MaxConcurrentCalls}. " +
+                "Each call needs one even RTP port and the next odd port for RTCP. Give at least one pair per call.");
         }
 
         if (AllowedPeers == null || AllowedPeers.Count == 0)
