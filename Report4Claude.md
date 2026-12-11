@@ -33,7 +33,8 @@ instead of single ports, so a range always holds enough pairs for `maxConcurrent
   and reading continues.
 - Any other `SocketException` still ends the loop. It is logged as an error with the call id.
 - On Windows the socket option `SIO_UDP_CONNRESET` is set on the RTP and the RTCP socket, so the
-  reset is not reported at all. The counter and the warning are the fallback for platforms without
+  reset is not reported at all. Checked on this machine (Windows 10.0.26300): the ioctl call
+  succeeds. The counter and the warning are the fallback for platforms without
   that option, and for a socket where the option fails.
 - The RTCP loop also ignores a reset and reports any other socket error once, without touching RTP.
 
@@ -69,25 +70,26 @@ code:
 After the change the whole project passes:
 
 ```
-Passed!  - Failed:     0, Passed:    49, Skipped:     0, Total:    49, Duration: 16 s - NovaIvr.SipTest.Tests.dll (net10.0)
+Passed!  - Failed:     0, Passed:    50, Skipped:     0, Total:    50, Duration: 16 s - NovaIvr.SipTest.Tests.dll (net10.0)
 ```
 
-CI run `48790367008` on `feature/ivr-sip-test`: success (`Test NOVA IVR SIP test` 49/0/0).
+CI run on `feature/ivr-sip-test`: success (`Test NOVA IVR SIP test` 50/0/0).
 
 `dotnet build NovaSuite.slnx -c Release`: 0 errors, 18 warnings, all in `NovaCdr.Tests` and
 `NovaEccPro.Tests` (untouched projects).
 
 ## Tests
 
-`dotnet test NovaIvr.SipTest.Tests/NovaIvr.SipTest.Tests.csproj -c Release`: **49 passed, 0 failed,
-0 skipped** (45 from steps 1 and 1b plus 4 new).
+`dotnet test NovaIvr.SipTest.Tests/NovaIvr.SipTest.Tests.csproj -c Release`: **50 passed, 0 failed,
+0 skipped** (45 from steps 1 and 1b plus 5 new).
 
 New tests:
 
 1. `TwoSimultaneousCallsUseDifferentEvenRtpPortsAndTheNextOddRtcpPort` - two calls at the same time get different even RTP ports, and something is bound on each port + 1.
-2. `RtcpPacketsAreCountedAndDoNotDisturbRtpOrDtmf` - 5 RTCP packets to port + 1 give `RTCP received=5`; audio and a key press still arrive, with `RTP ignored=0` and digit `4`.
-3. `ASendToAClosedPhonePortDoesNotStopTheRtpReceiveLoop` - the phone's RTP socket is closed, so the program sends to a dead port for 600 ms; after the re-INVITE to a new port, 5 more audio packets are received.
-4. `WithEveryEvenPortTakenTheNextCallIsRejectedCleanly` - both even ports of a 4-port range are held by the test, the INVITE gets `500`, the call record says `no free UDP port pair`, and no call stays active.
+2. `WhenTheRtcpPortOfAPairIsTakenTheNextPairIsUsed` - the odd port of the first pair is held by the test, so the call takes the second pair of the range (RTP port + 2, RTCP port + 3).
+3. `RtcpPacketsAreCountedAndDoNotDisturbRtpOrDtmf` - 5 RTCP packets to port + 1 give `RTCP received=5`; audio and a key press still arrive, with `RTP ignored=0` and digit `4`.
+4. `ASendToAClosedPhonePortDoesNotStopTheRtpReceiveLoop` - the phone's RTP socket is closed, so the program sends to a dead port for 600 ms; after the re-INVITE to a new port, 5 more audio packets are received.
+5. `WithEveryEvenPortTakenTheNextCallIsRejectedCleanly` - both even ports of a 4-port range are held by the test, the INVITE gets `500`, the call record says `no free UDP port pair`, and no call stays active.
 
 One test-infrastructure note: the first version of the port helper took a free port from the
 ephemeral range. On this Windows machine some ephemeral blocks are reserved (Hyper-V), so a port

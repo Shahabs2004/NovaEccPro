@@ -334,6 +334,27 @@ public sealed class SipTestServerTests
     }
 
     [Fact]
+    public async Task WhenTheRtcpPortOfAPairIsTakenTheNextPairIsUsed()
+    {
+        var start = TestSipCaller.FreeRtpRange(IPAddress.Loopback, 4);
+        using var rtcpHolder = new UdpClient(new IPEndPoint(IPAddress.Loopback, start + 1));
+
+        using var server = CreateServer(maxCalls: 1, rtpPortStart: start, rtpPortEnd: start + 3);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+        Assert.Equal(start + 2, caller.ServerMediaEndPoint!.Port);
+        Assert.True(
+            TestSipCaller.IsUdpPortBound(IPAddress.Loopback, start + 3),
+            $"No RTCP socket is bound on {start + 3} (the second pair of the range).");
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+    }
+
+    [Fact]
     public async Task RtcpPacketsAreCountedAndDoNotDisturbRtpOrDtmf()
     {
         using var server = CreateServer(logKeyValues: true);
