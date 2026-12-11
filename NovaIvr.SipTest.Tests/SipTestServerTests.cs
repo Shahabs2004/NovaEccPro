@@ -20,16 +20,19 @@ public sealed class SipTestServerTests
         string? logDirectory = null,
         bool logKeyValues = false,
         string mediaMode = "Silence",
-        string logLevel = "None")
+        string logLevel = "None",
+        int? rtpPortStart = null,
+        int? rtpPortEnd = null)
     {
-        var rtpStart = TestSipCaller.FreeUdpPort(IPAddress.Loopback);
+        var rangeLength = (maxCalls * 2) + 4;
+        var rtpStart = rtpPortStart ?? TestSipCaller.FreeRtpRange(IPAddress.Loopback, rangeLength);
         var settings = new SipTestSettings
         {
             ListenIp = "127.0.0.1",
             SipPort = sipPort ?? TestSipCaller.FreeUdpPort(IPAddress.Loopback),
             MediaIp = "127.0.0.1",
             RtpPortStart = rtpStart,
-            RtpPortEnd = rtpStart + maxCalls + 4,
+            RtpPortEnd = rtpPortEnd ?? rtpStart + rangeLength - 1,
             AllowedPeers = allowedPeers?.ToList() ?? new List<string> { "127.0.0.0/8" },
             AcceptedNumbers = numbers?.ToList() ?? new List<string> { "888" },
             MediaMode = mediaMode,
@@ -298,6 +301,118 @@ public sealed class SipTestServerTests
         var reInvites = server.Calls[0].ReInvites;
         Assert.Contains(reInvites, r => r.Contains("hold"));
         Assert.Contains(reInvites, r => r.Contains("resume"));
+    }
+
+    [Fact]
+    public async Task TwoSimultaneousCallsUseDifferentEvenRtpPortsAndTheNextOddRtcpPort()
+    {
+        using var server = CreateServer(maxCalls: 2);
+        using var first = new TestSipCaller(server.LocalEndPoint);
+        using var second = new TestSipCaller(server.LocalEndPoint);
+
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, (await first.InviteAsync()).Status);
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, (await second.InviteAsync()).Status);
+
+        var firstPort = first.ServerMediaEndPoint!.Port;
+        var secondPort = second.ServerMediaEndPoint!.Port;
+
+        Assert.True(firstPort % 2 == 0, $"The first RTP port {firstPort} is not even.");
+        Assert.True(secondPort % 2 == 0, $"The second RTP port {secondPort} is not even.");
+        Assert.NotEqual(firstPort, secondPort);
+
+        // The next odd port holds the RTCP socket: nothing else can bind it.
+        Assert.True(
+            TestSipCaller.IsUdpPortBound(IPAddress.Loopback, firstPort + 1),
+            $"No RTCP socket is bound on {firstPort + 1} (RTP port {firstPort} plus one).");
+        Assert.True(
+            TestSipCaller.IsUdpPortBound(IPAddress.Loopback, secondPort + 1),
+            $"No RTCP socket is bound on {secondPort + 1} (RTP port {secondPort} plus one).");
+
+        await first.HangUpAsync();
+        await second.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 2), "A call did not end after BYE.");
+    }
+
+    [Fact]
+    public async Task RtcpPacketsAreCountedAndDoNotDisturbRtpOrDtmf()
+    {
+        using var server = CreateServer(logKeyValues: true);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        var rtpPort = caller.ServerMediaEndPoint!.Port;
+        await caller.SendRtcpToAsync(rtpPort + 1, count: 5);
+        await Task.Delay(300);
+
+        // RTP and the keys must keep working after the RTCP packets.
+        await caller.SendAudioAsync();
+        await caller.SendKeyAsync('4');
+        await Task.Delay(300);
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.Equal(5, call.RtcpPacketsReceived);
+        Assert.True(call.RtpPacketsReceived > 0);
+        Assert.Equal(0, call.RtpPacketsIgnored);
+        Assert.Equal("4", call.KeyDigits);
+        Assert.Contains("RTCP received=5", call.Summary());
+    }
+
+    [Fact]
+    public async Task ASendToAClosedPhonePortDoesNotStopTheRtpReceiveLoop()
+    {
+        using var server = CreateServer();
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+        Assert.True(await WaitUntilAsync(() => caller.RtpPacketsReceived > 5), "The caller received no audio.");
+
+        // Close the phone-side RTP socket. The program keeps sending silence there, so Windows
+        // answers with ICMP port unreachable. That must not end the receive loop.
+        caller.CloseRtpSocket();
+        await Task.Delay(600);
+
+        // The phone comes back on another port. Its audio must still be received.
+        var (newSocket, newPort) = TestSipCaller.OpenRtpOn("127.0.0.1");
+        using (newSocket)
+        {
+            var reInvite = await caller.ReInviteWithMediaAddressAsync("127.0.0.1", newPort);
+            Assert.Equal(SIPResponseStatusCodesEnum.Ok, reInvite.Status);
+
+            await caller.SendAudioFromAsync(newSocket, count: 5);
+            await Task.Delay(400);
+        }
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+
+        var call = server.Calls[0];
+        Assert.True(call.RtpPacketsReceived >= 5, $"Only {call.RtpPacketsReceived} RTP packets arrived after the closed port.");
+        Assert.Contains("RTP socket resets=", call.Summary());
+    }
+
+    [Fact]
+    public async Task WithEveryEvenPortTakenTheNextCallIsRejectedCleanly()
+    {
+        var start = TestSipCaller.FreeRtpRange(IPAddress.Loopback, 4);
+        using var firstHolder = new UdpClient(new IPEndPoint(IPAddress.Loopback, start));
+        using var secondHolder = new UdpClient(new IPEndPoint(IPAddress.Loopback, start + 2));
+
+        using var server = CreateServer(maxCalls: 1, rtpPortStart: start, rtpPortEnd: start + 3);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+
+        Assert.Equal(SIPResponseStatusCodesEnum.InternalServerError, response.Status);
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The rejected call did not end.");
+        Assert.Contains("no free UDP port pair", server.Calls[0].EndReason);
+        Assert.Equal(0, server.ActiveCallCount);
     }
 
     [Fact]

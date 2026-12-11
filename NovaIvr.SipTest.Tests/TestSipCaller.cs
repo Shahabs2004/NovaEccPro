@@ -114,6 +114,96 @@ internal sealed class TestSipCaller : IDisposable
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
     }
 
+    /// <summary>
+    /// The first even port of a block of free UDP ports. The block is taken from a fixed region,
+    /// not the ephemeral range: on Windows, ports inside an excluded range (Hyper-V reservations)
+    /// can be given out for port 0 but cannot be bound by name.
+    /// </summary>
+    public static int FreeRtpRange(IPAddress address, int portCount)
+    {
+        var offset = Random.Shared.Next(0, 4000) * 2;
+        for (var round = 0; round < 2; round++)
+        {
+            for (var start = 21000 + offset; start + portCount <= 44000; start += 2)
+            {
+                if (IsRangeFree(address, start, portCount))
+                {
+                    return start;
+                }
+            }
+
+            offset = 0;
+        }
+
+        throw new InvalidOperationException($"No free UDP port block of {portCount} ports for the test.");
+    }
+
+    private static bool IsRangeFree(IPAddress address, int start, int count)
+    {
+        var sockets = new List<UdpClient>();
+        try
+        {
+            for (var port = start; port < start + count; port++)
+            {
+                sockets.Add(new UdpClient(new IPEndPoint(address, port)));
+            }
+
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+        finally
+        {
+            foreach (var socket in sockets)
+            {
+                socket.Dispose();
+            }
+        }
+    }
+
+    /// <summary>True when any program holds this UDP port on the address. It binds a probe on the port and closes it.</summary>
+    public static bool IsUdpPortBound(IPAddress address, int port)
+    {
+        try
+        {
+            using var probe = new UdpClient(new IPEndPoint(address, port));
+            return false;
+        }
+        catch (SocketException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Sends RTCP packets (payload type 200) to the given port, as a phone or CUCM would.</summary>
+    public async Task SendRtcpToAsync(int port, int count = 1)
+    {
+        var packet = new byte[28];
+        packet[0] = 0x81; // version 2, report count 1
+        packet[1] = 200;  // RTCP sender report
+        packet[2] = 0;
+        packet[3] = 6;    // length in 32-bit words minus one
+        for (var i = 0; i < count; i++)
+        {
+            await _rtp.SendAsync(packet, packet.Length, new IPEndPoint(_serverMedia!.Address, port));
+            await Task.Delay(20);
+        }
+    }
+
+    /// <summary>Closes the caller's RTP socket, so the program sends to a port where nothing listens.</summary>
+    public void CloseRtpSocket()
+    {
+        try
+        {
+            _rtp.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     public async Task<SIPResponse> InviteAsync(
         bool withOffer = true,
         string direction = "a=sendrecv",
@@ -479,7 +569,14 @@ internal sealed class TestSipCaller : IDisposable
         {
         }
 
-        _rtp.Dispose();
+        try
+        {
+            _rtp.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         _cts.Dispose();
     }
 }
