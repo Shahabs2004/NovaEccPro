@@ -16,6 +16,8 @@ It listens for SIP over UDP, answers calls to an accepted number, plays a genera
 - Media mode `TestTone`: plays a tone made in code, `toneFrequency` Hz for `toneOnMilliseconds`, then silence for `toneOffMilliseconds`, repeated. No audio file is needed.
 - Media mode `Silence`: sends G.711 digital silence (0xFF for PCMU, 0xD5 for PCMA) every 20 ms, so RTP keeps flowing and the phone does not time out. This is the default.
 - Accepts RTP only from the media address that the caller put in its SDP `c=` line. The address is checked for every packet, so a re-INVITE that changes it takes effect at once. Packets from any other address are dropped, counted as `RTP ignored`, and the first one is logged as a warning.
+- Each call takes a port pair: an even RTP port and the next odd port for RTCP. The RTCP socket reads and discards RTCP packets and never replies. The SDP is unchanged (no `a=rtcp` line). The discarded packets are counted as `RTCP received`.
+- A socket reset on the RTP socket (on Windows, an ICMP port unreachable from the address we send to) does not end the receive loop. It is counted as `RTP socket resets`, and the first one per call is logged as a warning. On Windows the reset reporting is turned off on the RTP and RTCP sockets with `SIO_UDP_CONNRESET`. Any other socket error ends the receive loop and is logged as an error with the Call-ID.
 - Counts RFC 4733 key events. All packets of one press carry the same RTP timestamp, so the repeat of the end bit gives one digit, not several. With `logKeyValues` false it logs the count only; with true it logs the digit.
 - Handles an INVITE without SDP (the `200 OK` carries the offer), CANCEL, re-INVITE (hold, resume) and session refresh.
 - Every call log line carries the SIP Call-ID.
@@ -32,7 +34,7 @@ The SIP part is behind `IIvrSipEndpoint` (`SipTestServer` implements it), so lat
 | `sipPort` | `5060` | UDP port for SIP. |
 | `transport` | `udp` | Only `udp` is supported. |
 | `mediaIp` | `10.7.7.14` | The address put in the SDP, so the caller sends audio there. |
-| `rtpPortStart`, `rtpPortEnd` | `20000`, `20100` | UDP ports for RTP. One port is used per call. |
+| `rtpPortStart`, `rtpPortEnd` | `20000`, `20100` | UDP ports for RTP and RTCP. One even/odd pair is used per call: RTP on the even port, RTCP on the next odd port. |
 | `allowedPeers` | `10.7.7.0/24` | Addresses or subnets that may call. |
 | `acceptedNumbers` | `888` | Called numbers that are answered. Others get 404. |
 | `mediaMode` | `Silence` | `Silence` sends G.711 silence; `TestTone` sends the tone below. |
@@ -93,6 +95,7 @@ A loopback test with a SIPSorcery caller is not a CUCM test. Only this list prov
 5. Each key press adds one to `Total key events so far`. With `logKeyValues` true the line also shows the digit and `Digits so far`.
 6. The caller hears nothing: the default media mode is `Silence`. The call ends on hang-up: `the caller hung up`.
 7. Hold and resume: the log shows a hold re-INVITE, then a resume re-INVITE.
-8. In the call summary: `codec` and its payload type, `media mode`, `local RTP`, `remote RTP`, `RTP sent`, `RTP received`, `RTP ignored`, and `ended because` are all filled in.
+8. In the call summary: `codec` and its payload type, `media mode`, `local RTP`, `remote RTP`, `RTP sent`, `RTP received`, `RTP ignored`, `RTCP received`, `RTP socket resets`, and `ended because` are all filled in.
    `RTP received` must be greater than 0 and `RTP ignored` must be 0. With `logKeyValues` true the summary shows `digits=`.
+   `RTCP received` may be 0 when the phone sends no RTCP. A value above 0 proves the RTCP socket works. `RTP socket resets` should be 0 on Windows, because the reset reporting is turned off.
 9. A call to another number gets `404`. A call from a peer outside `allowedPeers` gets `403`.

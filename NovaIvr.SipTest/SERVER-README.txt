@@ -68,12 +68,17 @@ Then say a few words and hang up.
 5. Check the call summary
 -------------------------
 The last lines of the call give the call summary. For a good test:
-  RTP received=     must be greater than 0 (the phone sent audio to us)
-  RTP ignored=      must be 0 (all audio came from the address in the SDP)
-  digits=           must show 123*#  (with logKeyValues true)
+  RTP received=       must be greater than 0 (the phone sent audio to us)
+  RTP ignored=        must be 0 (all audio came from the address in the SDP)
+  RTCP received=      may be 0. A value above 0 proves the RTCP socket works.
+  RTP socket resets=  should be 0 on Windows.
+  digits=             must show 123*#  (with logKeyValues true)
   media mode=Silence
-  local RTP=        must be 10.7.7.14:20xxx
-  remote RTP=       must be the phone address and port, for example 10.7.7.119:16xxx
+  local RTP=          must be 10.7.7.14:20xxx (an even port)
+  remote RTP=         must be the phone address and port, for example 10.7.7.119:16xxx
+
+Each call uses an even RTP port and the next odd port for RTCP. Both ports are
+inside the RTP range 20000-20100, so the firewall rule for that range is enough.
 
   A line in the log names the media address that the phone put in its SDP:
     negotiated media address from the SDP: 10.7.7.119:16xxx (the SIP peer is 10.7.7.11).
