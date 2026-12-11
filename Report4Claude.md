@@ -72,6 +72,8 @@ After the change the whole project passes:
 Passed!  - Failed:     0, Passed:    49, Skipped:     0, Total:    49, Duration: 16 s - NovaIvr.SipTest.Tests.dll (net10.0)
 ```
 
+CI run `48790367008` on `feature/ivr-sip-test`: success (`Test NOVA IVR SIP test` 49/0/0).
+
 `dotnet build NovaSuite.slnx -c Release`: 0 errors, 18 warnings, all in `NovaCdr.Tests` and
 `NovaEccPro.Tests` (untouched projects).
 
