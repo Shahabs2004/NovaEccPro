@@ -1,27 +1,28 @@
-using NovaIvr.SipTest;
+using System.Globalization;
+using System.Reflection;
 
-internal static class Program
+namespace NovaIvr.SipTest;
+
+public static class Program
 {
-    private static async Task<int> Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
-        if (args.Length != 1)
+        if (args.Length > 1)
         {
-            Console.Error.WriteLine("Usage: NovaIvr.SipTest <settings.json>");
-            Console.Error.WriteLine("Example: NovaIvr.SipTest sip-test.local.json");
+            Console.Error.WriteLine("Usage: NovaIvr.SipTest.exe [settings.json]");
+            Console.Error.WriteLine("Without an argument the program reads appsettings.json next to the program.");
             return 2;
         }
 
+        var settingsPath = args.Length == 1
+            ? args[0]
+            : Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+
         SipTestSettings settings;
-        short[] prompt;
         try
         {
-            settings = SipTestSettings.Load(args[0]);
+            settings = SipTestSettings.Load(settingsPath);
             settings.Validate();
-            prompt = PromptAudio.Resolve(settings.PromptWav);
-            if (string.IsNullOrWhiteSpace(settings.PromptWav))
-            {
-                Console.WriteLine("No promptWav is set. A generated 1 kHz tone is played instead.");
-            }
         }
         catch (SipTestConfigurationException ex)
         {
@@ -29,23 +30,36 @@ internal static class Program
             return 1;
         }
 
-        // The log folder sits next to the settings file.
-        var logDirectory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0])) ?? ".", "logs");
+        var version = GetVersion();
+        var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
 
         SipTestServer server;
         try
         {
-            server = new SipTestServer(settings, prompt, logDirectory);
+            server = new SipTestServer(settings, logDirectory);
+        }
+        catch (SipTestConfigurationException ex)
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            return 1;
+        }
+
+        PrintStartup(version, settingsPath, settings, server.Log.FilePath);
+
+        try
+        {
             server.Start();
         }
         catch (SipTestConfigurationException ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
+            server.Log.Error(ex.Message);
+            server.Dispose();
             return 1;
         }
 
-        Console.WriteLine($"Trace file: {server.Log.FilePath}");
         Console.WriteLine("Press Ctrl+C to stop.");
+        Console.WriteLine("This program never places a call and never transfers. It waits for CUCM to call it.");
 
         using var serverToDispose = server;
         var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -60,5 +74,42 @@ internal static class Program
         await stop.Task;
         await server.StopAsync();
         return 0;
+    }
+
+    public static string GetVersion()
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plus = informational.IndexOf('+');
+            return plus < 0 ? informational : informational[..plus];
+        }
+
+        return assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    }
+
+    private static void PrintStartup(string version, string settingsPath, SipTestSettings settings, string? logFilePath)
+    {
+        Console.WriteLine($"NOVA IVR SIP test {version}");
+        Console.WriteLine($"Settings file: {Path.GetFullPath(settingsPath)}");
+        Console.WriteLine($"  listen: {settings.ListenIp}:{settings.SipPort} (UDP)");
+        if (settings.ListenIp == "0.0.0.0")
+        {
+            Console.WriteLine("  listen address 0.0.0.0 means every IPv4 address of this computer");
+        }
+
+        Console.WriteLine($"  media address in SDP: {settings.MediaIp}");
+        Console.WriteLine($"  RTP ports: {settings.RtpPortStart}-{settings.RtpPortEnd}");
+        Console.WriteLine($"  allowed peers: {string.Join(", ", settings.AllowedPeers)}");
+        Console.WriteLine($"  accepted numbers: {string.Join(", ", settings.AcceptedNumbers)} (other numbers get 404)");
+        Console.WriteLine(settings.SilenceMedia
+            ? "  media mode: Silence (G.711 silence, no tone)"
+            : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+        Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
+        Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");
+        Console.WriteLine($"  max concurrent calls: {settings.MaxConcurrentCalls}");
+        Console.WriteLine($"  log level: {settings.LogLevel}");
+        Console.WriteLine($"Log file: {logFilePath ?? "(console only)"}");
     }
 }

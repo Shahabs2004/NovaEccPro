@@ -7,14 +7,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaIvr.SipTest</RootNamespace>
     <AssemblyName>NovaIvr.SipTest</AssemblyName>
-    <Version>0.1.0</Version>
-    <Product>NOVA IVR SIP Test</Product>
+    <Version>0.2.2</Version>
+    <Product>NOVA IVR SIP test</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <CETCompat>false</CETCompat>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="SIPSorcery" Version="10.0.21" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="SERVER-README.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

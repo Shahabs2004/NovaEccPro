@@ -13,9 +13,13 @@ public sealed class SdpAudioOffer
     public bool SendOnly { get; set; }
     public bool Inactive { get; set; }
 
-    public bool HasPcmu => PayloadTypes.Contains(0) || Encoding.Any(e => e.Value.Equals("PCMU", StringComparison.OrdinalIgnoreCase));
+    public bool HasPcmu => Has("PCMU", 0);
 
-    public bool HasPcma => PayloadTypes.Contains(8) || Encoding.Any(e => e.Value.Equals("PCMA", StringComparison.OrdinalIgnoreCase));
+    public bool HasPcma => Has("PCMA", 8);
+
+    private bool Has(string name, int staticPayloadType)
+        => PayloadTypes.Contains(staticPayloadType) ||
+           Encoding.Any(e => e.Value.Equals(name, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Reads an offer and writes our own SDP. Only what a G.711 test call needs.</summary>
@@ -66,16 +70,13 @@ public static class SdpHelper
             if (line.StartsWith("c=IN IP4 ", StringComparison.Ordinal))
             {
                 var address = line[9..].Trim();
-                if (inAudio || sessionAddress.Length == 0)
+                if (inAudio)
                 {
-                    if (inAudio)
-                    {
-                        offer.ConnectionAddress = address;
-                    }
-                    else
-                    {
-                        sessionAddress = address;
-                    }
+                    offer.ConnectionAddress = address;
+                }
+                else if (sessionAddress.Length == 0)
+                {
+                    sessionAddress = address;
                 }
 
                 continue;
@@ -127,17 +128,45 @@ public static class SdpHelper
         return offer;
     }
 
-    /// <summary>Our SDP. It names the codec we send and the telephone-event payload type.</summary>
-    public static string Build(string mediaIp, int port, byte payloadType, string encodingName, byte telephoneEventPayloadType, string? direction = null)
+    /// <summary>
+    /// Our SDP. It lists the G.711 codecs we can send and the telephone-event payload type
+    /// from the offer, so the caller sends keys on the payload type that it named.
+    /// </summary>
+    public static string Build(string mediaIp, int port, IReadOnlyList<string> codecs, int telephoneEventPayloadType, string? direction = null)
     {
+        var payloadTypes = new List<int>();
+        var map = new StringBuilder();
+        foreach (var codec in codecs)
+        {
+            var payloadType = codec.Equals("PCMA", StringComparison.OrdinalIgnoreCase) ? 8 : 0;
+            if (payloadTypes.Contains(payloadType))
+            {
+                continue;
+            }
+
+            payloadTypes.Add(payloadType);
+            map.Append($"a=rtpmap:{payloadType} {(payloadType == 8 ? "PCMA" : "PCMU")}/8000\r\n");
+        }
+
+        if (payloadTypes.Count == 0)
+        {
+            payloadTypes.Add(0);
+            map.Append("a=rtpmap:0 PCMU/8000\r\n");
+        }
+
+        if (!payloadTypes.Contains(telephoneEventPayloadType))
+        {
+            payloadTypes.Add(telephoneEventPayloadType);
+        }
+
         var builder = new StringBuilder();
         builder.Append("v=0\r\n");
         builder.Append($"o=- {Random.Shared.Next(1, int.MaxValue)} 1 IN IP4 {mediaIp}\r\n");
         builder.Append("s=NOVA IVR SIP test\r\n");
         builder.Append($"c=IN IP4 {mediaIp}\r\n");
         builder.Append("t=0 0\r\n");
-        builder.Append($"m=audio {port} RTP/AVP {payloadType} {telephoneEventPayloadType}\r\n");
-        builder.Append($"a=rtpmap:{payloadType} {encodingName}/8000\r\n");
+        builder.Append($"m=audio {port} RTP/AVP {string.Join(' ', payloadTypes)}\r\n");
+        builder.Append(map);
         builder.Append($"a=rtpmap:{telephoneEventPayloadType} telephone-event/8000\r\n");
         builder.Append($"a=fmtp:{telephoneEventPayloadType} 0-16\r\n");
         builder.Append(direction ?? "a=sendrecv");

@@ -1,28 +1,28 @@
 using System.Net;
-using System.Net.Sockets;
 using SIPSorcery.SIP;
 
 namespace NovaIvr.SipTest;
 
-/// <summary>The SIP test endpoint: one UDP transport, one call at a time, no registration.</summary>
-public sealed class SipTestServer : IDisposable
+/// <summary>
+/// The SIP test endpoint: one UDP transport, several calls at the same time, no registration.
+/// This step answers calls and plays a tone. It never places a call.
+/// </summary>
+public sealed class SipTestServer : IIvrSipEndpoint
 {
     private readonly SipTestSettings _settings;
-    private readonly short[] _prompt;
-    private readonly SipTraceLogger _log;
+    private readonly SipLog _log;
     private readonly IPAddress _bindAddress;
     private readonly object _sync = new();
     private readonly List<CallRecord> _calls = new();
+    private readonly Dictionary<string, CallSession> _active = new(StringComparer.Ordinal);
 
     private SIPTransport? _transport;
-    private CallSession? _current;
     private bool _stopped;
 
-    public SipTestServer(SipTestSettings settings, short[] prompt, string? logDirectory)
+    public SipTestServer(SipTestSettings settings, string? logDirectory)
     {
         _settings = settings;
-        _prompt = prompt;
-        _log = new SipTraceLogger(logDirectory);
+        _log = new SipLog(logDirectory, settings.LogLevel);
         _bindAddress = ResolveBindAddress(settings.ListenIp);
     }
 
@@ -31,17 +31,18 @@ public sealed class SipTestServer : IDisposable
         get { lock (_sync) { return _calls.ToArray(); } }
     }
 
-    public SipTraceLogger Log => _log;
+    public int ActiveCallCount
+    {
+        get { lock (_sync) { return _active.Count; } }
+    }
+
+    public SipLog Log => _log;
 
     public IPEndPoint LocalEndPoint => new(_bindAddress, _settings.SipPort);
 
     public event Action<CallRecord>? CallCompleted;
 
-    public static IPAddress ResolveBindAddress(string text)
-    {
-        var address = IPAddress.Parse(text);
-        return address.Equals(IPAddress.Any) ? IPAddress.Any : address;
-    }
+    public static IPAddress ResolveBindAddress(string text) => IPAddress.Parse(text);
 
     public void Start()
     {
@@ -55,19 +56,20 @@ public sealed class SipTestServer : IDisposable
         catch (Exception ex)
         {
             throw new SipTestConfigurationException(
-                $"Cannot listen for SIP on {endpoint}. Check two things: that UDP port {_settings.SipPort} is free, " +
-                $"and that listenIp '{_settings.ListenIp}' is an address of this computer. " +
-                $"If another program holds the port, stop it or set another sipPort in the settings file. ({ex.Message})");
+                $"Cannot listen for SIP on {endpoint}. UDP port {_settings.SipPort} is in use by another program, or it is blocked, " +
+                $"or listenIp '{_settings.ListenIp}' is not an address of this computer. " +
+                $"Check the port with: netstat -ano | findstr :{_settings.SipPort}. " +
+                $"Then stop the other program, or set another sipPort in appsettings.json. ({ex.Message})");
         }
 
         _transport = transport;
         _transport.SIPTransportRequestReceived += OnRequestAsync;
         _transport.SIPTransportResponseReceived += OnResponseAsync;
 
-        _log.Trace($"Listening for SIP over UDP on {endpoint}.");
-        _log.Trace($"Media address in SDP: {_settings.MediaIp}. RTP ports: {_settings.RtpPortStart}-{_settings.RtpPortEnd}.");
-        _log.Trace($"Allowed peers: {string.Join(", ", _settings.AllowedPeers)}. Max call length: {_settings.MaxCallSeconds} s.");
-        _log.Trace("This program never places a call and never transfers. It waits for CUCM to call it.");
+        _log.Info(
+            $"Listening for SIP over UDP on {endpoint}. Media mode: " +
+            (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." : "TestTone.") +
+            $" Key values in the log: {_settings.LogKeyValues}.");
     }
 
     private async Task OnRequestAsync(SIPEndPoint local, SIPEndPoint remoteSipEndPoint, SIPRequest request)
@@ -77,7 +79,8 @@ public sealed class SipTestServer : IDisposable
         {
             if (!_settings.IsAllowedPeer(remote.Address))
             {
-                _log.Trace($"<- {request.Method} from {remote}: the address is not in allowedPeers. Rejected with 403.");
+                _log.Warn(
+                    $"[{request.Header.CallId}] {request.Method} from {remote.Address} is rejected: the address is not in allowedPeers. Sent 403.");
                 if (request.Method != SIPMethodsEnum.ACK && request.Method != SIPMethodsEnum.CANCEL)
                 {
                     await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.Forbidden);
@@ -86,11 +89,10 @@ public sealed class SipTestServer : IDisposable
                 return;
             }
 
-            _log.Trace($"<- {request.Method} from {remote} (call {request.Header.CallId}), caller {request.Header.From?.FromURI?.User ?? "unknown"}");
-
             switch (request.Method)
             {
                 case SIPMethodsEnum.OPTIONS:
+                    _log.Info($"[{request.Header.CallId}] <- OPTIONS from {remote.Address}. Sent 200 OK.");
                     await SendOptionsOkAsync(request);
                     break;
 
@@ -99,7 +101,7 @@ public sealed class SipTestServer : IDisposable
                     break;
 
                 case SIPMethodsEnum.ACK:
-                    _current?.OnAck(request);
+                    FindCall(request)?.OnAck(request);
                     break;
 
                 case SIPMethodsEnum.BYE:
@@ -111,14 +113,14 @@ public sealed class SipTestServer : IDisposable
                     break;
 
                 default:
-                    _log.Trace($"The method {request.Method} is not supported here. Replied 405.");
+                    _log.Warn($"[{request.Header.CallId}] the method {request.Method} is not supported here. Sent 405.");
                     await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.MethodNotAllowed);
                     break;
             }
         }
         catch (Exception ex)
         {
-            _log.Trace($"Error while handling {request.Method} from {remote}: {ex.Message}");
+            _log.Error($"[{request.Header.CallId}] error while handling {request.Method} from {remote.Address}: {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -126,7 +128,13 @@ public sealed class SipTestServer : IDisposable
     {
         if (response.Header.CSeqMethod == SIPMethodsEnum.BYE)
         {
-            _current?.OnByeResponse();
+            lock (_sync)
+            {
+                if (_active.TryGetValue(response.Header.CallId ?? "", out var session))
+                {
+                    session.OnByeResponse();
+                }
+            }
         }
 
         await Task.CompletedTask;
@@ -136,25 +144,16 @@ public sealed class SipTestServer : IDisposable
     {
         var response = SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.Ok, null);
         response.Header.Allow = "INVITE, ACK, CANCEL, BYE, OPTIONS, NOTIFY";
-        _log.Trace("-> 200 OK to OPTIONS");
         await _transport!.SendResponseAsync(response);
     }
 
     private async Task HandleInviteAsync(SIPRequest request, IPEndPoint remote)
     {
-        CallSession? session;
+        var callId = request.Header.CallId ?? "";
         CallSession? existing;
         lock (_sync)
         {
-            existing = _current != null && _current.IsSameDialog(request) ? _current : null;
-            session = existing == null && _current == null
-                ? new CallSession(_transport!, _settings, _log, _prompt, request, remote)
-                : null;
-            if (session != null)
-            {
-                session.AttachServer(this);
-                _current = session;
-            }
+            _active.TryGetValue(callId, out existing);
         }
 
         if (existing != null)
@@ -163,13 +162,37 @@ public sealed class SipTestServer : IDisposable
             return;
         }
 
-        if (session == null)
+        var called = request.Header.To?.ToURI?.User ?? "";
+        if (!_settings.IsAcceptedNumber(called))
         {
-            _log.Trace("Another call is active. This INVITE is rejected with 486 Busy Here.");
+            _log.Warn($"[{callId}] INVITE to '{called}' is rejected: the number is not in acceptedNumbers. Sent 404 Not Found.");
+            await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.NotFound);
+            return;
+        }
+
+        CallSession? session = null;
+        var overLimit = false;
+        lock (_sync)
+        {
+            if (_active.Count >= _settings.MaxConcurrentCalls)
+            {
+                overLimit = true;
+            }
+            else
+            {
+                session = new CallSession(_transport!, _settings, _log, request, remote);
+                _active[callId] = session;
+            }
+        }
+
+        if (overLimit || session == null)
+        {
+            _log.Warn($"[{callId}] INVITE is rejected: {_active.Count} calls are active and the limit is {_settings.MaxConcurrentCalls}. Sent 486 Busy Here.");
             await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.BusyHere);
             return;
         }
 
+        session.AttachServer(this);
         session.Start();
     }
 
@@ -177,19 +200,14 @@ public sealed class SipTestServer : IDisposable
     {
         await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.Ok);
 
-        CallSession? session;
-        lock (_sync)
-        {
-            session = _current != null && _current.IsSameDialog(request) ? _current : null;
-        }
-
+        var session = FindCall(request);
         if (session != null)
         {
             await session.OnCallerHangUpAsync();
         }
         else
         {
-            _log.Trace($"BYE from {remote} does not belong to the active call. Answered 200 and ignored.");
+            _log.Debug($"[{request.Header.CallId}] BYE from {remote.Address} does not belong to an active call. Sent 200 and ignored it.");
         }
     }
 
@@ -197,23 +215,26 @@ public sealed class SipTestServer : IDisposable
     {
         await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.Ok);
 
-        CallSession? session;
-        lock (_sync)
-        {
-            session = _current != null && _current.IsSameDialog(request) ? _current : null;
-        }
-
+        var session = FindCall(request);
         if (session != null)
         {
-            _log.Trace($"CANCEL from {remote}: the caller hung up before the call was answered.");
+            _log.Info($"[{request.Header.CallId}] CANCEL from {remote.Address}: the caller ended the call before it was answered.");
             await session.OnCancelAsync();
+        }
+    }
+
+    private CallSession? FindCall(SIPRequest request)
+    {
+        lock (_sync)
+        {
+            return _active.TryGetValue(request.Header.CallId ?? "", out var session) ? session : null;
         }
     }
 
     private Task SendSimpleResponseAsync(SIPRequest request, SIPResponseStatusCodesEnum code)
     {
         var response = SIPResponse.GetResponse(request, code, null);
-        _log.Trace($"-> {code} ({response.StatusCode}) {response.ReasonPhrase} to {request.Method}");
+        _log.Debug($"[{request.Header.CallId}] -> {code} ({response.StatusCode}) {response.ReasonPhrase} to {request.Method}");
         return _transport!.SendResponseAsync(response);
     }
 
@@ -222,9 +243,9 @@ public sealed class SipTestServer : IDisposable
     {
         lock (_sync)
         {
-            if (ReferenceEquals(_current, session))
+            if (_active.TryGetValue(session.CallId, out var current) && ReferenceEquals(current, session))
             {
-                _current = null;
+                _active.Remove(session.CallId);
             }
 
             _calls.Add(session.Record);
@@ -236,15 +257,15 @@ public sealed class SipTestServer : IDisposable
         }
         catch (Exception ex)
         {
-            _log.Trace($"A call-completed subscriber failed: {ex.Message}");
+            _log.Error($"[{session.CallId}] a call-completed subscriber failed: {ex.Message}");
         }
 
-        _log.Trace("Ready for the next call.");
+        _log.Info($"[{session.CallId}] ready for the next call.");
     }
 
     public async Task StopAsync()
     {
-        CallSession? session;
+        CallSession[] active;
         lock (_sync)
         {
             if (_stopped)
@@ -253,11 +274,11 @@ public sealed class SipTestServer : IDisposable
             }
 
             _stopped = true;
-            session = _current;
+            active = _active.Values.ToArray();
         }
 
-        _log.Trace("Stopping the SIP test program.");
-        if (session != null)
+        _log.Info("Stopping the SIP test program.");
+        foreach (var session in active)
         {
             await session.OnCallerHangUpAsync();
             session.Dispose();
