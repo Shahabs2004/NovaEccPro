@@ -37,4 +37,14 @@ internal sealed class FakeAudioInput : IAudioInput
         }
         return null;
     }
+
+    public int DrainPending()
+    {
+        lock (_sync)
+        {
+            var count = _q.Count;
+            _q.Clear();
+            return count;
+        }
+    }
 }

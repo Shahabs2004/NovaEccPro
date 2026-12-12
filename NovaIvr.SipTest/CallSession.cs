@@ -596,11 +596,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
         // Flush any audio that arrived before recording started (including during the instruction prompt).
         try
         {
-            while (true)
-            {
-                var queued = await this.ReadAsync(TimeSpan.Zero, _cts.Token).ConfigureAwait(false);
-                if (queued == null) break;
-            }
+            this.DrainPending();
         }
         catch
         {
@@ -666,6 +662,16 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     /// <inheritdoc/>
     public async Task<AudioPacket?> ReadAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
+        if (timeout <= TimeSpan.Zero)
+        {
+            if (_audioQueue.Reader.TryRead(out var packet))
+            {
+                return packet;
+            }
+
+            return null;
+        }
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(timeout);
         try
@@ -684,6 +690,17 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
         }
 
         return null;
+    }
+
+    public int DrainPending()
+    {
+        var count = 0;
+        while (_audioQueue.Reader.TryRead(out _))
+        {
+            count++;
+        }
+
+        return count;
     }
 
     /// <summary>Sends one prompt frame. The player encodes nothing; the codec of the call decides the bytes.</summary>

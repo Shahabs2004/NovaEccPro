@@ -327,11 +327,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
         // Flush audio that arrived before this attempt started (pre-beep).
         try
         {
-            while (true)
-            {
-                var queued = await _audio.ReadAsync(TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
-                if (queued == null) break;
-            }
+            _audio.DrainPending();
         }
         catch
         {

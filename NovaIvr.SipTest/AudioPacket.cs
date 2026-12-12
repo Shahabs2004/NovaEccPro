@@ -27,4 +27,7 @@ public interface IAudioInput
 
     /// <summary>Waits for the next audio packet, up to <paramref name="timeout"/>. Returns null on timeout.</summary>
     Task<AudioPacket?> ReadAsync(TimeSpan timeout, CancellationToken cancellationToken);
+
+    /// <summary>Removes every queued audio packet without waiting. Returns how many were removed.</summary>
+    int DrainPending();
 }
