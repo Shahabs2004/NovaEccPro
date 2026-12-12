@@ -24,6 +24,9 @@ public sealed class SipTestSettings
     public List<string> AllowedPeers { get; set; } = new() { "10.7.7.0/24" };
     public List<string> AcceptedNumbers { get; set; } = new() { "888" };
     public string MediaMode { get; set; } = "Silence";
+    public string AudioFolder { get; set; } = "Audio";
+    public string DemoPrompt { get; set; } = "greeting.wav";
+    public int MaxPromptSeconds { get; set; } = 120;
     public bool LogKeyValues { get; set; }
     public int ToneFrequency { get; set; } = 440;
     public int ToneOnMilliseconds { get; set; } = 1000;
@@ -129,10 +132,26 @@ public sealed class SipTestSettings
             }
         }
 
-        if (!SilenceMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
+        if (!SilenceMedia && !PromptMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
         {
             throw new SipTestConfigurationException(
-                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence) or TestTone (the test tone).");
+                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone) or Prompt (a WAV file).");
+        }
+
+        if (string.IsNullOrWhiteSpace(AudioFolder))
+        {
+            throw new SipTestConfigurationException(
+                "audioFolder is empty. It is the folder with the WAV prompts, for example Audio. A relative name is taken from the program folder.");
+        }
+
+        if (!PromptLibrary.IsValidFileName(DemoPrompt, out var demoReason))
+        {
+            throw new SipTestConfigurationException($"demoPrompt is not a valid prompt name: {demoReason}");
+        }
+
+        if (MaxPromptSeconds < 1)
+        {
+            throw new SipTestConfigurationException($"maxPromptSeconds {MaxPromptSeconds} must be 1 or more.");
         }
 
         if (ToneFrequency < 100 || ToneFrequency > 4000)
@@ -165,6 +184,9 @@ public sealed class SipTestSettings
 
     /// <summary>True when the call sends G.711 silence instead of the test tone.</summary>
     public bool SilenceMedia => string.Equals(MediaMode, "Silence", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the call plays the demo prompt once and then sends silence.</summary>
+    public bool PromptMedia => string.Equals(MediaMode, "Prompt", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the address is in allowedPeers. An entry is a single address or a subnet in CIDR form.</summary>
     public bool IsAllowedPeer(IPAddress address)

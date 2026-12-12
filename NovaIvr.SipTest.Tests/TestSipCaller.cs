@@ -21,6 +21,7 @@ internal sealed class TestSipCaller : IDisposable
     private readonly TaskCompletionSource<bool> _byeReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _cts = new();
     private readonly List<string> _keys = new();
+    private readonly List<RtpPacketInfo> _packets = new();
     private readonly Dictionary<int, int> _payloadTypeCounts = new();
     private readonly Dictionary<byte, int> _payloadByteCounts = new();
     private readonly object _sync = new();
@@ -58,6 +59,21 @@ internal sealed class TestSipCaller : IDisposable
     public string CallId { get; } = Guid.NewGuid().ToString("N");
 
     public int RtpPacketsReceived => Volatile.Read(ref _rtpPacketsReceived);
+
+    /// <summary>Every RTP packet the caller received, in order, with its header fields.</summary>
+    public IReadOnlyList<RtpPacketInfo> ReceivedPackets
+    {
+        get { lock (_sync) { return _packets.ToArray(); } }
+    }
+
+    /// <summary>One received RTP packet.</summary>
+    public readonly record struct RtpPacketInfo(
+        byte PayloadType,
+        ushort Sequence,
+        uint Timestamp,
+        bool Marker,
+        int PayloadLength,
+        byte FirstPayloadByte);
 
     /// <summary>The address this caller puts in its SDP and sends its RTP from.</summary>
     public IPAddress RtpAddress => _rtpAddress;
@@ -540,6 +556,15 @@ internal sealed class TestSipCaller : IDisposable
                         _payloadByteCounts[first] =
                             (_payloadByteCounts.TryGetValue(first, out var seen) ? seen : 0) + 1;
                     }
+
+                    var buffer = result.Buffer;
+                    _packets.Add(new RtpPacketInfo(
+                        (byte)receivedPayloadType,
+                        (ushort)((buffer[2] << 8) | buffer[3]),
+                        ((uint)buffer[4] << 24) | ((uint)buffer[5] << 16) | ((uint)buffer[6] << 8) | buffer[7],
+                        (buffer[1] & 0x80) != 0,
+                        buffer.Length - 12,
+                        buffer.Length > 12 ? buffer[12] : (byte)0));
                 }
             }
             catch (OperationCanceledException)

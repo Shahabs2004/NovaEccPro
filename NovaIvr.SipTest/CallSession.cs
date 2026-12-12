@@ -5,10 +5,10 @@ using SIPSorcery.SIP;
 namespace NovaIvr.SipTest;
 
 /// <summary>
-/// One inbound call. Answers, plays the test tone, counts key events, and ends on BYE,
+/// One inbound call. Answers, plays the test tone or a prompt, counts key events, and ends on BYE,
 /// on CANCEL or after the maximum call length. Each call has its own RTP socket.
 /// </summary>
-public sealed class CallSession : IDisposable
+public sealed class CallSession : IDisposable, IPromptMediaSink
 {
     private const int FrameMilliseconds = 20;
     private const int SamplesPerFrame = 160;
@@ -17,6 +17,8 @@ public sealed class CallSession : IDisposable
     private readonly SIPTransport _transport;
     private readonly SipTestSettings _settings;
     private readonly SipLog _log;
+    private readonly PromptLibrary _prompts;
+    private readonly PromptPlayer _player;
     private readonly SIPRequest _invite;
     private readonly IPEndPoint _remoteSip;
     private readonly IPAddress _bindAddress;
@@ -57,14 +59,22 @@ public sealed class CallSession : IDisposable
     private bool _finished;
     private SipTestServer? _server;
 
-    public CallSession(SIPTransport transport, SipTestSettings settings, SipLog log, SIPRequest invite, IPEndPoint remoteSip)
+    public CallSession(
+        SIPTransport transport,
+        SipTestSettings settings,
+        SipLog log,
+        PromptLibrary prompts,
+        SIPRequest invite,
+        IPEndPoint remoteSip)
     {
         _transport = transport;
         _settings = settings;
         _log = log;
+        _prompts = prompts;
         _invite = invite;
         _remoteSip = remoteSip;
         _bindAddress = SipTestServer.ResolveBindAddress(settings.ListenIp);
+        _player = new PromptPlayer(prompts, this);
     }
 
     public CallRecord Record => _record;
@@ -222,6 +232,9 @@ public sealed class CallSession : IDisposable
             _record.AddReInvite("the INVITE asked for hold or inactive");
         }
 
+        // A call that starts on hold must not play the prompt into the held call: hold it from the start.
+        _player.IsPaused = _held;
+
         var address = IPAddress.TryParse(offer.ConnectionAddress, out var parsed) ? parsed : _remoteSip.Address;
         SetRemote(new IPEndPoint(address, offer.MediaPort));
         _log.Info(
@@ -303,42 +316,136 @@ public sealed class CallSession : IDisposable
         }
 
         _ = HangUpAfterMaxSecondsAsync();
-        _log.Info(_settings.SilenceMedia
-            ? $"[{_record.CallId}] call answered. Media mode Silence: sending G.711 silence."
-            : $"[{_record.CallId}] call answered. Media mode TestTone: playing the test tone.");
+        _log.Info(_settings.PromptMedia
+            ? $"[{_record.CallId}] call answered. Media mode Prompt: playing '{_settings.DemoPrompt}' once, then G.711 silence."
+            : _settings.SilenceMedia
+                ? $"[{_record.CallId}] call answered. Media mode Silence: sending G.711 silence."
+                : $"[{_record.CallId}] call answered. Media mode TestTone: playing the test tone.");
     }
 
     private async Task MediaLoopAsync()
     {
+        if (_settings.PromptMedia)
+        {
+            try
+            {
+                await PlayDemoPromptAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The call ended during the prompt. The media loop ends below.
+            }
+            catch (Exception ex)
+            {
+                // A prompt must never end an answered call: log it and go on with silence.
+                _record.PromptOutcome = "Failed";
+                _record.PromptReason = $"{ex.GetType().Name}: {ex.Message}";
+                _log.Error(
+                    $"[{_record.CallId}] the prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
+        }
+
+        var pacer = new FramePacer(TimeSpan.FromMilliseconds(FrameMilliseconds));
         while (!_cts.IsCancellationRequested)
         {
-            if (!_held)
+            if (_held)
             {
-                if (_settings.SilenceMedia)
-                {
-                    SendSilence();
-                }
-                else
-                {
-                    SendAudio(ToneAudio.Generate(
-                        _settings.ToneFrequency,
-                        _settings.ToneOnMilliseconds,
-                        _settings.ToneOffMilliseconds,
-                        _toneOffset,
-                        SamplesPerFrame));
-                    _toneOffset += SamplesPerFrame;
-                }
+                pacer.Reset();
+            }
+            else if (_settings.SilenceMedia || _settings.PromptMedia)
+            {
+                SendSilence();
+            }
+            else
+            {
+                SendAudio(ToneAudio.Generate(
+                    _settings.ToneFrequency,
+                    _settings.ToneOnMilliseconds,
+                    _settings.ToneOffMilliseconds,
+                    _toneOffset,
+                    SamplesPerFrame));
+                _toneOffset += SamplesPerFrame;
             }
 
             try
             {
-                await Task.Delay(FrameMilliseconds, _cts.Token).ConfigureAwait(false);
+                await pacer.WaitForNextFrameAsync(_cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Plays the demo prompt once. A missing or broken file never ends the call: the reason is logged
+    /// and the call goes on with silence.
+    /// </summary>
+    private async Task PlayDemoPromptAsync()
+    {
+        var file = _settings.DemoPrompt;
+        _record.PromptFile = file;
+
+        PromptAudio audio;
+        try
+        {
+            audio = _prompts.Load(file);
+        }
+        catch (PromptAudioException ex)
+        {
+            _record.PromptOutcome = "Failed";
+            _record.PromptReason = ex.Message;
+            _log.Error(
+                $"[{_record.CallId}] prompt '{file}' cannot be played: {ex.Message} The call continues with silence.");
+            return;
+        }
+        catch (Exception ex)
+        {
+            _record.PromptOutcome = "Failed";
+            _record.PromptReason = $"{ex.GetType().Name}: {ex.Message}";
+            _log.Error(
+                $"[{_record.CallId}] prompt '{file}' cannot be played: {ex.GetType().Name}: {ex.Message} " +
+                "The call continues with silence.");
+            return;
+        }
+
+        _log.Info(
+            $"[{_record.CallId}] prompt start: '{file}', {audio.Duration.TotalSeconds:F1} s, codec {_record.Codec}, " +
+            $"{audio.Samples.Length} samples at 8 kHz mono 16-bit.");
+
+        var result = await _player.PlayAsync(file, interruptOnKey: false, _cts.Token).ConfigureAwait(false);
+
+        _record.PromptOutcome = result.Outcome.ToString();
+        _record.PromptReason = result.Reason;
+        _record.PromptFramesSent = result.FramesSent;
+        _record.PromptMaxTimingErrorMilliseconds = result.MaxTimingErrorMilliseconds;
+        _record.PromptAverageTimingErrorMilliseconds = result.AverageTimingErrorMilliseconds;
+
+        var key = result.Outcome == PromptOutcome.InterruptedByKey ? $" (key '{result.Key}')" : "";
+        _log.Info(
+            $"[{_record.CallId}] prompt end: '{file}', outcome {result.Outcome}{key}, " +
+            $"frames sent {result.FramesSent}, elapsed {result.Elapsed.TotalSeconds:F2} s, " +
+            $"max timing error {result.MaxTimingErrorMilliseconds:F1} ms." +
+            (result.Reason.Length > 0 && result.Outcome == PromptOutcome.Failed ? $" Reason: {result.Reason}" : ""));
+    }
+
+    /// <summary>The G.711 payload type of this call: 0 for PCMU, 8 for PCMA.</summary>
+    public byte PayloadType => _payloadType;
+
+    /// <summary>Sends one prompt frame. The player encodes nothing; the codec of the call decides the bytes.</summary>
+    public void SendPromptFrame(short[] samples, int offset, int count, bool marker)
+    {
+        var payload = new byte[count];
+        for (var i = 0; i < count; i++)
+        {
+            payload[i] = _payloadType == 8
+                ? ToneAudio.LinearToALaw(samples[offset + i])
+                : ToneAudio.LinearToMuLaw(samples[offset + i]);
+        }
+
+        SendPayload(payload, marker);
     }
 
     private void SendAudio(short[] samples)
@@ -362,18 +469,18 @@ public sealed class CallSession : IDisposable
         SendPayload(payload);
     }
 
-    private void SendPayload(byte[] payload)
+    private void SendPayload(byte[] payload, bool marker = false)
     {
-        _rtp?.Send(BuildRtpPacket(_payloadType, payload));
+        _rtp?.Send(BuildRtpPacket(_payloadType, payload, marker));
         Interlocked.Increment(ref _packetsSent);
         _timestamp += (uint)payload.Length;
     }
 
-    private byte[] BuildRtpPacket(byte payloadType, byte[] payload)
+    private byte[] BuildRtpPacket(byte payloadType, byte[] payload, bool marker = false)
     {
         var packet = new byte[12 + payload.Length];
         packet[0] = 0x80;
-        packet[1] = (byte)(payloadType & 0x7F);
+        packet[1] = (byte)((payloadType & 0x7F) | (marker ? 0x80 : 0x00));
         packet[2] = (byte)(_sequence >> 8);
         packet[3] = (byte)_sequence;
         packet[4] = (byte)(_timestamp >> 24);
@@ -447,6 +554,7 @@ public sealed class CallSession : IDisposable
         }
 
         _record.AddKeyDigit(digit);
+        _player.OfferKey(digit);
         _log.Info(_settings.LogKeyValues
             ? $"[{_record.CallId}] received key '{digit}'. Total key events so far: {_record.KeyEventsReceived}. Digits so far: {_record.KeyDigits}."
             : $"[{_record.CallId}] received a key event. Total key events so far: {_record.KeyEventsReceived}.");
@@ -552,6 +660,9 @@ public sealed class CallSession : IDisposable
 
                 _held = false;
             }
+
+            // A hold pauses the prompt and keeps its position. Resume plays on from there.
+            _player.IsPaused = _held;
 
             if (offer.MediaPort > 0 && IPAddress.TryParse(offer.ConnectionAddress, out var address))
             {

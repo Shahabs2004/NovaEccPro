@@ -12,6 +12,7 @@ public sealed class SipTestServer : IIvrSipEndpoint
     private readonly SipTestSettings _settings;
     private readonly SipLog _log;
     private readonly IPAddress _bindAddress;
+    private readonly PromptLibrary _prompts;
     private readonly object _sync = new();
     private readonly List<CallRecord> _calls = new();
     private readonly Dictionary<string, CallSession> _active = new(StringComparer.Ordinal);
@@ -24,6 +25,7 @@ public sealed class SipTestServer : IIvrSipEndpoint
         _settings = settings;
         _log = new SipLog(logDirectory, settings.LogLevel);
         _bindAddress = ResolveBindAddress(settings.ListenIp);
+        _prompts = new PromptLibrary(settings.AudioFolder, settings.MaxPromptSeconds);
     }
 
     public IReadOnlyList<CallRecord> Calls
@@ -37,6 +39,9 @@ public sealed class SipTestServer : IIvrSipEndpoint
     }
 
     public SipLog Log => _log;
+
+    /// <summary>The audio folder with the prompts.</summary>
+    public PromptLibrary Prompts => _prompts;
 
     public IPEndPoint LocalEndPoint => new(_bindAddress, _settings.SipPort);
 
@@ -68,8 +73,48 @@ public sealed class SipTestServer : IIvrSipEndpoint
 
         _log.Info(
             $"Listening for SIP over UDP on {endpoint}. Media mode: " +
-            (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." : "TestTone.") +
+            (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." :
+                _settings.PromptMedia ? $"Prompt (plays '{_settings.DemoPrompt}' once, then silence)." : "TestTone.") +
             $" Key values in the log: {_settings.LogKeyValues}.");
+
+        LogPromptFiles();
+    }
+
+    /// <summary>Lists the audio folder at startup: every valid prompt, and every file that cannot be used.</summary>
+    private void LogPromptFiles()
+    {
+        var files = _prompts.Scan();
+        var valid = files.Count(file => file.IsValid);
+        _log.Info(
+            $"Audio folder: {_prompts.Folder}. {valid} of {files.Count} WAV files are valid prompts. " +
+            $"Demo prompt: '{_settings.DemoPrompt}'.");
+
+        foreach (var file in files.Where(file => file.IsValid))
+        {
+            _log.Info($"  prompt '{file.Name}': {file.Duration.TotalSeconds:F1} s");
+        }
+
+        foreach (var file in files.Where(file => !file.IsValid))
+        {
+            _log.Warn($"  prompt '{file.Name}' cannot be used: {file.Reason}");
+        }
+
+        if (!_settings.PromptMedia)
+        {
+            return;
+        }
+
+        var demo = files.FirstOrDefault(file => string.Equals(file.Name, _settings.DemoPrompt, StringComparison.OrdinalIgnoreCase));
+        if (demo == null)
+        {
+            _log.Warn(
+                $"The demo prompt '{_settings.DemoPrompt}' is not in the audio folder. Calls will play silence. " +
+                "Put the file there, or run the program with --make-sample-audio to write the placeholders.");
+        }
+        else if (!demo.IsValid)
+        {
+            _log.Warn($"The demo prompt '{_settings.DemoPrompt}' cannot be used: {demo.Reason} Calls will play silence.");
+        }
     }
 
     private async Task OnRequestAsync(SIPEndPoint local, SIPEndPoint remoteSipEndPoint, SIPRequest request)
@@ -180,7 +225,7 @@ public sealed class SipTestServer : IIvrSipEndpoint
             }
             else
             {
-                session = new CallSession(_transport!, _settings, _log, request, remote);
+                session = new CallSession(_transport!, _settings, _log, _prompts, request, remote);
                 _active[callId] = session;
             }
         }
