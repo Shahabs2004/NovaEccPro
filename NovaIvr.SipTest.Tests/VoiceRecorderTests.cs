@@ -86,19 +86,28 @@ public sealed class VoiceRecorderTests : IDisposable
         // speech then end key
         audio.Enqueue(MakeSpeechPacket(1000, 1));
         var log = new SipLog(logDirectory: null, "None");
-        var keys = new KeyInput(time);
+                var keys = new KeyInput(time);
         var recorder = new VoiceRecorder(new FakeVoicePromptPlayer(), audio, null, time, log, "call3", _folder.Path, 0, keys);
         var opts = DefaultOpts(_folder.Path);
         opts.MinSeconds = 0.01;
         opts.SilenceTimeoutSeconds = 10;
-        // push key after a bit
-        var t = Task.Run(async () =>
+        opts.InitialSilenceTimeoutSeconds = 10;
+
+        var task = recorder.RecordAsync(opts, CancellationToken.None);
+        var guard = 0;
+        var pushed = false;
+        while (!task.IsCompleted && guard < 2000)
         {
-            await Task.Delay(50);
-            keys.Push('#');
-        });
-        var result = await Run(recorder, opts, time);
-        await t;
+            if (!pushed && guard == 2)
+            {
+                keys.Push('#');
+                pushed = true;
+            }
+            time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(1);
+            guard++;
+        }
+        var result = await task;
         Assert.True(result.Attempts.Count >= 1);
         Assert.Equal("EndedByKey", result.Attempts[0].EndReason);
     }

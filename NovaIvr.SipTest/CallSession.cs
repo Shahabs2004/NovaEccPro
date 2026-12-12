@@ -55,12 +55,13 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     private long _packetsReceived;
     private long _packetsIgnored;
     private long _audioPacketsDropped;
-    private readonly Channel<AudioPacket> _audioQueue = Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(500)
+    private readonly Channel<AudioPacket> _audioChannel = Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(500)
     {
         FullMode = BoundedChannelFullMode.DropWrite,
         SingleReader = false,
         SingleWriter = true,
     });
+    private readonly AudioPacketQueue _audioQueue;
     private long _socketResets;
     private bool _firstPacketLogged;
     private bool _firstIgnoredLogged;
@@ -85,8 +86,9 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
         _invite = invite;
         _remoteSip = remoteSip;
         _bindAddress = SipTestServer.ResolveBindAddress(settings.ListenIp);
-        _player = new PromptPlayer(prompts, this);
+                _player = new PromptPlayer(prompts, this);
         _keyInput = new KeyInput(TimeProvider.System);
+        _audioQueue = new AudioPacketQueue(_audioChannel);
     }
 
     public CallRecord Record => _record;
@@ -660,47 +662,14 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     }
 
     /// <inheritdoc/>
-    public async Task<AudioPacket?> ReadAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        public Task<AudioPacket?> ReadAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
-        if (timeout <= TimeSpan.Zero)
-        {
-            if (_audioQueue.Reader.TryRead(out var packet))
-            {
-                return packet;
-            }
-
-            return null;
-        }
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
-        try
-        {
-            if (await _audioQueue.Reader.WaitToReadAsync(timeoutCts.Token).ConfigureAwait(false))
-            {
-                if (_audioQueue.Reader.TryRead(out var packet))
-                {
-                    return packet;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // Timeout: no packet arrived in time.
-        }
-
-        return null;
+        return _audioQueue.ReadAsync(timeout, cancellationToken);
     }
 
     public int DrainPending()
     {
-        var count = 0;
-        while (_audioQueue.Reader.TryRead(out _))
-        {
-            count++;
-        }
-
-        return count;
+        return _audioQueue.DrainPending();
     }
 
     /// <summary>Sends one prompt frame. The player encodes nothing; the codec of the call decides the bytes.</summary>
@@ -793,7 +762,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             var audioPacket = new AudioPacket(audioPayload, audioTimestamp, audioSequence, DateTimeOffset.UtcNow, payloadType);
             if (_recordingActive)
             {
-                if (!_audioQueue.Writer.TryWrite(audioPacket))
+                if (!_audioChannel.Writer.TryWrite(audioPacket))
                 {
                     Interlocked.Increment(ref _audioPacketsDropped);
                 }

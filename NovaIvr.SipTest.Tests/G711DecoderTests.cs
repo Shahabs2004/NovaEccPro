@@ -64,4 +64,18 @@ public sealed class G711DecoderTests
     {
         Assert.InRange(ToneAudio.ALawToLinear(ToneAudio.ALawSilence), -16, 16);
     }
+
+    [Fact]
+    public void MuLawDecodeZeroIsSilence() => Assert.Equal((short)0, Math.Abs(ToneAudio.MuLawToLinear(0xFF)));
+
+
+    [Fact]
+    public void MuLawDecodeAllBytesNoCrash() { for (var i = 0; i < 256; i++) ToneAudio.MuLawToLinear((byte)i); }
+
+    [Fact]
+    public void ALawDecodeAllBytesNoCrash() { for (var i = 0; i < 256; i++) ToneAudio.ALawToLinear((byte)i); }
+
+
+    [Fact]
+    public void ALawEncodeDecodeRoundTripSmall() { var s = (short)500; var b = ToneAudio.LinearToALaw(s); Assert.True(Math.Abs(ToneAudio.ALawToLinear(b) - s) < 200); }
 }

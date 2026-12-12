@@ -333,6 +333,28 @@ public sealed class VoiceRecorder : IVoiceRecorder
         {
         }
 
+        // Drain keys pressed before this attempt started.
+        try
+        {
+            if (_keys != null)
+            {
+                while (true)
+                {
+                    try
+                    {
+                        await _keys.WaitAsync(TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
         WavFileWriter? writer = null;
         string? endReason = null;
 
@@ -440,7 +462,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
             {
                 try
                 {
-                    var key = await _keys.WaitAsync(TimeSpan.FromMilliseconds(1), cancellationToken).ConfigureAwait(false);
+                    var key = await _keys.WaitAsync(TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
                     if (key == options.EndKeyChar)
                     {
                         endReason = "EndedByKey";
