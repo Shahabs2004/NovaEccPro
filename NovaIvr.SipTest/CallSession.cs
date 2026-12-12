@@ -700,6 +700,11 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     }
 
     /// <summary>A G.711 frame of digital silence. RTP keeps flowing, so the phone does not time out.</summary>
+    public static bool SendsSilenceAfterGoodbye(string mediaMode)
+    {
+        return !string.Equals(mediaMode, "TestTone", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void SendSilence()
     {
         var payload = new byte[SamplesPerFrame];

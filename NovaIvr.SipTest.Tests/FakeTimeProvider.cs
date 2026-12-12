@@ -23,7 +23,7 @@ internal sealed class FakeTimeProvider : TimeProvider
 
     public override long GetTimestamp()
     {
-        lock (_sync) { return _ticks; }
+        lock (_sync) { return (long)(_ticks * (double)global::System.Diagnostics.Stopwatch.Frequency / TimeSpan.TicksPerSecond); }
     }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)

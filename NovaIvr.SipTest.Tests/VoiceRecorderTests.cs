@@ -246,4 +246,35 @@ public sealed class VoiceRecorderTests : IDisposable
         var result = await Run(recorder, opts, time);
         Assert.True(result.Attempts[0].FilledMilliseconds >= 0);
     }
+    [Fact]
+    public async Task LowFreeDiskFailsWithoutFile()
+    {
+        var time = new FakeTimeProvider();
+        var audio = new FakeAudioInput(time);
+        var log = new SipLog(logDirectory: null, "None");
+        var recorder = new VoiceRecorder(new FakeVoicePromptPlayer(), audio, null, time, log, "callLow", _folder.Path, 100, null, _ => 0L);
+        var opts = DefaultOpts(_folder.Path);
+        opts.MinFreeDiskMegabytes = 100;
+        var result = await Run(recorder, opts, time);
+        Assert.Equal(VoiceRecordingOutcome.Failed, result.Outcome);
+        Assert.Equal("not enough free disk space", result.FailureReason);
+        Assert.False(File.Exists(Path.Combine(_folder.Path, "callLow_attempt1.wav")));
+    }
+
+    [Fact]
+    public async Task KeysBeforeStartDoNotEnd()
+    {
+        var time = new FakeTimeProvider();
+        var audio = new FakeAudioInput(time);
+        var log = new SipLog(logDirectory: null, "None");
+        var keys = new KeyInput(time);
+        keys.Push('#');
+        var recorder = new VoiceRecorder(new FakeVoicePromptPlayer(), audio, null, time, log, "callKeys", _folder.Path, 0, keys);
+        var opts = DefaultOpts(_folder.Path);
+        opts.InitialSilenceTimeoutSeconds = 0.5;
+        opts.SilenceTimeoutSeconds = 0.5;
+        var result = await Run(recorder, opts, time);
+        Assert.True(result.Attempts.Count >= 1);
+        Assert.Equal("EndedBySilence", result.Attempts[0].EndReason);
+    }
 }
