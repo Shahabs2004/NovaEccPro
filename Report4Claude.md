@@ -1,7 +1,7 @@
 # IVR step 2: play audio prompts (WAV files) to the caller
 
 Branch: `feature/ivr-prompts`, from `main` at `da44f9e` (steps 1, 1b and 1c merged).
-Version 0.3.0.
+Version 0.3.1: 0.3.0 plus the review fixes in section 11.
 
 **This file is for the merge request only. Delete it before the merge into `main`.**
 
@@ -76,9 +76,11 @@ How I checked it:
 
 Command: `dotnet test NovaIvr.SipTest.Tests/NovaIvr.SipTest.Tests.csproj -c Release`
 
-**NovaIvr.SipTest.Tests: 97 passed, 0 failed, 0 skipped** (50 from steps 1, 1b and 1c, 47 new).
+**NovaIvr.SipTest.Tests: 101 passed, 0 failed, 0 skipped** (50 from steps 1, 1b and 1c, 51 new).
 
 New tests:
+
+Review round 1 (4): `AnUnknownChunkWithAHugeSizeIsRejectedWithAClearMessage`, `EveryTruncationAndMutationGivesAPromptOrAClearError`, `ADemoFileWithABrokenChunkDoesNotEndTheCall`, `AnInviteThatStartsOnHoldPlaysNoPromptUntilResume`. See section 11.
 
 Loader and encoding (16): `An8kMono16BitFileIsNotChanged`, `A16kStereoFileBecomes8kMonoWithTheRightDuration`, `TwoOppositeChannelsBecomeSilenceWhenMixedDown`, `An8BitFileIsConvertedTo16Bit`, `ExtraChunksAreSkipped`, `WaveFormatExtensibleWithThePcmSubFormatIsAccepted`, `ANonPcmFileIsRejected`, `A24BitFileIsRejected`, `AnEmptyDataChunkIsRejected`, `ATruncatedFileIsRejected`, `ACorruptHeaderIsRejected`, `ADataChunkLargerThanTheFileIsRejected`, `AFileLongerThanMaxPromptSecondsIsRejected`, `AnAntiAliasFilterRemovesAToneAboveTheTargetNyquist`, `KnownSampleVectorsGiveTheExpectedPcmuBytes`, `KnownSampleVectorsGiveTheExpectedPcmaBytes`.
 
@@ -99,7 +101,7 @@ Whole solution, `NOVACDR_TEST_SQL` set to LocalDB `NovaCdrTest`, nothing skipped
 | NovaEccPro.Tests | 97 | 0 | 0 | 97 |
 | NovaCdr.Tests | 201 | 0 | 0 | 201 |
 | NovaCdr.WebTests | 131 | 0 | 0 | 131 |
-| NovaIvr.SipTest.Tests | 97 | 0 | 0 | 97 |
+| NovaIvr.SipTest.Tests | 101 | 0 | 0 | 101 |
 | NovaIvr.Workflow.Tests | 46 | 0 | 0 | 46 |
 | NovaIvr.Data.Tests | 29 | 0 | 0 | 29 |
 
@@ -146,9 +148,10 @@ The real call adds one figure to the log: `prompt end ... max timing error <n> m
 
 ## 8. Package
 
-- Path: `C:\NovaPackages\NovaIvr.SipTest-0.3.0-win-x64.zip`
-- Size: 42,581,230 bytes, 207 entries.
-- SHA-256: `79B7913E5BED380E15828618E01FAFE480C066B6C45F1B73A47301D4E707CA1F`
+- Path: `C:\NovaPackages\NovaIvr.SipTest-0.3.1-win-x64.zip`
+- Size: 42,581,532 bytes, 207 entries.
+- SHA-256: `18A2FA92B109EF5949D62AB0D6BF91DEA2975B6C69C8C1D866BC44706884DE05`
+- The packaged exe prints `NOVA IVR SIP test 0.3.1`.
 - Contents: the self-contained program, `appsettings.json` (checked from inside the zip: `mediaMode Prompt`, `audioFolder Audio`, `demoPrompt greeting.wav`, `maxPromptSeconds 120`, `logKeyValues true`), `Audio\` with the four 3.0 s placeholders, an empty `logs\` entry, `SERVER-README.txt`.
 - No `.pdb` (0 entries), no log file, nothing from the user profile.
 
@@ -159,7 +162,81 @@ The real call adds one figure to the log: `prompt end ... max timing error <n> m
 - 30 simultaneous calls. The loopback tests use 1 or 2 calls.
 - The behaviour of the real phone's jitter buffer and loudness with real Persian recordings; only a generated tone was played.
 
-## 10. Checklist for the real CUCM test (NOT RUN)
+## 11. Review round 1: one bug and two small fixes
+
+### 11.1 The bug: an exception type that ended a call
+
+`WavPromptLoader.Load` walked chunks with `int` arithmetic. A chunk size near `int.MaxValue`
+(for example `0x7FFFFFF0`) made `body + size` overflow to a negative `position`, and the next
+`Encoding.ASCII.GetString` threw `ArgumentOutOfRangeException`. `PlayDemoPromptAsync` catches only
+`PromptAudioException`, so the exception reached `RunAsync`, which ended an answered call with no BYE.
+
+Fix, in three parts:
+
+1. Every chunk offset and chunk end is a `long` now (fmt, data, unknown chunks). A huge size cannot wrap.
+2. A chunk that runs past the end of the file stops the scan. The checks after the scan then report what is missing
+   (no `fmt`, no `data`) as a `PromptAudioException`. A `data` chunk that is larger than the file is still rejected
+   with its own message, as before.
+3. `PromptLibrary.Load` wraps any non-`PromptAudioException` from reading or loading into a `PromptAudioException`
+   with a clear message. `PlayDemoPromptAsync` also catches any other exception and logs it, and the media loop guards
+   the whole prompt with a `try`, so a prompt can never end a call.
+
+Tests (written first):
+
+- `AnUnknownChunkWithAHugeSizeIsRejectedWithAClearMessage`: an unknown chunk of size `0x7FFFFFF0` gives
+  `PromptAudioException`. The test uses `Assert.Throws<PromptAudioException>`, which fails on any other exception type.
+- `EveryTruncationAndMutationGivesAPromptOrAClearError`: a valid WAV is truncated at every length from 0 to the full file,
+  and 2000 copies are mutated (1 to 4 changed bytes each, fixed seed `20261212`). Every result must be a loaded prompt
+  or a `PromptAudioException`; any other exception fails the test with its type and message.
+- `ADemoFileWithABrokenChunkDoesNotEndTheCall`: a real loopback call whose demo file has the huge unknown chunk stays up,
+  sends silence, logs the error, returns `prompt outcome Failed`, and answers the caller's BYE. Before the fix this call
+  disappeared without a BYE.
+
+Failing run before the fix (3 failed, 1 passed):
+
+```
+  Failed NovaIvr.SipTest.Tests.PromptAudioTests.AnUnknownChunkWithAHugeSizeIsRejectedWithAClearMessage [9 ms]
+  Error Message:
+   Assert.Throws() Failure: Exception type was not an exact match
+Actual:   typeof(System.ArgumentOutOfRangeException)
+---- System.ArgumentOutOfRangeException : Non-negative number required. (Parameter 'byteIndex')
+  Failed NovaIvr.SipTest.Tests.PromptModeTests.ADemoFileWithABrokenChunkDoesNotEndTheCall [10 s]
+  Failed NovaIvr.SipTest.Tests.PromptModeTests.AnInviteThatStartsOnHoldPlaysNoPromptUntilResume [525 ms]
+Failed!  - Failed:     3, Passed:     1, Skipped:     0, Total:     4, Duration: 10 s
+```
+
+After the fix: `Passed! - Failed: 0, Passed: 101, Skipped: 0, Total: 101`.
+
+### 11.2 A call that starts on hold
+
+`ApplyOffer` set `_held` for `a=sendonly` or `a=inactive` but did not pause the player, so the prompt
+played into the held call. It now sets `_player.IsPaused = _held`, so the prompt starts only when a resume
+re-INVITE arrives. `AnInviteThatStartsOnHoldPlaysNoPromptUntilResume` sends `a=sendonly`, waits 500 ms and
+requires zero RTP packets, then sends `a=sendrecv` and requires the prompt with its marker bit and a
+`Completed` outcome.
+
+### 11.3 Version and package
+
+Version 0.3.1. Package and SHA-256 are in section 8.
+
+## 12. Data check
+
+`git ls-files | grep -i -E "contacts|screenshot|\.csv|\.wav"` shows no prompt file from this branch and no data I added:
+
+```
+NovaEccPro/Data/ContactsCsv.cs
+NovaEccPro/wwwroot/sample-contacts.csv
+screenshot-requests.png
+```
+
+All three come from the initial commit on `main`; `NovaIvr.SipTest` has no tracked `.wav` (the placeholders are made by
+`--make-sample-audio` in the publish folder).
+
+**One thing to note for you, not changed by this step:** `NovaEccPro/wwwroot/sample-contacts.csv` (on `main` since the
+initial commit) starts with `9121234567,Shahab Sadeghi`, which looks like a real number and name. It is outside this step
+and outside `NovaIvr.SipTest`, so I did not touch it. Tell me if you want a separate task for it.
+
+## 13. Checklist for the real CUCM test (NOT RUN)
 
 Dial 888 from extension 400.
 
