@@ -75,7 +75,8 @@ public sealed class SipTestServer : IIvrSipEndpoint
             $"Listening for SIP over UDP on {endpoint}. Media mode: " +
             (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." :
                 _settings.PromptMedia ? $"Prompt (plays '{_settings.DemoPrompt}' once, then silence)." :
-                _settings.CollectMedia ? $"Collect (collects keypad digits, then plays '{_settings.GoodbyePrompt}')." : "TestTone.") +
+                _settings.CollectMedia ? $"Collect (collects keypad digits, then plays '{_settings.GoodbyePrompt}')." :
+                _settings.RecordMedia ? $"Record (records the caller's voice, then plays '{_settings.GoodbyePrompt}')." : "TestTone.") +
             $" Key values in the log: {_settings.LogKeyValues}.");
 
         LogPromptFiles();

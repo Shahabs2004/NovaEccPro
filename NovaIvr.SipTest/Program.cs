@@ -39,10 +39,26 @@ public static class Program
             return MakeSampleAudio(settings);
         }
 
-        var version = GetVersion();
+                var version = GetVersion();
         var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
 
-        SipTestServer server;
+        // Startup check for the recordings folder.
+        try
+        {
+            var recFolder = settings.RecordingsFolder;
+            var root = Path.IsPathRooted(recFolder) ? Path.GetFullPath(recFolder) : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, recFolder));
+            Directory.CreateDirectory(root);
+            var testFile = Path.Combine(root, $".write-test-{Guid.NewGuid():N}");
+            File.WriteAllText(testFile, "ok");
+            File.Delete(testFile);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error: the recordings folder cannot be created or written: {ex.Message}");
+            return 1;
+        }
+
+        SipTestServer server;
         try
         {
             server = new SipTestServer(settings, logDirectory);
@@ -149,13 +165,15 @@ public static class Program
         Console.WriteLine($"  RTP ports: {settings.RtpPortStart}-{settings.RtpPortEnd}");
         Console.WriteLine($"  allowed peers: {string.Join(", ", settings.AllowedPeers)}");
         Console.WriteLine($"  accepted numbers: {string.Join(", ", settings.AcceptedNumbers)} (other numbers get 404)");
-        Console.WriteLine(settings.PromptMedia
+                Console.WriteLine(settings.PromptMedia
             ? $"  media mode: Prompt (plays '{settings.DemoPrompt}' once, then G.711 silence)"
             : settings.SilenceMedia
                 ? "  media mode: Silence (G.711 silence, no tone)"
                 : settings.CollectMedia
                     ? $"  media mode: Collect (collects keypad digits, then plays '{settings.GoodbyePrompt}')"
-                    : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+                    : settings.RecordMedia
+                        ? $"  media mode: Record (records the caller's voice, then plays '{settings.GoodbyePrompt}')"
+                        : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
 
         var validPrompts = promptFiles.Count(file => file.IsValid);
         Console.WriteLine($"  audio folder: {prompts.Folder}");
@@ -171,7 +189,7 @@ public static class Program
         {
             Console.WriteLine($"    {file.Name}: INVALID, {file.Reason}");
         }
-        if (settings.CollectMedia)
+                if (settings.CollectMedia)
         {
             Console.WriteLine($"  collect prompt: {settings.CollectPrompt}");
             Console.WriteLine($"  collect retry prompt: {settings.CollectRetryPrompt}");
@@ -181,6 +199,25 @@ public static class Program
             Console.WriteLine($"  collect timeouts: first {settings.CollectFirstDigitTimeoutSeconds}s, between {settings.CollectInterDigitTimeoutSeconds}s");
             Console.WriteLine($"  collect retries: {settings.CollectRetries}");
         }
+
+        if (settings.RecordMedia)
+        {
+            var recRoot = Path.IsPathRooted(settings.RecordingsFolder) ? Path.GetFullPath(settings.RecordingsFolder) : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, settings.RecordingsFolder));
+            long free = 0;
+            try { free = new DriveInfo(Path.GetPathRoot(recRoot)!).AvailableFreeSpace; } catch { }
+            Console.WriteLine($"  record prompt: {settings.RecordPrompt}");
+            Console.WriteLine($"  record retry prompt: {settings.RecordRetryPrompt}");
+            Console.WriteLine($"  goodbye prompt: {settings.GoodbyePrompt}");
+            Console.WriteLine($"  recordings folder: {recRoot}");
+            Console.WriteLine($"  free space: {free / (1024 * 1024)} MB");
+            Console.WriteLine($"  record max/min seconds: {settings.RecordMaxSeconds}/{settings.RecordMinSeconds}");
+            Console.WriteLine($"  record silence timeouts: silence {settings.RecordSilenceTimeoutSeconds}s, initial {settings.RecordInitialSilenceTimeoutSeconds}s");
+            Console.WriteLine($"  record threshold: {settings.RecordSilenceThresholdDb} dBFS");
+            Console.WriteLine($"  record end key: {(settings.RecordEndKey.Length == 0 ? "none" : settings.RecordEndKey)}");
+            Console.WriteLine($"  record retries: {settings.RecordRetries}");
+            Console.WriteLine($"  record start beep: {settings.RecordStartBeep}");
+            Console.WriteLine($"  min free disk: {settings.MinFreeDiskMegabytes} MB");
+        }
 
         Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
         Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");
