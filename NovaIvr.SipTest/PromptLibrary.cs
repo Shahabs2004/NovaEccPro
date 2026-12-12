@@ -86,8 +86,29 @@ public sealed class PromptLibrary
         return Path.Combine(Folder, fileName);
     }
 
-    /// <summary>The converted prompt. A changed file is read again; an unchanged file comes from memory.</summary>
+    /// <summary>
+    /// The converted prompt. A changed file is read again; an unchanged file comes from memory.
+    /// Any problem becomes a <see cref="PromptAudioException"/>: a prompt must never throw anything
+    /// else, because a call must never end because of an audio file.
+    /// </summary>
     public PromptAudio Load(string fileName)
+    {
+        try
+        {
+            return LoadCore(fileName);
+        }
+        catch (PromptAudioException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new PromptAudioException(
+                $"the prompt '{fileName}' cannot be read: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private PromptAudio LoadCore(string fileName)
     {
         var path = ResolvePath(fileName);
         if (!Directory.Exists(Folder))

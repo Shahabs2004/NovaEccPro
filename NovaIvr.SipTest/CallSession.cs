@@ -232,6 +232,9 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             _record.AddReInvite("the INVITE asked for hold or inactive");
         }
 
+        // A call that starts on hold must not play the prompt into the held call: hold it from the start.
+        _player.IsPaused = _held;
+
         var address = IPAddress.TryParse(offer.ConnectionAddress, out var parsed) ? parsed : _remoteSip.Address;
         SetRemote(new IPEndPoint(address, offer.MediaPort));
         _log.Info(
@@ -324,7 +327,23 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
     {
         if (_settings.PromptMedia)
         {
-            await PlayDemoPromptAsync();
+            try
+            {
+                await PlayDemoPromptAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The call ended during the prompt. The media loop ends below.
+            }
+            catch (Exception ex)
+            {
+                // A prompt must never end an answered call: log it and go on with silence.
+                _record.PromptOutcome = "Failed";
+                _record.PromptReason = $"{ex.GetType().Name}: {ex.Message}";
+                _log.Error(
+                    $"[{_record.CallId}] the prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
         }
 
         var pacer = new FramePacer(TimeSpan.FromMilliseconds(FrameMilliseconds));
@@ -380,6 +399,15 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             _record.PromptReason = ex.Message;
             _log.Error(
                 $"[{_record.CallId}] prompt '{file}' cannot be played: {ex.Message} The call continues with silence.");
+            return;
+        }
+        catch (Exception ex)
+        {
+            _record.PromptOutcome = "Failed";
+            _record.PromptReason = $"{ex.GetType().Name}: {ex.Message}";
+            _log.Error(
+                $"[{_record.CallId}] prompt '{file}' cannot be played: {ex.GetType().Name}: {ex.Message} " +
+                "The call continues with silence.");
             return;
         }
 

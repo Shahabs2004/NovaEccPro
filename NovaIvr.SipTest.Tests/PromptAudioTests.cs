@@ -173,6 +173,68 @@ public sealed class PromptAudioTests
     }
 
     [Fact]
+    public void AnUnknownChunkWithAHugeSizeIsRejectedWithAClearMessage()
+    {
+        var wav = TestWav.Build16Bit(
+            TestWav.Sine(8000, 1, 0.2, 440), 8000, 1, chunks: new[] { ("JUNK", new byte[4]) });
+        var junk = IndexOf(wav, "JUNK");
+        BitConverter.GetBytes(0x7FFFFFF0).CopyTo(wav, junk + 4);
+
+        var error = Assert.Throws<PromptAudioException>(() => WavPromptLoader.Load(wav, MaxSeconds));
+
+        Assert.False(string.IsNullOrWhiteSpace(error.Message));
+    }
+
+    [Fact]
+    public void EveryTruncationAndMutationGivesAPromptOrAClearError()
+    {
+        var valid = TestWav.Build16Bit(TestWav.Sine(8000, 1, 0.05, 440), 8000, 1);
+        var otherExceptions = new List<string>();
+
+        for (var length = 0; length <= valid.Length; length++)
+        {
+            try
+            {
+                WavPromptLoader.Load(valid[..length], MaxSeconds);
+            }
+            catch (PromptAudioException)
+            {
+            }
+            catch (Exception ex)
+            {
+                otherExceptions.Add($"truncated at {length}: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        var random = new Random(20261212);
+        for (var copy = 0; copy < 2000; copy++)
+        {
+            var mutated = (byte[])valid.Clone();
+            var changes = random.Next(1, 5);
+            for (var change = 0; change < changes; change++)
+            {
+                mutated[random.Next(mutated.Length)] = (byte)random.Next(256);
+            }
+
+            try
+            {
+                WavPromptLoader.Load(mutated, MaxSeconds);
+            }
+            catch (PromptAudioException)
+            {
+            }
+            catch (Exception ex)
+            {
+                otherExceptions.Add($"mutated copy {copy}: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        Assert.True(
+            otherExceptions.Count == 0,
+            $"{otherExceptions.Count} other exception types: " + string.Join(" | ", otherExceptions.Take(5)));
+    }
+
+    [Fact]
     public void AnAntiAliasFilterRemovesAToneAboveTheTargetNyquist()
     {
         // 7 kHz at 16 kHz aliases to 1 kHz if the decimation has no low-pass filter.

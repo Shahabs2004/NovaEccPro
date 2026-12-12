@@ -68,6 +68,29 @@ public sealed class PromptModeTests : IDisposable
         return condition();
     }
 
+    private static int IndexOf(byte[] bytes, string text)
+    {
+        for (var i = 0; i + text.Length <= bytes.Length; i++)
+        {
+            var found = true;
+            for (var j = 0; j < text.Length; j++)
+            {
+                if (bytes[i + j] != text[j])
+                {
+                    found = false;
+                    break;
+                }
+            }
+
+            if (found)
+            {
+                return i;
+            }
+        }
+
+        throw new InvalidOperationException($"'{text}' is not in the file.");
+    }
+
     private static string ReadLog(string directory)
     {
         var file = Directory.EnumerateFiles(directory, "nova-ivr-siptest-*.log").OrderBy(name => name).Last();
@@ -310,6 +333,68 @@ public sealed class PromptModeTests : IDisposable
         await caller.HangUpAsync();
         Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
         Assert.Equal("PCMA", server.Calls[0].Codec);
+    }
+
+    [Fact]
+    public async Task ADemoFileWithABrokenChunkDoesNotEndTheCall()
+    {
+        // An unknown chunk that claims more bytes than the file has. It must be refused as a prompt
+        // error, never as a crash, so the answered call goes on with silence.
+        var wav = TestWav.Build16Bit(
+            TestWav.Sine(8000, 1, 0.3, 440), 8000, 1, chunks: new[] { ("JUNK", new byte[4]) });
+        var junk = IndexOf(wav, "JUNK");
+        BitConverter.GetBytes(0x7FFFFFF0).CopyTo(wav, junk + 4);
+        _folder.WriteWave("broken-chunk.wav", wav);
+
+        var logDirectory = Path.Combine(_folder.Path, "logs");
+        using var server = CreateServer("Prompt", "broken-chunk.wav", logDirectory, logLevel: "Information");
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        Assert.True(
+            await WaitUntilAsync(() => caller.ReceivedPackets.Count >= 20),
+            "The call sent no silence, so the broken demo file ended it.");
+        Assert.All(caller.ReceivedPackets, packet => Assert.Equal(0xFF, packet.FirstPayloadByte));
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE, so the program lost the call.");
+
+        var call = server.Calls[0];
+        Assert.Equal("Failed", call.PromptOutcome);
+        Assert.Contains("broken-chunk.wav", call.PromptReason);
+        Assert.Contains("caller hung up", call.EndReason);
+        Assert.Contains("broken-chunk.wav", ReadLog(logDirectory));
+    }
+
+    [Fact]
+    public async Task AnInviteThatStartsOnHoldPlaysNoPromptUntilResume()
+    {
+        WriteGreeting(1.0);
+        using var server = CreateServer("Prompt", "greeting.wav");
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync(direction: "a=sendonly");
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(500);
+        Assert.Empty(caller.ReceivedPackets);
+
+        var resume = await caller.ReInviteAsync("a=sendrecv");
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, resume.Status);
+
+        Assert.True(
+            await WaitUntilAsync(() => caller.ReceivedPackets.Count >= 20),
+            "The prompt did not start after the resume re-INVITE.");
+        Assert.True(caller.ReceivedPackets[0].Marker, "The first frame after resume has no marker bit.");
+
+        // The whole 1 s prompt is 50 frames. Wait for it and the silence after it.
+        Assert.True(await WaitUntilAsync(() => caller.ReceivedPackets.Count >= 60), "The prompt did not finish.");
+
+        await caller.HangUpAsync();
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1), "The call did not end after BYE.");
+        Assert.InRange(server.Calls[0].PromptFramesSent, 45, 55);
     }
 
     [Fact]

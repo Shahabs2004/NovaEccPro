@@ -95,29 +95,34 @@ public static class WavPromptLoader
         var dataOffset = -1;
         var dataLength = 0;
 
-        var position = 12;
+        // Every offset is a long. A chunk size near int.MaxValue must not wrap around into a
+        // negative position: that would throw ArgumentOutOfRangeException instead of a prompt error.
+        var position = 12L;
         while (position + 8 <= bytes.Length)
         {
-            var id = Encoding.ASCII.GetString(bytes, position, 4);
-            var size = BitConverter.ToInt32(bytes, position + 4);
+            var at = (int)position;
+            var id = Encoding.ASCII.GetString(bytes, at, 4);
+            var size = BitConverter.ToInt32(bytes, at + 4);
             if (size < 0)
             {
-                throw new PromptAudioException($"the chunk '{id}' at byte {position} has a negative size, so the file is corrupt.");
+                throw new PromptAudioException($"the chunk '{id}' at byte {at} has a negative size, so the file is corrupt.");
             }
 
             var body = position + 8;
+            var end = body + size;
 
             if (id == "fmt ")
             {
-                if (size < 16 || body + size > bytes.Length)
+                if (size < 16 || end > bytes.Length)
                 {
                     throw new PromptAudioException("the fmt chunk is truncated, so the file is corrupt.");
                 }
 
-                formatTag = BitConverter.ToUInt16(bytes, body);
-                channels = BitConverter.ToUInt16(bytes, body + 2);
-                sampleRate = BitConverter.ToInt32(bytes, body + 4);
-                bitsPerSample = BitConverter.ToUInt16(bytes, body + 14);
+                var fmtBody = (int)body;
+                formatTag = BitConverter.ToUInt16(bytes, fmtBody);
+                channels = BitConverter.ToUInt16(bytes, fmtBody + 2);
+                sampleRate = BitConverter.ToInt32(bytes, fmtBody + 4);
+                bitsPerSample = BitConverter.ToUInt16(bytes, fmtBody + 14);
 
                 if (formatTag == 0xFFFE)
                 {
@@ -127,7 +132,7 @@ public static class WavPromptLoader
                         throw new PromptAudioException("the WAVE_FORMAT_EXTENSIBLE fmt chunk is too short, so the file is corrupt.");
                     }
 
-                    if (!bytes.AsSpan(body + 24, 16).SequenceEqual(PcmSubFormat))
+                    if (!bytes.AsSpan(fmtBody + 24, 16).SequenceEqual(PcmSubFormat))
                     {
                         throw new PromptAudioException(
                             "the file is WAVE_FORMAT_EXTENSIBLE but its sub-format is not PCM. Save the prompt as PCM WAV.");
@@ -140,17 +145,24 @@ public static class WavPromptLoader
             }
             else if (id == "data")
             {
-                dataOffset = body;
-                dataLength = size;
-                if (body + size > bytes.Length)
+                if (end > bytes.Length)
                 {
                     throw new PromptAudioException(
                         $"the data chunk is larger than the file: it says {size} bytes, but only {bytes.Length - body} bytes come after it. " +
                         "The file is truncated or corrupt.");
                 }
+
+                dataOffset = (int)body;
+                dataLength = size;
+            }
+            else if (end > bytes.Length)
+            {
+                // An unknown chunk that claims more bytes than the file has. The rest of the file
+                // cannot be trusted, so stop here: the checks below say what is missing.
+                break;
             }
 
-            position = body + size + (size % 2);
+            position = end + (size % 2);
         }
 
         if (!haveFormat)
