@@ -277,4 +277,35 @@ public sealed class VoiceRecorderTests : IDisposable
         Assert.True(result.Attempts.Count >= 1);
         Assert.Equal("EndedBySilence", result.Attempts[0].EndReason);
     }
+    [Fact]
+    public async Task MaxSecondsEndsRecording()
+    {
+        var time = new FakeTimeProvider();
+        var audio = new FakeAudioInput(time);
+        var log = new SipLog(logDirectory: null, "None");
+        var recorder = new VoiceRecorder(new FakeVoicePromptPlayer(), audio, null, time, log, "callMax", _folder.Path, 0);
+        var opts = DefaultOpts(_folder.Path);
+        opts.MaxSeconds = 1;
+        opts.InitialSilenceTimeoutSeconds = 10;
+        opts.SilenceTimeoutSeconds = 10;
+        opts.MinSeconds = 0.01;
+
+        var task = recorder.RecordAsync(opts, CancellationToken.None);
+        var guard = 0;
+        var pushed = 0;
+        while (!task.IsCompleted && guard < 2000)
+        {
+            if (pushed < 80)
+            {
+                audio.Enqueue(MakeSpeechPacket((uint)(1000 + pushed * 160), (ushort)(1 + pushed)));
+                pushed++;
+            }
+            time.Advance(TimeSpan.FromMilliseconds(20));
+            await Task.Delay(1);
+            guard++;
+        }
+        var result = await task;
+        Assert.True(result.Attempts.Count >= 1);
+        Assert.Equal("MaxReached", result.Attempts[0].EndReason);
+    }
 }
