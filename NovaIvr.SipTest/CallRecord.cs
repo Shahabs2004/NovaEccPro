@@ -29,6 +29,7 @@ public sealed class CallRecord
     public string CollectDigits { get; set; } = "";
     public char CollectTerminatingKey { get; set; }
     public int CollectAttemptsUsed { get; set; }
+    public int CollectIgnoredKeyCount { get; set; }
     public List<DigitAttemptResult> CollectAttemptDetails { get; set; } = new();
     public double CollectTotalElapsedSeconds { get; set; }
     public string GoodbyePromptFile { get; set; } = "";
@@ -85,6 +86,7 @@ public sealed class CallRecord
                (ReInvites.Count > 0 ? $" ({string.Join("; ", ReInvites)})" : "") + ", " +
                (CollectOutcome.Length > 0
                    ? $"collect outcome={CollectOutcome}, attempts={CollectAttemptsUsed}, digits count={CollectDigits.Length}, " +
+                     $"ignored keys={CollectIgnoredKeyCount}, " +
                      $"terminating key={(CollectTerminatingKey == '\0' ? "none" : CollectTerminatingKey.ToString())}" +
                      (LogKeyValues ? $", digits={(CollectDigits.Length > 0 ? CollectDigits : "(none)")}" : "") + ", "
                    : "") +

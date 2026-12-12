@@ -66,31 +66,45 @@ public sealed class KeyInput : IKeyInput
         }
 
         using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
-        var delay = Task.Delay(timeout, _timeProvider, cancellationToken);
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var delay = Task.Delay(timeout, _timeProvider, delayCts.Token);
 
         var finished = await Task.WhenAny(completion.Task, delay).ConfigureAwait(false);
-        if (finished == delay)
+
+        lock (_sync)
         {
-            lock (_sync)
+            // 1. A key won the race: return it and cancel the delay timer.
+            if (completion.Task.IsCompletedSuccessfully)
             {
                 if (_waiter == completion)
                 {
                     _waiter = null;
                 }
+
+                delayCts.Cancel();
+                return completion.Task.Result;
             }
 
-            throw new TimeoutException("no key arrived within the timeout");
-        }
+            // 2. No key, but the caller cancelled: report cancellation, not a timeout.
+            if (cancellationToken.IsCancellationRequested)
+            {
+                if (_waiter == completion)
+                {
+                    _waiter = null;
+                }
 
-        lock (_sync)
-        {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            // 3. A real timeout.
             if (_waiter == completion)
             {
                 _waiter = null;
             }
-        }
 
-        return await completion.Task.ConfigureAwait(false);
+            delayCts.Cancel();
+            throw new TimeoutException("no key arrived within the timeout");
+        }
     }
 
     public void Clear()

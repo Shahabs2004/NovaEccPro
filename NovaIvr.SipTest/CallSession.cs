@@ -58,6 +58,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
     private bool _firstResetLogged;
     private bool _firstRtcpErrorLogged;
     private bool _finished;
+    private Task? _mediaLoopTask;
     private SipTestServer? _server;
 
     public CallSession(
@@ -141,7 +142,8 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             }
 
             StartMedia();
-            await MediaLoopAsync();
+            _mediaLoopTask = MediaLoopAsync();
+            await _mediaLoopTask;
         }
         catch (SipTestConfigurationException ex)
         {
@@ -499,6 +501,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         _record.CollectDigits = result.Digits;
         _record.CollectTerminatingKey = result.TerminatingKey;
         _record.CollectAttemptsUsed = result.AttemptsUsed;
+        _record.CollectIgnoredKeyCount = result.IgnoredKeyCount;
         _record.CollectAttemptDetails = result.Attempts;
         _record.CollectTotalElapsedSeconds = result.TotalElapsed.TotalSeconds;
 
@@ -831,6 +834,18 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         }
         catch (ObjectDisposedException)
         {
+        }
+
+        // Give the media loop a short window to store the collection result before the summary is logged.
+        if (_mediaLoopTask != null)
+        {
+            try
+            {
+                await Task.WhenAny(_mediaLoopTask, Task.Delay(500)).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
         }
 
         Finish(reason);

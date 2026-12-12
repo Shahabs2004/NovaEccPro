@@ -173,7 +173,7 @@ public sealed class DigitCollectorTests
             // first attempt: no keys -> need to advance fake time past firstDigitTimeout (10s)
             // We'll run collection in a task and advance time.
             var collectTask = collector.CollectAsync(Opts(), CancellationToken.None);
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.Success, result.Outcome);
             Assert.Equal("9", result.Digits);
@@ -190,7 +190,7 @@ public sealed class DigitCollectorTests
             player.OnPlay = (file, intr, k) => new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
 
             var collectTask = collector.CollectAsync(Opts(o => o.Retries = 2), CancellationToken.None);
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.RetryLimitReached, result.Outcome);
             Assert.Equal("NoInput", result.LastFailureReason);
@@ -211,7 +211,7 @@ public sealed class DigitCollectorTests
             };
 
             var collectTask = collector.CollectAsync(Opts(o => { o.EndKey = '\0'; o.MinDigits = 1; }), CancellationToken.None);
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.Success, result.Outcome);
             Assert.Equal("12", result.Digits);
@@ -227,7 +227,7 @@ public sealed class DigitCollectorTests
             player.OnPlay = (file, intr, k) => { k.Push('1'); return new PromptPlaybackResult { Outcome = PromptOutcome.Completed }; };
 
             var collectTask = collector.CollectAsync(Opts(), CancellationToken.None);
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.RetryLimitReached, result.Outcome);
             Assert.Equal("Timeout", result.LastFailureReason);
@@ -373,7 +373,7 @@ public sealed class DigitCollectorTests
             using var cts = new CancellationTokenSource();
             var collectTask = collector.CollectAsync(Opts(), cts.Token);
             cts.Cancel();
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.CallEnded, result.Outcome);
         }
@@ -395,7 +395,7 @@ public sealed class DigitCollectorTests
 
             player.IsPaused = false;
             // now it should time out on first digit (10s) -> advance
-                        while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+                        while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
 
             Assert.Equal(DigitCollectorOutcome.RetryLimitReached, result.Outcome);
@@ -416,7 +416,7 @@ public sealed class DigitCollectorTests
             Assert.False(collectTask.IsCompleted);
 
             player.IsPaused = false;
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.RetryLimitReached, result.Outcome);
         }
@@ -456,7 +456,7 @@ public sealed class DigitCollectorTests
 
             // first attempt: prompt fails (skipped), then waits -> timeout (no keys). advance time.
             var collectTask = collector.CollectAsync(Opts(), CancellationToken.None);
-            while (!collectTask.IsCompleted) time.Advance(TimeSpan.FromSeconds(1));
+            while (!collectTask.IsCompleted) { time.Advance(TimeSpan.FromSeconds(1)); await Task.Delay(1); }
             var result = await collectTask;
             Assert.True(result.Outcome == DigitCollectorOutcome.RetryLimitReached || result.Outcome == DigitCollectorOutcome.Success);
         }
@@ -472,6 +472,183 @@ public sealed class DigitCollectorTests
             var result = await collector.CollectAsync(Opts(), CancellationToken.None);
             Assert.Equal(DigitCollectorOutcome.Success, result.Outcome);
             Assert.Equal("1", result.Digits);
+        }
+    }
+
+    [Fact]
+    public async Task HangUpDuringFirstDigitWaitOfLastAttemptReturnsCallEnded()
+    {
+        var (collector, player, keys, time, folder) = Create();
+        using (folder)
+        {
+            var codeCount = 0;
+            player.OnPlay = (file, intr, k) =>
+            {
+                if (file == "code.wav")
+                {
+                    codeCount++;
+                    if (codeCount <= 2)
+                    {
+                        k.Push('#'); // invalid attempt, no wait
+                    }
+                }
+                return new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
+            };
+
+            using var cts = new CancellationTokenSource();
+            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 2), cts.Token);
+
+            // Let the first two invalid attempts and their retry prompts finish.
+            time.Advance(TimeSpan.Zero);
+
+            // Attempt 3 is now waiting for the first digit: hang up.
+            cts.Cancel();
+            while (!collectTask.IsCompleted)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+            }
+
+            var result = await collectTask;
+            Assert.Equal(DigitCollectorOutcome.CallEnded, result.Outcome);
+            Assert.Equal(3, result.AttemptsUsed);
+            Assert.Equal("CallEnded", result.Attempts.Last().Outcome);
+            Assert.DoesNotContain(result.Attempts, a => a.Attempt == 3 && a.Outcome == "NoInput");
+        }
+    }
+
+    [Fact]
+    public async Task HangUpDuringInterDigitWaitOfEarlierAttemptReturnsCallEnded()
+    {
+        var (collector, player, keys, time, folder) = Create();
+        using (folder)
+        {
+            player.OnPlay = (file, intr, k) =>
+            {
+                k.Push('1'); // one digit, then inter-digit wait
+                return new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
+            };
+
+            using var cts = new CancellationTokenSource();
+            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 2), cts.Token);
+
+            // Make sure the first digit was consumed and we are in the inter-digit wait.
+            time.Advance(TimeSpan.FromSeconds(1));
+
+            cts.Cancel();
+            while (!collectTask.IsCompleted)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+            }
+
+            var result = await collectTask;
+            Assert.Equal(DigitCollectorOutcome.CallEnded, result.Outcome);
+            Assert.Equal(1, result.AttemptsUsed);
+            Assert.Equal("CallEnded", result.Attempts[0].Outcome);
+        }
+    }
+
+    [Fact]
+    public async Task HoldDuringWaitDoesNotTimeOutUntilAfterResume()
+    {
+        var (collector, player, keys, time, folder) = Create();
+        using (folder)
+        {
+            player.OnPlay = (file, intr, k) => new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
+
+            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 0), CancellationToken.None);
+
+            // 2 s of the 10 s first-digit wait elapse, then hold for 30 s.
+            time.Advance(TimeSpan.FromSeconds(2));
+            player.IsPaused = true;
+            for (var i = 0; i < 300; i++)
+            {
+                time.Advance(TimeSpan.FromMilliseconds(100));
+                await Task.Delay(1);
+            }
+            Assert.False(collectTask.IsCompleted);
+
+            player.IsPaused = false;
+            await Task.Delay(50);
+            while (!collectTask.IsCompleted)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(1);
+            }
+
+            var result = await collectTask;
+            Assert.Equal(DigitCollectorOutcome.RetryLimitReached, result.Outcome);
+            Assert.Equal("NoInput", result.LastFailureReason);
+        }
+    }
+
+    [Fact]
+    public async Task KeyAcceptedAfterResumeFromHold()
+    {
+        var (collector, player, keys, time, folder) = Create();
+        using (folder)
+        {
+            player.OnPlay = (file, intr, k) => new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
+
+            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 0), CancellationToken.None);
+
+            time.Advance(TimeSpan.FromSeconds(2));
+            player.IsPaused = true;
+            for (var i = 0; i < 300; i++)
+            {
+                time.Advance(TimeSpan.FromMilliseconds(100));
+                await Task.Delay(1);
+            }
+            Assert.False(collectTask.IsCompleted);
+
+            // Keys pressed while held are queued and picked up after resume.
+            keys.Push('7');
+            keys.Push('#');
+            player.IsPaused = false;
+            await Task.Delay(50);
+
+            while (!collectTask.IsCompleted)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(1);
+            }
+
+            var result = await collectTask;
+            Assert.Equal(DigitCollectorOutcome.Success, result.Outcome);
+            Assert.Equal("7", result.Digits);
+        }
+    }
+
+    [Fact]
+    public async Task IgnoredKeysDoNotRestartFirstDigitTimer()
+    {
+        var (collector, player, keys, time, folder) = Create();
+        using (folder)
+        {
+            player.OnPlay = (file, intr, k) => new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
+
+            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 0), CancellationToken.None);
+
+            time.Advance(TimeSpan.FromSeconds(3));
+            keys.Push('*');
+            await Task.Delay(10);
+            time.Advance(TimeSpan.FromSeconds(3));
+            keys.Push('*');
+            await Task.Delay(10);
+            time.Advance(TimeSpan.FromSeconds(3));
+            keys.Push('*');
+            await Task.Delay(10);
+
+            Assert.False(collectTask.IsCompleted);
+
+            while (!collectTask.IsCompleted)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+            }
+
+            var result = await collectTask;
+            Assert.Equal(DigitCollectorOutcome.RetryLimitReached, result.Outcome);
+            Assert.Equal("NoInput", result.LastFailureReason);
+            Assert.Equal(3, result.IgnoredKeyCount);
         }
     }
 }

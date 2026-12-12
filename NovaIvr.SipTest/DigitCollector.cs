@@ -69,6 +69,7 @@ public sealed class DigitCollectorResult
     public string LastFailureReason { get; set; } = "";
     public string? FailureReason { get; set; }
     public int AttemptsUsed { get; set; }
+    public int IgnoredKeyCount { get; set; }
     public List<DigitAttemptResult> Attempts { get; set; } = new();
     public TimeSpan TotalElapsed { get; set; }
 }
@@ -92,6 +93,8 @@ public sealed class DigitCollector : IDigitCollector
     private readonly SipLog _log;
     private readonly string _callId;
     private readonly bool _logKeyValues;
+    private DateTimeOffset _waitDeadline;
+    private int _ignoredKeysTotal;
 
     public DigitCollector(
         IPromptPlayer player,
@@ -115,6 +118,7 @@ public sealed class DigitCollector : IDigitCollector
     {
         var totalStart = _time.GetUtcNow();
         var result = new DigitCollectorResult();
+        _ignoredKeysTotal = 0;
         var attemptsTotal = Math.Clamp(options.Retries, 0, 10) + 1;
 
         _log.Info(
@@ -179,6 +183,8 @@ public sealed class DigitCollector : IDigitCollector
             var invalid = false;
             var callEnded = false;
             char terminatingKey = '\0';
+            // Deadline for the current wait. Ignored keys do not move it.
+            _waitDeadline = _time.GetUtcNow() + TimeSpan.FromSeconds(options.FirstDigitTimeoutSeconds);
 
             // If a key interrupted the prompt, consume it now (it is in the key input).
             while (true)
@@ -192,10 +198,7 @@ public sealed class DigitCollector : IDigitCollector
                 char key;
                 try
                 {
-                    var timeout = haveAnyDigit
-                        ? TimeSpan.FromSeconds(options.InterDigitTimeoutSeconds)
-                        : TimeSpan.FromSeconds(options.FirstDigitTimeoutSeconds);
-                    key = await WaitForKeyAsync(timeout, cancellationToken, _player);
+                    key = await WaitForKeyAsync(cancellationToken, _player);
                 }
                 catch (TimeoutException)
                 {
@@ -234,7 +237,9 @@ public sealed class DigitCollector : IDigitCollector
 
                 if (!options.AllowedDigits.Contains(key))
                 {
-                    _log.Info($"[{_callId}] key ignored (not in allowedDigits). Total ignored keys so far: counted.");
+                    _ignoredKeysTotal++;
+                    result.IgnoredKeyCount = _ignoredKeysTotal;
+                    _log.Info($"[{_callId}] key ignored (not in allowedDigits). Total ignored keys so far: {_ignoredKeysTotal}.");
                     continue;
                 }
 
@@ -248,6 +253,8 @@ public sealed class DigitCollector : IDigitCollector
 
                 digits.Append(key);
                 haveAnyDigit = true;
+                // Reset the deadline only for an accepted digit.
+                _waitDeadline = _time.GetUtcNow() + TimeSpan.FromSeconds(options.InterDigitTimeoutSeconds);
 
                 if (!options.HasEndKey && digits.Length >= options.MaxDigits)
                 {
@@ -387,34 +394,42 @@ public sealed class DigitCollector : IDigitCollector
         return result;
     }
 
-    private async Task<char> WaitForKeyAsync(TimeSpan timeout, CancellationToken cancellationToken, IPromptPlayer player)
+    private async Task<char> WaitForKeyAsync(CancellationToken cancellationToken, IPromptPlayer player)
     {
-        if (player.IsPaused)
+        while (true)
         {
-            // Paused: wait for resume without consuming the timeout.
-            while (player.IsPaused && !cancellationToken.IsCancellationRequested)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(50), _time, cancellationToken).ConfigureAwait(false);
-            }
-
             if (cancellationToken.IsCancellationRequested)
             {
-                throw new OperationCanceledException();
+                throw new OperationCanceledException(cancellationToken);
             }
-        }
 
-        if (cancellationToken.IsCancellationRequested)
-        {
-            throw new OperationCanceledException();
-        }
+            if (player.IsPaused)
+            {
+                // Paused: wait in short slices and extend the deadline, so the timer does not run.
+                var pauseStart = _time.GetUtcNow();
+                await Task.Delay(TimeSpan.FromMilliseconds(50), _time, cancellationToken).ConfigureAwait(false);
+                _waitDeadline += _time.GetUtcNow() - pauseStart;
+                continue;
+            }
 
-        try
-        {
-            return await _keys.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            throw;
+            var remaining = _waitDeadline - _time.GetUtcNow();
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new TimeoutException("no key arrived within the timeout");
+            }
+
+            var slice = remaining < TimeSpan.FromMilliseconds(50)
+                ? remaining
+                : TimeSpan.FromMilliseconds(50);
+
+            try
+            {
+                return await _keys.WaitAsync(slice, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Slice expired: loop and recompute the remaining time.
+            }
         }
     }
 }

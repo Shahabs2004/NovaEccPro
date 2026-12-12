@@ -94,3 +94,49 @@ e) Press # alone: Invalid, then retry.
 f) Hang up during the beeps and during the wait: the call ends cleanly (BYE or CANCEL logged, no error).
 
 State which log line proves each point.
+## Review fixes (0.4.1)
+
+### 1. KeyInput.WaitAsync cancellation and same-tick race
+
+Failing runs before the fix:
+- `KeyInputRaceTests.KeyPushedInSameTickAsTimeoutIsNeverLost`: `expected a timeout` (the key was consumed by the timeout branch).
+- `DigitCollectorTests.HangUpDuringFirstDigitWaitOfLastAttemptReturnsCallEnded`: expected `AttemptsUsed` 3, actual 0.
+- `DigitCollectorTests.HangUpDuringInterDigitWaitOfEarlierAttemptReturnsCallEnded`: expected 1, actual 0.
+
+Fix: after `Task.WhenAny`, inside the lock, return the key if `completion.Task` succeeded; else throw `OperationCanceledException` if the token is cancelled; else clear the waiter and throw `TimeoutException`. The delay is cancelled with a linked token when the key wins. `DigitCollector` now sets `AttemptsUsed` to the started attempt on cancellation.
+
+### 2. Hold pauses the timer during a wait
+
+New tests: `HoldDuringWaitDoesNotTimeOutUntilAfterResume`, `KeyAcceptedAfterResumeFromHold`. `WaitForKeyAsync` now waits in 50 ms slices of the injected `TimeProvider` and does not count a slice while `player.IsPaused`; the deadline is extended by the paused time, with no catch-up.
+
+### 3. Summary shows the collection result on hang-up during collection
+
+New test: `CollectModeTests.HangUpDuringCollectWaitShowsCallEndedInSummary`. `HangUpAsync` now waits up to 500 ms for the media loop to finish before `Finish`, so `RunCollectionAsync` stores the `CallEnded` result before the summary is logged.
+
+### 4. Ignored keys are counted and do not restart the timer
+
+Failing run before the fix: `DigitCollectorTests.IgnoredKeysDoNotRestartFirstDigitTimer` did not compile (`DigitCollectorResult` had no `IgnoredKeyCount`). After adding the member, the count was 1 instead of 3 because ignored keys reset the timer.
+
+Fix: added `IgnoredKeyCount` to `DigitCollectorResult` and `CollectIgnoredKeyCount` to `CallRecord` and the summary. The wait deadline is reset only for an accepted digit; ignored and overflowed keys leave it unchanged. The log line now prints the running count.
+
+### Package 0.4.1
+
+- Path: `C:\NovaPackages\NovaIvr.SipTest-0.4.1-win-x64.zip`
+- Size: 42,591,418 bytes
+- SHA-256: `7CBE23E7493E971CDB80D139EBFD3809CAF5CB4AD7217FF8C58E362E687B38C0`
+- Packaged exe prints `NOVA IVR SIP test 0.4.1`.
+
+### Tests after the fixes
+
+NovaIvr.SipTest.Tests: 130 passed, 0 failed, 0 skipped.
+
+Full solution with `NOVACDR_TEST_SQL` set:
+
+| Project | Passed | Failed | Skipped | Total |
+|---|---|---|---|---|
+| NovaEccPro.Tests | 97 | 0 | 0 | 97 |
+| NovaCdr.Tests | 201 | 0 | 0 | 201 |
+| NovaCdr.WebTests | 131 | 0 | 0 | 131 |
+| NovaIvr.SipTest.Tests | 130 | 0 | 0 | 130 |
+| NovaIvr.Workflow.Tests | 46 | 0 | 0 | 46 |
+| NovaIvr.Data.Tests | 29 | 0 | 0 | 29 |

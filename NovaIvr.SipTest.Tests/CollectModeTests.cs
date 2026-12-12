@@ -119,4 +119,25 @@ public sealed class CollectModeTests : IDisposable
         var call = server.Calls[0];
         Assert.Contains("caller hung up", call.EndReason);
     }
+
+    [Fact]
+    public async Task HangUpDuringCollectWaitShowsCallEndedInSummary()
+    {
+        SampleAudio.EnsureFiles(_folder.Path);
+
+        using var server = CreateServer();
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        // Let code.wav finish, then hang up during the first-digit wait.
+        await Task.Delay(3500);
+        await caller.HangUpAsync();
+
+        Assert.True(await WaitUntilAsync(() => server.Calls.Count == 1));
+        var call = server.Calls[0];
+        Assert.Equal("CallEnded", call.CollectOutcome);
+        Assert.Equal(1, call.CollectAttemptsUsed);
+    }
 }
