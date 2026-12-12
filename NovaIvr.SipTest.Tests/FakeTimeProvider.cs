@@ -7,16 +7,23 @@ internal sealed class FakeTimeProvider : TimeProvider
 {
     private readonly object _sync = new();
     private DateTimeOffset _now;
+    private long _ticks;
     private readonly List<FakeTimer> _timers = new();
 
     public FakeTimeProvider(DateTimeOffset? start = null)
     {
         _now = start ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        _ticks = _now.Ticks;
     }
 
     public override DateTimeOffset GetUtcNow()
     {
         lock (_sync) { return _now; }
+    }
+
+    public override long GetTimestamp()
+    {
+        lock (_sync) { return (long)(_ticks * (double)global::System.Diagnostics.Stopwatch.Frequency / TimeSpan.TicksPerSecond); }
     }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
@@ -38,6 +45,7 @@ internal sealed class FakeTimeProvider : TimeProvider
         lock (_sync)
         {
             var target = _now + by;
+            var startTicks = _ticks;
             while (true)
             {
                 FakeTimer? next = null;
@@ -65,6 +73,7 @@ internal sealed class FakeTimeProvider : TimeProvider
             }
 
             _now = target;
+            _ticks = target.Ticks;
         }
 
         foreach (var cb in callbacks) cb();

@@ -33,6 +33,18 @@ public sealed class SipTestSettings
     public int CollectFirstDigitTimeoutSeconds { get; set; } = 10;
     public int CollectInterDigitTimeoutSeconds { get; set; } = 5;
     public int CollectRetries { get; set; } = 2;
+    public string RecordPrompt { get; set; } = "problem.wav";
+    public string RecordRetryPrompt { get; set; } = "problem.wav";
+    public string RecordingsFolder { get; set; } = "Recordings";
+    public int RecordMaxSeconds { get; set; } = 60;
+    public double RecordMinSeconds { get; set; } = 1.0;
+    public double RecordSilenceTimeoutSeconds { get; set; } = 3;
+    public double RecordInitialSilenceTimeoutSeconds { get; set; } = 6;
+    public double RecordSilenceThresholdDb { get; set; } = -45;
+    public string RecordEndKey { get; set; } = "#";
+    public int RecordRetries { get; set; } = 2;
+    public bool RecordStartBeep { get; set; } = true;
+    public int MinFreeDiskMegabytes { get; set; } = 200;
     public string AudioFolder { get; set; } = "Audio";
     public string DemoPrompt { get; set; } = "greeting.wav";
     public int MaxPromptSeconds { get; set; } = 120;
@@ -141,10 +153,10 @@ public sealed class SipTestSettings
             }
         }
 
-        if (!SilenceMedia && !PromptMedia && !CollectMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
+        if (!SilenceMedia && !PromptMedia && !CollectMedia && !RecordMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
         {
             throw new SipTestConfigurationException(
-                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone), Prompt (a WAV file) or Collect (collect keypad digits).");
+                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone), Prompt (a WAV file), Collect (collect keypad digits) or Record (record the caller's voice).");
         }
 
         if (string.IsNullOrWhiteSpace(AudioFolder))
@@ -203,6 +215,62 @@ public sealed class SipTestSettings
             throw new SipTestConfigurationException($"collectRetries {CollectRetries} must be between 0 and 10.");
         }
 
+        // Record settings validation.
+        if (!PromptLibrary.IsValidFileName(RecordPrompt, out var recordPromptReason))
+        {
+            throw new SipTestConfigurationException($"recordPrompt is not a valid prompt name: {recordPromptReason}");
+        }
+
+        if (!PromptLibrary.IsValidFileName(RecordRetryPrompt, out var recordRetryReason))
+        {
+            throw new SipTestConfigurationException($"recordRetryPrompt is not a valid prompt name: {recordRetryReason}");
+        }
+
+        if (string.IsNullOrWhiteSpace(RecordingsFolder))
+        {
+            throw new SipTestConfigurationException("recordingsFolder is empty. It is the folder for the recordings, for example Recordings.");
+        }
+
+        if (RecordMaxSeconds < 1 || RecordMaxSeconds > 600)
+        {
+            throw new SipTestConfigurationException($"recordMaxSeconds {RecordMaxSeconds} must be between 1 and 600.");
+        }
+
+        if (RecordMinSeconds <= 0 || RecordMinSeconds >= RecordMaxSeconds)
+        {
+            throw new SipTestConfigurationException($"recordMinSeconds {RecordMinSeconds} must be above 0 and below recordMaxSeconds ({RecordMaxSeconds}).");
+        }
+
+        if (RecordSilenceTimeoutSeconds <= 0)
+        {
+            throw new SipTestConfigurationException($"recordSilenceTimeoutSeconds {RecordSilenceTimeoutSeconds} must be above 0.");
+        }
+
+        if (RecordInitialSilenceTimeoutSeconds <= 0)
+        {
+            throw new SipTestConfigurationException($"recordInitialSilenceTimeoutSeconds {RecordInitialSilenceTimeoutSeconds} must be above 0.");
+        }
+
+        if (RecordSilenceThresholdDb < -90 || RecordSilenceThresholdDb > -10)
+        {
+            throw new SipTestConfigurationException($"recordSilenceThresholdDb {RecordSilenceThresholdDb} must be between -90 and -10.");
+        }
+
+        if (RecordEndKey is not ("" or "#" or "*"))
+        {
+            throw new SipTestConfigurationException($"recordEndKey '{RecordEndKey}' is not valid. Use '#', '*' or an empty string for no end key.");
+        }
+
+        if (RecordRetries < 0 || RecordRetries > 10)
+        {
+            throw new SipTestConfigurationException($"recordRetries {RecordRetries} must be between 0 and 10.");
+        }
+
+        if (MinFreeDiskMegabytes < 0)
+        {
+            throw new SipTestConfigurationException($"minFreeDiskMegabytes {MinFreeDiskMegabytes} must be 0 or more.");
+        }
+
         if (MaxPromptSeconds < 1)
         {
             throw new SipTestConfigurationException($"maxPromptSeconds {MaxPromptSeconds} must be 1 or more.");
@@ -244,6 +312,9 @@ public sealed class SipTestSettings
 
     /// <summary>True when the call collects keypad digits.</summary>
     public bool CollectMedia => string.Equals(MediaMode, "Collect", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the call records the caller's voice.</summary>
+    public bool RecordMedia => string.Equals(MediaMode, "Record", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the address is in allowedPeers. An entry is a single address or a subnet in CIDR form.</summary>
     public bool IsAllowedPeer(IPAddress address)

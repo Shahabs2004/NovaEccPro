@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaIvr.SipTest</RootNamespace>
     <AssemblyName>NovaIvr.SipTest</AssemblyName>
-    <Version>0.4.1</Version>
+    <Version>0.5.4</Version>
     <Product>NOVA IVR SIP test</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <CETCompat>false</CETCompat>

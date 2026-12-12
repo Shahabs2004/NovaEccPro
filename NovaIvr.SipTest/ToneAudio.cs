@@ -107,4 +107,33 @@ public static class ToneAudio
         var code = (segment << 4) | ((value >> (segment + 1)) & 0xF);
         return (byte)(code ^ mask);
     }
+
+    /// <summary>G.711 mu-law decoding to 16-bit linear (Sun reference algorithm).</summary>
+    public static short MuLawToLinear(byte ulaw)
+    {
+        ulaw = (byte)~ulaw;
+        var t = ((ulaw & 0x0F) << 3) + 0x84;
+        t <<= (ulaw & 0x70) >> 4;
+        var sample = t - 0x84;
+        return (ulaw & 0x80) != 0 ? (short)sample : (short)-sample;
+    }
+
+    /// <summary>G.711 A-law decoding to 16-bit linear (Sun reference algorithm).</summary>
+    public static short ALawToLinear(byte alaw)
+    {
+        alaw ^= 0x55;
+        var t = (alaw & 0x0F) << 4;
+        var segment = (alaw & 0x70) >> 4;
+        if (segment != 0)
+        {
+            t += 0x100;
+            t <<= segment - 1;
+        }
+        else
+        {
+            t += 0x08;
+        }
+
+        return (alaw & 0x80) != 0 ? (short)t : (short)-t;
+    }
 }

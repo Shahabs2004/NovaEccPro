@@ -7,12 +7,14 @@ It waits for a call from CUCM on UDP 5060 and answers it. It collects keypad
 digits from the caller, plays the goodbye prompt and hangs up after 120 seconds
 or when the caller hangs up. It never places a call and never changes CUCM.
 
-The media mode is set by "mediaMode" in appsettings.json. Four values:
+The media mode is set by "mediaMode" in appsettings.json. Five values:
   Silence   - sends G.711 silence only.
   TestTone  - sends a test tone (440 Hz, 1 s on, 1 s off).
   Prompt    - plays "greeting.wav" once, then silence.
-  Collect   - collects keypad digits, then plays "goodbye.wav". This is the
-              default in the shipped appsettings.json.
+    Collect   - collects keypad digits, then plays "goodbye.wav".
+  Record    - records the caller's voice to WAV files. This is the default in
+              the shipped appsettings.json.
+
 
 In Collect mode the call runs like this:
   1. plays "code.wav" (2 short beeps). Pressing a key during it stops the
@@ -180,3 +182,33 @@ The logs are in C:\NovaIvrSip\logs
 There is one file per day, named nova-ivr-siptest-YYYYMMDD.log
 Files older than 14 days are deleted.
 Copy the file of the test day and send it back.
+
+Record mode (mediaMode = "Record")
+----------------------------------
+Records the caller's voice to WAV files. After the ACK:
+  1. plays recordPrompt (default problem.wav), then a short beep, then records.
+  2. the attempt ends with # (or by silence, or at 60 s).
+  3. on Silent/TooShort it retries up to 3 attempts.
+  4. plays goodbyePrompt once, then silence until hang-up.
+
+New settings:
+  recordPrompt                    WAV played before each attempt (default problem.wav)
+  recordRetryPrompt                WAV played before each repeat attempt (default problem.wav)
+  recordingsFolder                folder for recordings (default Recordings)
+  recordMaxSeconds                max length of one attempt, 1-600 (default 60)
+  recordMinSeconds                min length for a valid recording (default 1.0)
+  recordSilenceTimeoutSeconds     silence after speech ends the attempt (default 3)
+  recordInitialSilenceTimeoutSeconds  no speech in this time is Silent (default 6)
+  recordSilenceThresholdDb        silence threshold in dBFS (default -45)
+  recordEndKey                    "#", "*" or "" (default "#")
+  recordRetries                   repeat attempts, 0-10 (default 2)
+  recordStartBeep                 play a 200 ms 1 kHz beep (default true)
+  minFreeDiskMegabytes            refuse to record below this free space (default 200)
+
+Recordings are stored under Recordings\yyyy\MM\dd\<safe-call-id>\attempt-N.wav.
+The Call-ID is made safe: only letters, digits, '-' and '_' are kept. Files are
+written as .part and renamed to .wav when closed. They load with WavPromptLoader,
+so a recording can be copied to Audio\ and reused as a prompt.
+
+Tune recordSilenceThresholdDb from the level lines in the log (peak/average dBFS).
+The recordings folder holds voice data: protect it, never commit it, never send it.
