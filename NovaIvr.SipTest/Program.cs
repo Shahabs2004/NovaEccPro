@@ -58,7 +58,8 @@ public static class Program
             return 1;
         }
 
-        SipTestServer server;
+        SipTestServer server;
+
         try
         {
             server = new SipTestServer(settings, logDirectory);
@@ -173,7 +174,8 @@ public static class Program
                     ? $"  media mode: Collect (collects keypad digits, then plays '{settings.GoodbyePrompt}')"
                     : settings.RecordMedia
                         ? $"  media mode: Record (records the caller's voice, then plays '{settings.GoodbyePrompt}')"
-                        : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+                        : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+
 
         var validPrompts = promptFiles.Count(file => file.IsValid);
         Console.WriteLine($"  audio folder: {prompts.Folder}");
@@ -217,7 +219,8 @@ public static class Program
             Console.WriteLine($"  record retries: {settings.RecordRetries}");
             Console.WriteLine($"  record start beep: {settings.RecordStartBeep}");
             Console.WriteLine($"  min free disk: {settings.MinFreeDiskMegabytes} MB");
-        }
+        }
+
 
         Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
         Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");

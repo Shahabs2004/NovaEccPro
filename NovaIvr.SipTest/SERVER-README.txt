@@ -13,7 +13,8 @@ The media mode is set by "mediaMode" in appsettings.json. Five values:
   Prompt    - plays "greeting.wav" once, then silence.
     Collect   - collects keypad digits, then plays "goodbye.wav".
   Record    - records the caller's voice to WAV files. This is the default in
-              the shipped appsettings.json.
+              the shipped appsettings.json.
+
 
 In Collect mode the call runs like this:
   1. plays "code.wav" (2 short beeps). Pressing a key during it stops the

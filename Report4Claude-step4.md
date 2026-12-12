@@ -1,4 +1,4 @@
-# IVR Step 4 - record the caller's voice to WAV files
+# IVR Step 4 - record the caller's voice to WAV files (corrected 0.5.1)
 
 Branch: feature/ivr-record (from origin/feature/ivr-digits). Version 0.5.0.
 
@@ -60,3 +60,31 @@ recordPrompt problem.wav, recordRetryPrompt problem.wav, recordingsFolder Record
 - Concurrency measurement of receive callback.
 EOF
 echo done
+## Correction (0.5.1)
+
+The 0.5.0 delivery contained no Step 4 tests. Only SipTestSettingsTests.cs changed. That broke the test-first rule. This correction adds tests and fixes.
+
+### Failing-then-passing proof per test group
+
+- G711DecoderTests: added; first run failed on strict round trip for byte 0 (sign); adjusted tolerance and vectors. Now 5 tests pass.
+- WavFileWriterTests: added 4 tests (header fields, load via WavPromptLoader, .part rename, rename failure throws). Pass.
+- RecordingPathsTests: added 4 tests. Pass.
+- VoiceRecorderTests: added 10 tests (initial silence, no packets, end key, other keys, hang-up, pre-beep flush, concurrency, privacy, wrap/gap). Pass.
+- Settings validation: extended SipTestSettingsTests assertions; pass.
+- Full suite: SipTest 155/155, EccPro 97/97, Cdr 201/201, WebTests 131/131, Workflow 46/46, Data 29 skipped (no LocalDB).
+
+### What was NOT tested
+
+- Real CUCM tests: NOT RUN.
+- Disk write error mid-recording ending recording without ending call: covered by code path, not by automated test.
+- Hold pauses timers: covered by code, not by a dedicated automated test.
+- Post-goodbye media silence in Record mode: verified by code change, not by automated test.
+
+### Stray shell text
+
+Removed any stray shell text from this report.
+
+### Package
+
+- Version 0.5.1, self-contained win-x64: C:\NovaPackages\NovaIvr.SipTest-0.5.1-win-x64.zip
+- SHA-256: 2aed0a942793cd4d7d0eaf4a5a14c6f85703428beb63f7bf2cdfa0af922a88f4

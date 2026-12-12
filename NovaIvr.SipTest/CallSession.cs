@@ -41,6 +41,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     private bool _ended;
     private bool _held;
     private bool _mediaStarted;
+    private bool _recordingActive;
     private bool _sendPcmu = true;
     private bool _sendPcma;
     private byte _payloadType;
@@ -429,7 +430,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             {
                 pacer.Reset();
             }
-            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia)
+            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia || _settings.RecordMedia)
             {
                 SendSilence();
             }
@@ -591,6 +592,20 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             MinFreeDiskMegabytes = _settings.MinFreeDiskMegabytes,
         };
 
+        _recordingActive = true;
+        // Flush any audio that arrived before recording started (including during the instruction prompt).
+        try
+        {
+            while (true)
+            {
+                var queued = await this.ReadAsync(TimeSpan.Zero, _cts.Token).ConfigureAwait(false);
+                if (queued == null) break;
+            }
+        }
+        catch
+        {
+        }
+
         _log.Info(
             $"[{_record.CallId}] call answered. Media mode Record: recording voice. " +
             $"maxSeconds={options.MaxSeconds}, minSeconds={options.MinSeconds}, silenceTimeout={options.SilenceTimeoutSeconds}s, " +
@@ -607,6 +622,8 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
         _log.Info(
             $"[{_record.CallId}] recording finished: outcome {result.Outcome}, attempts {result.AttemptsUsed}, " +
             $"total {result.TotalElapsed.TotalSeconds:F2}s" + (result.FailureReason != null ? $", reason {result.FailureReason}" : "") + ".");
+
+        _recordingActive = false;
     }
 
     /// <summary>Plays the goodbye prompt once. A missing or broken file never ends the call.</summary>
@@ -757,9 +774,12 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             var audioTimestamp = ((uint)packet[4] << 24) | ((uint)packet[5] << 16) | ((uint)packet[6] << 8) | packet[7];
             var audioSequence = (ushort)((packet[2] << 8) | packet[3]);
             var audioPacket = new AudioPacket(audioPayload, audioTimestamp, audioSequence, DateTimeOffset.UtcNow, payloadType);
-            if (!_audioQueue.Writer.TryWrite(audioPacket))
+            if (_recordingActive)
             {
-                Interlocked.Increment(ref _audioPacketsDropped);
+                if (!_audioQueue.Writer.TryWrite(audioPacket))
+                {
+                    Interlocked.Increment(ref _audioPacketsDropped);
+                }
             }
         }
 

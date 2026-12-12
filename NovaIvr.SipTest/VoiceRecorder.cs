@@ -260,6 +260,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
     private async Task PlayBeepAsync(VoiceRecordingOptions options, CancellationToken cancellationToken)
     {
         var samples = ToneAudio.Generate(1000, 200, 0, 0, 10 * FrameSamples);
+        var pacer = new FramePacer(TimeSpan.FromMilliseconds(FrameMs));
         for (var i = 0; i < 10; i++)
         {
             if (cancellationToken.IsCancellationRequested) return;
@@ -270,17 +271,18 @@ public sealed class VoiceRecorder : IVoiceRecorder
                 catch (OperationCanceledException) { return; }
             }
 
-            if (_sink != null)
-            {
-                _sink.SendPromptFrame(samples, i * FrameSamples, FrameSamples, marker: i == 0);
-            }
             try
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(FrameMs), _time, cancellationToken).ConfigureAwait(false);
+                await pacer.WaitForNextFrameAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
+            }
+
+            if (_sink != null)
+            {
+                _sink.SendPromptFrame(samples, i * FrameSamples, FrameSamples, marker: i == 0);
             }
         }
     }
@@ -313,10 +315,27 @@ public sealed class VoiceRecorder : IVoiceRecorder
 
         uint lastEndTimestamp = 0;
         bool haveLast = false;
-        var acceptedSeqs = new HashSet<ushort>();
+        var acceptedSeqs = new HashSet<long>();
+        long maxAcceptedSeq = 0;
+        bool haveMaxAccepted = false;
+        long lastReceivedSeqExt = 0;
+        bool haveLastReceivedSeq = false;
 
         var frameBuffer = new short[FrameSamples];
         int frameBufferCount = 0;
+
+        // Flush audio that arrived before this attempt started (pre-beep).
+        try
+        {
+            while (true)
+            {
+                var queued = await _audio.ReadAsync(TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+                if (queued == null) break;
+            }
+        }
+        catch
+        {
+        }
 
         WavFileWriter? writer = null;
         string? endReason = null;
@@ -342,6 +361,26 @@ public sealed class VoiceRecorder : IVoiceRecorder
 
         // Redo writing approach: maintain separate. We'll just call writer.WritePcm and update frameBuffer for stats.
         // Remove the above WriteSamples closure usage; implement inline.
+
+        // Writer task with a bounded queue: the read loop never blocks on disk.
+        var pcmChannel = System.Threading.Channels.Channel.CreateBounded<short[]>(new System.Threading.Channels.BoundedChannelOptions(64)
+        {
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+            SingleWriter = true,
+        });
+        int writerOverflowCount = 0;
+        bool overflowLogged = false;
+        var writerTask = Task.Run(async () =>
+        {
+            await foreach (var chunk in pcmChannel.Reader.ReadAllAsync(cancellationToken))
+            {
+                if (writer == null) writer = new WavFileWriter(attemptFile);
+                if (chunk.Length > 0) writer.WritePcm(chunk, chunk.Length);
+            }
+
+            writer?.Close();
+        });
 
         // Main loop
         while (endReason == null)
@@ -400,25 +439,18 @@ public sealed class VoiceRecorder : IVoiceRecorder
                 }
             }
 
-            // End key: check key input with no wait (peek via WaitAsync 0? KeyInput doesn't peek). 
-            // We'll poll by waiting 0? Use a very short timeout.
+            // End key check.
             if (_keys != null && options.HasEndKey)
             {
                 try
                 {
-                    using var keyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    keyCts.CancelAfter(TimeSpan.FromMilliseconds(1));
-                    var keyTask = _keys.WaitAsync(TimeSpan.FromMilliseconds(1), keyCts.Token);
-                    if (keyTask.IsCompleted)
+                    var key = await _keys.WaitAsync(TimeSpan.FromMilliseconds(1), cancellationToken).ConfigureAwait(false);
+                    if (key == options.EndKeyChar)
                     {
-                        var key = await keyTask.ConfigureAwait(false);
-                        if (key == options.EndKeyChar)
-                        {
-                            endReason = "EndedByKey";
-                            break;
-                        }
-                        // other keys ignored
+                        endReason = "EndedByKey";
+                        break;
                     }
+                    // other keys ignored
                 }
                 catch (TimeoutException)
                 {
@@ -443,19 +475,66 @@ public sealed class VoiceRecorder : IVoiceRecorder
                 continue;
             }
 
-            // Duplicate check.
-            if (acceptedSeqs.Contains(packet.Value.Sequence))
+            // Extended sequence (wrap-safe at 65535 -> 0).
+            long extSeq;
+            if (!haveLastReceivedSeq)
+            {
+                extSeq = packet.Value.Sequence;
+                haveLastReceivedSeq = true;
+            }
+            else
+            {
+                int delta = (packet.Value.Sequence - (int)(lastReceivedSeqExt & 0xFFFF)) & 0xFFFF;
+                if (delta == 0)
+                {
+                    // duplicate
+                    packetsDropped++;
+                    continue;
+                }
+
+                if (delta <= 32767)
+                {
+                    extSeq = lastReceivedSeqExt + delta;
+                }
+                else
+                {
+                    extSeq = lastReceivedSeqExt - (65536 - delta);
+                }
+            }
+
+            lastReceivedSeqExt = extSeq;
+
+            // Duplicate check (bounded window).
+            if (acceptedSeqs.Contains(extSeq))
             {
                 packetsDropped++;
                 continue;
             }
 
-            // Late/reordered check.
+            // Late/reordered check (too old).
+            if (haveMaxAccepted && extSeq < maxAcceptedSeq - 512)
+            {
+                packetsDropped++;
+                _log.Info($"[{_callId}] late packet dropped (seq {packet.Value.Sequence}).");
+                continue;
+            }
+
+            acceptedSeqs.Add(extSeq);
+            if (!haveMaxAccepted || extSeq > maxAcceptedSeq)
+            {
+                maxAcceptedSeq = extSeq;
+                haveMaxAccepted = true;
+            }
+
+            // Trim the bounded window.
+            foreach (var old in acceptedSeqs.Where(x => x < maxAcceptedSeq - 512).ToList())
+            {
+                acceptedSeqs.Remove(old);
+            }
+
+            // Late by timestamp check.
             if (haveLast)
             {
-                long diff = packet.Value.Timestamp - lastEndTimestamp;
-                if (diff < -(1L << 31)) diff += 1L << 32;
-                // We compare packet start to last end.
                 long startDiff = (long)packet.Value.Timestamp - (long)(lastEndTimestamp);
                 if (startDiff < -(1L << 31)) startDiff += 1L << 32;
                 if (startDiff < 0)
@@ -495,9 +574,16 @@ public sealed class VoiceRecorder : IVoiceRecorder
                     if (fillSamples > 0)
                     {
                         var silence = new short[fillSamples];
-                        // write silence
-                        if (writer == null) writer = new WavFileWriter(attemptFile);
-                        writer.WritePcm(silence, fillSamples);
+                        // enqueue silence for writing
+                        if (!pcmChannel.Writer.TryWrite(silence))
+                        {
+                            writerOverflowCount++;
+                            if (!overflowLogged)
+                            {
+                                _log.Warn($"[{_callId}] recording write queue overflow; dropping audio.");
+                                overflowLogged = true;
+                            }
+                        }
                         // frame stats for silence frames
                         for (var s = 0; s + FrameSamples <= fillSamples; s += FrameSamples)
                         {
@@ -523,9 +609,16 @@ public sealed class VoiceRecorder : IVoiceRecorder
                     : ToneAudio.MuLawToLinear(packet.Value.Payload[i]);
             }
 
-            // Write decoded samples.
-            if (writer == null) writer = new WavFileWriter(attemptFile);
-            writer.WritePcm(decoded, decoded.Length);
+            // Enqueue decoded samples for writing.
+            if (!pcmChannel.Writer.TryWrite(decoded))
+            {
+                writerOverflowCount++;
+                if (!overflowLogged)
+                {
+                    _log.Warn($"[{_callId}] recording write queue overflow; dropping audio.");
+                    overflowLogged = true;
+                }
+            }
 
             // Frame stats.
             // Combine with leftover frameBuffer? We process per-packet frames approximately.
@@ -548,7 +641,6 @@ public sealed class VoiceRecorder : IVoiceRecorder
             sampleCount += decoded.Length;
             lastEndTimestamp = packet.Value.Timestamp + (uint)decoded.Length;
             haveLast = true;
-            acceptedSeqs.Add(packet.Value.Sequence);
         }
 
         // Flush leftover frame buffer (partial frame) - pad? For stats, process if any.
@@ -606,10 +698,20 @@ public sealed class VoiceRecorder : IVoiceRecorder
             verdict = speechDetected && sampleCount >= (long)(options.MinSeconds * SampleRate) ? "Valid" : (speechDetected ? "TooShort" : "Silent");
         }
 
-        // Close writer.
-        if (writer != null)
+        // Close the writer channel and await the writer task.
+        pcmChannel.Writer.Complete();
+        try
         {
-            writer.Close();
+            await writerTask.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"[{_callId}] recording writer failed: {ex.GetType().Name}: {ex.Message}.");
+        }
+
+        if (writerOverflowCount > 0)
+        {
+            _log.Warn($"[{_callId}] recording write queue overflowed {writerOverflowCount} time(s).");
         }
 
         // If call ended partial validity: keep file if has audio. If no audio, delete.
@@ -760,9 +862,9 @@ public sealed class WavFileWriter : IDisposable
             if (File.Exists(_finalPath)) File.Delete(_finalPath);
             File.Move(_partPath, _finalPath);
         }
-        catch
+        catch (Exception ex)
         {
-            // leave .part
+            throw new IOException($"could not rename '{_partPath}' to '{_finalPath}': {ex.Message}", ex);
         }
 
         _created = false;
