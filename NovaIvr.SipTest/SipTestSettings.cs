@@ -24,6 +24,15 @@ public sealed class SipTestSettings
     public List<string> AllowedPeers { get; set; } = new() { "10.7.7.0/24" };
     public List<string> AcceptedNumbers { get; set; } = new() { "888" };
     public string MediaMode { get; set; } = "Silence";
+    public string CollectPrompt { get; set; } = "code.wav";
+    public string CollectRetryPrompt { get; set; } = "problem.wav";
+    public string GoodbyePrompt { get; set; } = "goodbye.wav";
+    public int CollectMinDigits { get; set; } = 1;
+    public int CollectMaxDigits { get; set; } = 10;
+    public string CollectEndKey { get; set; } = "#";
+    public int CollectFirstDigitTimeoutSeconds { get; set; } = 10;
+    public int CollectInterDigitTimeoutSeconds { get; set; } = 5;
+    public int CollectRetries { get; set; } = 2;
     public string AudioFolder { get; set; } = "Audio";
     public string DemoPrompt { get; set; } = "greeting.wav";
     public int MaxPromptSeconds { get; set; } = 120;
@@ -132,10 +141,10 @@ public sealed class SipTestSettings
             }
         }
 
-        if (!SilenceMedia && !PromptMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
+        if (!SilenceMedia && !PromptMedia && !CollectMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
         {
             throw new SipTestConfigurationException(
-                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone) or Prompt (a WAV file).");
+                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone), Prompt (a WAV file) or Collect (collect keypad digits).");
         }
 
         if (string.IsNullOrWhiteSpace(AudioFolder))
@@ -147,6 +156,51 @@ public sealed class SipTestSettings
         if (!PromptLibrary.IsValidFileName(DemoPrompt, out var demoReason))
         {
             throw new SipTestConfigurationException($"demoPrompt is not a valid prompt name: {demoReason}");
+        }
+
+        if (!PromptLibrary.IsValidFileName(CollectPrompt, out var collectReason))
+        {
+            throw new SipTestConfigurationException($"collectPrompt is not a valid prompt name: {collectReason}");
+        }
+
+        if (!PromptLibrary.IsValidFileName(CollectRetryPrompt, out var retryReason))
+        {
+            throw new SipTestConfigurationException($"collectRetryPrompt is not a valid prompt name: {retryReason}");
+        }
+
+        if (!PromptLibrary.IsValidFileName(GoodbyePrompt, out var goodbyeReason))
+        {
+            throw new SipTestConfigurationException($"goodbyePrompt is not a valid prompt name: {goodbyeReason}");
+        }
+
+        if (CollectMinDigits < 1)
+        {
+            throw new SipTestConfigurationException($"collectMinDigits {CollectMinDigits} must be 1 or more.");
+        }
+
+        if (CollectMaxDigits < CollectMinDigits || CollectMaxDigits > 32)
+        {
+            throw new SipTestConfigurationException($"collectMaxDigits {CollectMaxDigits} must be between collectMinDigits ({CollectMinDigits}) and 32.");
+        }
+
+        if (CollectEndKey is not ("" or "#" or "*"))
+        {
+            throw new SipTestConfigurationException($"collectEndKey '{CollectEndKey}' is not valid. Use '#', '*' or an empty string for no end key.");
+        }
+
+        if (CollectFirstDigitTimeoutSeconds <= 0)
+        {
+            throw new SipTestConfigurationException($"collectFirstDigitTimeoutSeconds {CollectFirstDigitTimeoutSeconds} must be above 0.");
+        }
+
+        if (CollectInterDigitTimeoutSeconds <= 0)
+        {
+            throw new SipTestConfigurationException($"collectInterDigitTimeoutSeconds {CollectInterDigitTimeoutSeconds} must be above 0.");
+        }
+
+        if (CollectRetries < 0 || CollectRetries > 10)
+        {
+            throw new SipTestConfigurationException($"collectRetries {CollectRetries} must be between 0 and 10.");
         }
 
         if (MaxPromptSeconds < 1)
@@ -187,6 +241,9 @@ public sealed class SipTestSettings
 
     /// <summary>True when the call plays the demo prompt once and then sends silence.</summary>
     public bool PromptMedia => string.Equals(MediaMode, "Prompt", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the call collects keypad digits.</summary>
+    public bool CollectMedia => string.Equals(MediaMode, "Collect", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the address is in allowedPeers. An entry is a single address or a subnet in CIDR form.</summary>
     public bool IsAllowedPeer(IPAddress address)

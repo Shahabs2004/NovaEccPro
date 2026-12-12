@@ -19,6 +19,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
     private readonly SipLog _log;
     private readonly PromptLibrary _prompts;
     private readonly PromptPlayer _player;
+    private readonly IKeyInput _keyInput;
     private readonly SIPRequest _invite;
     private readonly IPEndPoint _remoteSip;
     private readonly IPAddress _bindAddress;
@@ -75,6 +76,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         _remoteSip = remoteSip;
         _bindAddress = SipTestServer.ResolveBindAddress(settings.ListenIp);
         _player = new PromptPlayer(prompts, this);
+        _keyInput = new KeyInput(TimeProvider.System);
     }
 
     public CallRecord Record => _record;
@@ -346,6 +348,38 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             }
         }
 
+        if (_settings.CollectMedia)
+        {
+            try
+            {
+                await RunCollectionAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The call ended during the collection. The media loop ends below.
+            }
+            catch (Exception ex)
+            {
+                _log.Error(
+                    $"[{_record.CallId}] collection stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
+
+            try
+            {
+                await PlayGoodbyePromptAsync();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log.Error(
+                    $"[{_record.CallId}] the goodbye prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
+        }
+
         var pacer = new FramePacer(TimeSpan.FromMilliseconds(FrameMilliseconds));
         while (!_cts.IsCancellationRequested)
         {
@@ -353,7 +387,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             {
                 pacer.Reset();
             }
-            else if (_settings.SilenceMedia || _settings.PromptMedia)
+            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia)
             {
                 SendSilence();
             }
@@ -429,6 +463,87 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             $"frames sent {result.FramesSent}, elapsed {result.Elapsed.TotalSeconds:F2} s, " +
             $"max timing error {result.MaxTimingErrorMilliseconds:F1} ms." +
             (result.Reason.Length > 0 && result.Outcome == PromptOutcome.Failed ? $" Reason: {result.Reason}" : ""));
+    }
+
+    /// <summary>Runs the digit collection and stores its result in the call record.</summary>
+    private async Task RunCollectionAsync()
+    {
+        var collector = new DigitCollector(
+            _player,
+            _prompts,
+            _keyInput,
+            TimeProvider.System,
+            _log,
+            _record.CallId,
+            _settings.LogKeyValues);
+
+        var options = new DigitCollectorOptions
+        {
+            PromptFile = _settings.CollectPrompt,
+            RetryPromptFile = _settings.CollectRetryPrompt,
+            MinDigits = _settings.CollectMinDigits,
+            MaxDigits = _settings.CollectMaxDigits,
+            EndKey = string.IsNullOrEmpty(_settings.CollectEndKey) ? '\0' : _settings.CollectEndKey[0],
+            AllowedDigits = "0123456789",
+            FirstDigitTimeoutSeconds = _settings.CollectFirstDigitTimeoutSeconds,
+            InterDigitTimeoutSeconds = _settings.CollectInterDigitTimeoutSeconds,
+            Retries = _settings.CollectRetries,
+        };
+
+        _log.Info($"[{_record.CallId}] call answered. Media mode Collect: collecting digits.");
+
+        var result = await collector.CollectAsync(options, _cts.Token);
+
+        _record.CollectOutcome = result.Outcome.ToString();
+        _record.CollectLastFailureReason = result.LastFailureReason;
+        _record.CollectDigits = result.Digits;
+        _record.CollectTerminatingKey = result.TerminatingKey;
+        _record.CollectAttemptsUsed = result.AttemptsUsed;
+        _record.CollectAttemptDetails = result.Attempts;
+        _record.CollectTotalElapsedSeconds = result.TotalElapsed.TotalSeconds;
+
+        if (_settings.LogKeyValues)
+        {
+            _log.Info(
+                $"[{_record.CallId}] collection finished: outcome {result.Outcome}, " +
+                $"attempts {result.AttemptsUsed}, digits '{result.Digits}', " +
+                $"terminating key '{(result.TerminatingKey == '\0' ? "none" : result.TerminatingKey)}'.");
+        }
+        else
+        {
+            _log.Info(
+                $"[{_record.CallId}] collection finished: outcome {result.Outcome}, " +
+                $"attempts {result.AttemptsUsed}, {result.Digits.Length} digits, " +
+                $"terminating key '{(result.TerminatingKey == '\0' ? "none" : result.TerminatingKey)}'.");
+        }
+    }
+
+    /// <summary>Plays the goodbye prompt once. A missing or broken file never ends the call.</summary>
+    private async Task PlayGoodbyePromptAsync()
+    {
+        var file = _settings.GoodbyePrompt;
+        _record.GoodbyePromptFile = file;
+
+        PromptAudio audio;
+        try
+        {
+            audio = _prompts.Load(file);
+        }
+        catch (PromptAudioException ex)
+        {
+            _log.Warn($"[{_record.CallId}] goodbye prompt '{file}' cannot be played: {ex.Message} The call continues with silence.");
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"[{_record.CallId}] goodbye prompt '{file}' cannot be played: {ex.GetType().Name}: {ex.Message} The call continues with silence.");
+            return;
+        }
+
+        _log.Info($"[{_record.CallId}] goodbye prompt start: '{file}'.");
+        var result = await _player.PlayAsync(file, interruptOnKey: false, _cts.Token).ConfigureAwait(false);
+        _record.GoodbyePromptOutcome = result.Outcome.ToString();
+        _log.Info($"[{_record.CallId}] goodbye prompt end: '{file}', outcome {result.Outcome}, frames sent {result.FramesSent}.");
     }
 
     /// <summary>The G.711 payload type of this call: 0 for PCMU, 8 for PCMA.</summary>
@@ -555,6 +670,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
 
         _record.AddKeyDigit(digit);
         _player.OfferKey(digit);
+        _keyInput.Push(digit);
         _log.Info(_settings.LogKeyValues
             ? $"[{_record.CallId}] received key '{digit}'. Total key events so far: {_record.KeyEventsReceived}. Digits so far: {_record.KeyDigits}."
             : $"[{_record.CallId}] received a key event. Total key events so far: {_record.KeyEventsReceived}.");
