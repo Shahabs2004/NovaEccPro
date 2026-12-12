@@ -128,3 +128,29 @@ fixed region and checks the whole block with real binds.
 5. `RTCP received` may be 0 if the phone sends no RTCP. A value above 0 proves the new socket works.
 
 Real CUCM test result: **NOT RUN**.
+
+## After step 1c
+
+Step 1c ended with this report and the 0.2.2 package (`77fcd59`). Two more commits went to
+`feature/ivr-sip-test` after that:
+
+- `aa1e86d` - this report holds the CI result of step 1c.
+- `a5bb58f` - one more test, `WhenTheRtcpPortOfAPairIsTakenTheNextPairIsUsed`, and the count in
+  this report went from 49 to 50. The test holds the odd port of the first pair, so it proves the
+  call takes the second pair (RTP port + 2, RTCP port + 3) and ends cleanly.
+
+No production code changed after step 1c. The version stays 0.2.2, and the package stays at
+`C:\NovaPackages\NovaIvr.SipTest-0.2.2-win-x64.zip`. The 0.2.2 package does not contain the test
+change, but a test does not ship.
+
+Checks on 12 Dec 2026 on this machine:
+
+```
+dotnet test NovaIvr.SipTest.Tests/NovaIvr.SipTest.Tests.csproj -c Release
+Passed!  - Failed:     0, Passed:    50, Skipped:     0, Total:    50, Duration: 16 s - NovaIvr.SipTest.Tests.dll (net10.0)
+```
+
+CI on `feature/ivr-sip-test`: success on the last commit, run `48792272320` (3m 11s).
+
+Not done after step 1c: the real CUCM test, step 1d and the later steps. The branch is not merged
+into `main`.
