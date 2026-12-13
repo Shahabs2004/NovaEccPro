@@ -53,6 +53,8 @@ public sealed class SipTestSettings
     public int ToneOnMilliseconds { get; set; } = 1000;
     public int ToneOffMilliseconds { get; set; } = 1000;
     public int MaxCallSeconds { get; set; } = 60;
+    public bool HangUpAfterGoodbye { get; set; } = true;
+    public int HangUpDelayMilliseconds { get; set; } = 500;
     public int MaxConcurrentCalls { get; set; } = 30;
     public string LogLevel { get; set; } = "Information";
 
@@ -294,6 +296,12 @@ public sealed class SipTestSettings
         if (MaxCallSeconds < 1)
         {
             throw new SipTestConfigurationException($"maxCallSeconds {MaxCallSeconds} must be 1 or more.");
+        }
+
+        if (HangUpDelayMilliseconds < 0 || HangUpDelayMilliseconds > 5000)
+        {
+            throw new SipTestConfigurationException(
+                $"hangUpDelayMilliseconds {HangUpDelayMilliseconds} must be between 0 and 5000.");
         }
 
         if (MaxConcurrentCalls < 1)

@@ -30,6 +30,28 @@ public sealed class SipTestSettingsTests
         Assert.Equal(60, settings.MaxCallSeconds);
         Assert.Equal(30, settings.MaxConcurrentCalls);
         Assert.Equal("Information", settings.LogLevel);
+        Assert.True(settings.HangUpAfterGoodbye);
+        Assert.Equal(500, settings.HangUpDelayMilliseconds);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5001)]
+    public void AHangUpDelayOutsideTheRangeIsRejected(int delay)
+    {
+        var settings = new SipTestSettings { HangUpDelayMilliseconds = delay };
+        var error = Assert.Throws<SipTestConfigurationException>(settings.Validate);
+
+        Assert.Contains("hangUpDelayMilliseconds", error.Message);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5000)]
+    public void AHangUpDelayOnTheEdgesIsAccepted(int delay)
+    {
+        var settings = new SipTestSettings { HangUpDelayMilliseconds = delay };
+        settings.Validate();
     }
 
     [Fact]
@@ -40,6 +62,10 @@ public sealed class SipTestSettingsTests
 
         var settings = SipTestSettings.Load(path);
         settings.Validate();
+
+        var json = File.ReadAllText(path);
+        Assert.Contains("\"hangUpAfterGoodbye\"", json);
+        Assert.Contains("\"hangUpDelayMilliseconds\"", json);
 
         Assert.Equal("10.7.7.14", settings.MediaIp);
         Assert.Equal("Record", settings.MediaMode);
@@ -55,6 +81,8 @@ public sealed class SipTestSettingsTests
         Assert.Equal(5, settings.CollectInterDigitTimeoutSeconds);
         Assert.Equal(2, settings.CollectRetries);
         Assert.Equal(300, settings.MaxCallSeconds);
+        Assert.True(settings.HangUpAfterGoodbye);
+        Assert.Equal(500, settings.HangUpDelayMilliseconds);
         Assert.Equal("greeting.wav", settings.DemoPrompt);
         Assert.Equal(120, settings.MaxPromptSeconds);
         Assert.True(settings.LogKeyValues, "The server settings file must log the key values for the real test.");

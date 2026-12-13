@@ -195,6 +195,7 @@ public static class Program
                     : settings.RecordMedia
                         ? $"  media mode: Record (records the caller's voice, then plays '{settings.GoodbyePrompt}')"
                         : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+        Console.WriteLine($"  hang up after goodbye: {(settings.HangUpAfterGoodbye ? "yes" : "no")}, delay {settings.HangUpDelayMilliseconds} ms (Record and Collect modes only)");
 
 
         var validPrompts = promptFiles.Count(file => file.IsValid);

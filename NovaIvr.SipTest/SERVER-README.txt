@@ -22,7 +22,24 @@ In Collect mode the call runs like this:
   2. waits for the code, ending with '#'. '*' and '#' are the end keys.
   3. on a wrong or missing code it plays "problem.wav" (3 beeps) and asks again,
      up to 3 attempts in total.
-  4. plays "goodbye.wav" (4 beeps) and then silence until hang-up.
+  4. plays "goodbye.wav" (4 beeps) and then hangs up (see "The call ends
+     after the goodbye").
+
+The call ends after the goodbye
+--------------------------------
+Record and Collect calls hang up by themselves when the goodbye prompt has
+played. Without this the caller hears silence until the phone gives up.
+
+  hangUpAfterGoodbye              end the call after the goodbye (default true)
+  hangUpDelayMilliseconds         wait after the goodbye before BYE, 0-5000
+                                  (default 500)
+
+With "hangUpAfterGoodbye": false the call stays open until the caller hangs up
+or maxCallSeconds is reached. A caller that is on hold gets the BYE when the
+call resumes. A caller that hangs up sends no BYE back.
+
+The startup output shows these two values:
+  hang up after goodbye: yes, delay 500 ms (Record and Collect modes only)
 
 The new settings (all have defaults, so they can be left out):
   collectPrompt                   WAV played at the start of every attempt (default code.wav)
@@ -86,6 +103,7 @@ The startup output must show:
     allowed peers: 10.7.7.0/24
     accepted numbers: 888 (other numbers get 404)
     media mode: Prompt (plays 'greeting.wav' once, then G.711 silence)
+    hang up after goodbye: yes, delay 500 ms (Record and Collect modes only)
     audio folder: C:\NovaIvrSip\Audio
     demo prompt: greeting.wav
     max prompt length: 120 s
@@ -189,7 +207,8 @@ Records the caller's voice to WAV files. After the ACK:
   1. plays recordPrompt (default problem.wav), then a short beep, then records.
   2. the attempt ends with # (or by silence, or at 60 s).
   3. on Silent/TooShort it retries up to 3 attempts.
-  4. plays goodbyePrompt once, then silence until hang-up.
+  4. plays goodbyePrompt once, then hangs up (see "The call ends after the
+     goodbye").
 
 New settings:
   recordPrompt                    WAV played before each attempt (default problem.wav)

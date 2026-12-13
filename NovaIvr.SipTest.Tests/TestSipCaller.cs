@@ -34,6 +34,7 @@ internal sealed class TestSipCaller : IDisposable
     private ushort _sequence = 1000;
     private uint _timestamp;
     private int _rtpPacketsReceived;
+    private int _byeCount;
 
     public TestSipCaller(
         IPEndPoint serverEndPoint,
@@ -137,6 +138,9 @@ internal sealed class TestSipCaller : IDisposable
     }
 
     public bool ByeReceived => _byeReceived.Task.IsCompleted;
+
+    /// <summary>How many BYE requests the program sent to this caller.</summary>
+    public int ByeCount => Volatile.Read(ref _byeCount);
 
     /// <summary>The RTP address and port that the program put in its SDP answer.</summary>
     public IPEndPoint? ServerMediaEndPoint => _serverMedia;
@@ -412,6 +416,7 @@ internal sealed class TestSipCaller : IDisposable
         {
             var ok = SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.Ok, null);
             await _transport.SendResponseAsync(ok);
+            Interlocked.Increment(ref _byeCount);
             _byeReceived.TrySetResult(true);
         }
     }
