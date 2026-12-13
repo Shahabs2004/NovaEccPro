@@ -22,7 +22,8 @@ public static class GoodbyeHangUp
     /// <summary>True for the media modes that play a goodbye prompt.</summary>
     public static bool IsRecordOrCollect(string? mediaMode)
         => string.Equals(mediaMode, "Record", StringComparison.OrdinalIgnoreCase)
-           || string.Equals(mediaMode, "Collect", StringComparison.OrdinalIgnoreCase);
+           || string.Equals(mediaMode, "Collect", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(mediaMode, "Demo", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The action after the goodbye prompt. A call that already ended never gets a BYE, and a held

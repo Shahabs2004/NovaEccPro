@@ -155,10 +155,10 @@ public sealed class SipTestSettings
             }
         }
 
-        if (!SilenceMedia && !PromptMedia && !CollectMedia && !RecordMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
+        if (!SilenceMedia && !PromptMedia && !CollectMedia && !RecordMedia && !DemoMedia && !string.Equals(MediaMode, "TestTone", StringComparison.OrdinalIgnoreCase))
         {
             throw new SipTestConfigurationException(
-                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone), Prompt (a WAV file), Collect (collect keypad digits) or Record (record the caller's voice).");
+                $"mediaMode '{MediaMode}' is not valid. Use Silence (G.711 silence), TestTone (the test tone), Prompt (a WAV file), Collect (collect keypad digits), Record (record the caller's voice) or Demo (run the demo flow).");
         }
 
         if (string.IsNullOrWhiteSpace(AudioFolder))
@@ -323,6 +323,9 @@ public sealed class SipTestSettings
 
     /// <summary>True when the call records the caller's voice.</summary>
     public bool RecordMedia => string.Equals(MediaMode, "Record", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the call runs the demo flow: greeting, branch code, recording, goodbye.</summary>
+    public bool DemoMedia => string.Equals(MediaMode, "Demo", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the address is in allowedPeers. An entry is a single address or a subnet in CIDR form.</summary>
     public bool IsAllowedPeer(IPAddress address)
