@@ -153,7 +153,9 @@ public static class Program
             ? $"  media mode: Prompt (plays '{settings.DemoPrompt}' once, then G.711 silence)"
             : settings.SilenceMedia
                 ? "  media mode: Silence (G.711 silence, no tone)"
-                : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+                : settings.CollectMedia
+                    ? $"  media mode: Collect (collects keypad digits, then plays '{settings.GoodbyePrompt}')"
+                    : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
 
         var validPrompts = promptFiles.Count(file => file.IsValid);
         Console.WriteLine($"  audio folder: {prompts.Folder}");
@@ -169,6 +171,17 @@ public static class Program
         {
             Console.WriteLine($"    {file.Name}: INVALID, {file.Reason}");
         }
+        if (settings.CollectMedia)
+        {
+            Console.WriteLine($"  collect prompt: {settings.CollectPrompt}");
+            Console.WriteLine($"  collect retry prompt: {settings.CollectRetryPrompt}");
+            Console.WriteLine($"  goodbye prompt: {settings.GoodbyePrompt}");
+            Console.WriteLine($"  collect min/max digits: {settings.CollectMinDigits}/{settings.CollectMaxDigits}");
+            Console.WriteLine($"  collect end key: {(settings.CollectEndKey.Length == 0 ? "none" : settings.CollectEndKey)}");
+            Console.WriteLine($"  collect timeouts: first {settings.CollectFirstDigitTimeoutSeconds}s, between {settings.CollectInterDigitTimeoutSeconds}s");
+            Console.WriteLine($"  collect retries: {settings.CollectRetries}");
+        }
+
         Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
         Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");
         Console.WriteLine($"  max concurrent calls: {settings.MaxConcurrentCalls}");

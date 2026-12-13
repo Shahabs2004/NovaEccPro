@@ -42,9 +42,19 @@ public sealed class SipTestSettingsTests
         settings.Validate();
 
         Assert.Equal("10.7.7.14", settings.MediaIp);
-        Assert.Equal("Prompt", settings.MediaMode);
-        Assert.True(settings.PromptMedia);
+        Assert.Equal("Collect", settings.MediaMode);
+        Assert.True(settings.CollectMedia);
         Assert.Equal("Audio", settings.AudioFolder);
+        Assert.Equal("code.wav", settings.CollectPrompt);
+        Assert.Equal("problem.wav", settings.CollectRetryPrompt);
+        Assert.Equal("goodbye.wav", settings.GoodbyePrompt);
+        Assert.Equal(1, settings.CollectMinDigits);
+        Assert.Equal(10, settings.CollectMaxDigits);
+        Assert.Equal("#", settings.CollectEndKey);
+        Assert.Equal(10, settings.CollectFirstDigitTimeoutSeconds);
+        Assert.Equal(5, settings.CollectInterDigitTimeoutSeconds);
+        Assert.Equal(2, settings.CollectRetries);
+        Assert.Equal(120, settings.MaxCallSeconds);
         Assert.Equal("greeting.wav", settings.DemoPrompt);
         Assert.Equal(120, settings.MaxPromptSeconds);
         Assert.True(settings.LogKeyValues, "The server settings file must log the key values for the real test.");

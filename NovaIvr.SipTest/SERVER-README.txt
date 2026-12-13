@@ -3,16 +3,51 @@ NOVA IVR SIP test - server instructions
 
 What this program does
 ----------------------
-It waits for a call from CUCM on UDP 5060 and answers it. It plays one WAV
-prompt, counts key presses, and hangs up after 60 seconds or when the caller
-hangs up. After the prompt it sends G.711 silence, so the line stays open and
-the phone does not time out.
-It never places a call and never changes CUCM.
+It waits for a call from CUCM on UDP 5060 and answers it. It collects keypad
+digits from the caller, plays the goodbye prompt and hangs up after 120 seconds
+or when the caller hangs up. It never places a call and never changes CUCM.
 
-The media mode is Prompt by default: it plays the file "greeting.wav" from the
-Audio folder once, then silence. The other modes are Silence (no audio) and
-TestTone (440 Hz, 1 second on, 1 second off). Set "mediaMode" in
-appsettings.json to choose one.
+The media mode is set by "mediaMode" in appsettings.json. Four values:
+  Silence   - sends G.711 silence only.
+  TestTone  - sends a test tone (440 Hz, 1 s on, 1 s off).
+  Prompt    - plays "greeting.wav" once, then silence.
+  Collect   - collects keypad digits, then plays "goodbye.wav". This is the
+              default in the shipped appsettings.json.
+
+In Collect mode the call runs like this:
+  1. plays "code.wav" (2 short beeps). Pressing a key during it stops the
+     beeps at once and that key is the first digit.
+  2. waits for the code, ending with '#'. '*' and '#' are the end keys.
+  3. on a wrong or missing code it plays "problem.wav" (3 beeps) and asks again,
+     up to 3 attempts in total.
+  4. plays "goodbye.wav" (4 beeps) and then silence until hang-up.
+
+The new settings (all have defaults, so they can be left out):
+  collectPrompt                   WAV played at the start of every attempt (default code.wav)
+  collectRetryPrompt              WAV played before each repeat attempt (default problem.wav)
+  goodbyePrompt                   WAV played once at the end (default goodbye.wav)
+  collectMinDigits                minimum digits for a valid code (default 1)
+  collectMaxDigits                maximum digits (default 10, at most 32)
+  collectEndKey                   "#", "*" or "" for no end key (default "#")
+  collectFirstDigitTimeoutSeconds seconds to wait for the first digit (default 10)
+  collectInterDigitTimeoutSeconds seconds to wait between digits (default 5)
+  collectRetries                  repeat attempts after a failed one (default 2)
+
+Lines that show a collection (with the Call-ID of the call):
+  collection start: minDigits=..., maxDigits=..., endKey=..., ...
+  attempt 1 started.
+  attempt 1 ended: outcome Success, digits 5, elapsed 2.10s.
+  collection finished: outcome Success, attempts 1, digits '12345', terminating key '#'.
+  received key '1'. Total key events so far: 1. Digits so far: 1.
+  key ignored (not in allowedDigits). Total ignored keys so far: counted.
+
+The call summary at the end adds: media mode, collect outcome, attempts used,
+number of digits, terminating key and (only when logKeyValues is true) the digits.
+
+Privacy: set "logKeyValues" to false in production. The digits are a bank code;
+with false the log shows only how many digits were received, never their values.
+The program never writes the digits to any file other than the log, and only
+when logKeyValues is true.
 
 1. Unzip
 --------
@@ -56,7 +91,7 @@ The startup output must show:
     greeting.wav: 3.0 s
     ...
     key values in the log: True
-    max call length: 60 s
+    max call length: 120 s
     max concurrent calls: 30
     log level: Information
   Log file: C:\NovaIvrSip\logs\nova-ivr-siptest-<date>.log

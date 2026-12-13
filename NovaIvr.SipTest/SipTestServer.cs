@@ -74,7 +74,8 @@ public sealed class SipTestServer : IIvrSipEndpoint
         _log.Info(
             $"Listening for SIP over UDP on {endpoint}. Media mode: " +
             (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." :
-                _settings.PromptMedia ? $"Prompt (plays '{_settings.DemoPrompt}' once, then silence)." : "TestTone.") +
+                _settings.PromptMedia ? $"Prompt (plays '{_settings.DemoPrompt}' once, then silence)." :
+                _settings.CollectMedia ? $"Collect (collects keypad digits, then plays '{_settings.GoodbyePrompt}')." : "TestTone.") +
             $" Key values in the log: {_settings.LogKeyValues}.");
 
         LogPromptFiles();
@@ -99,21 +100,39 @@ public sealed class SipTestServer : IIvrSipEndpoint
             _log.Warn($"  prompt '{file.Name}' cannot be used: {file.Reason}");
         }
 
-        if (!_settings.PromptMedia)
+        if (_settings.PromptMedia)
+        {
+            var demo = files.FirstOrDefault(file => string.Equals(file.Name, _settings.DemoPrompt, StringComparison.OrdinalIgnoreCase));
+            if (demo == null)
+            {
+                _log.Warn(
+                    $"The demo prompt '{_settings.DemoPrompt}' is not in the audio folder. Calls will play silence. " +
+                    "Put the file there, or run the program with --make-sample-audio to write the placeholders.");
+            }
+            else if (!demo.IsValid)
+            {
+                _log.Warn($"The demo prompt '{_settings.DemoPrompt}' cannot be used: {demo.Reason} Calls will play silence.");
+            }
+
+            return;
+        }
+
+        if (!_settings.CollectMedia)
         {
             return;
         }
 
-        var demo = files.FirstOrDefault(file => string.Equals(file.Name, _settings.DemoPrompt, StringComparison.OrdinalIgnoreCase));
-        if (demo == null)
+        foreach (var name in new[] { _settings.CollectPrompt, _settings.CollectRetryPrompt, _settings.GoodbyePrompt })
         {
-            _log.Warn(
-                $"The demo prompt '{_settings.DemoPrompt}' is not in the audio folder. Calls will play silence. " +
-                "Put the file there, or run the program with --make-sample-audio to write the placeholders.");
-        }
-        else if (!demo.IsValid)
-        {
-            _log.Warn($"The demo prompt '{_settings.DemoPrompt}' cannot be used: {demo.Reason} Calls will play silence.");
+            var file = files.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (file == null)
+            {
+                _log.Warn($"The prompt '{name}' is not in the audio folder. Calls will skip it.");
+            }
+            else if (!file.IsValid)
+            {
+                _log.Warn($"The prompt '{name}' cannot be used: {file.Reason} Calls will skip it.");
+            }
         }
     }
 
