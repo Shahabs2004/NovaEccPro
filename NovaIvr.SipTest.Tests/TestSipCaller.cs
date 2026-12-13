@@ -34,6 +34,7 @@ internal sealed class TestSipCaller : IDisposable
     private ushort _sequence = 1000;
     private uint _timestamp;
     private int _rtpPacketsReceived;
+    private int _byeCount;
 
     public TestSipCaller(
         IPEndPoint serverEndPoint,
@@ -44,11 +45,35 @@ internal sealed class TestSipCaller : IDisposable
         _number = number;
         _address = IPAddress.Parse(localAddress);
         _rtpAddress = IPAddress.Parse(rtpAddress ?? localAddress);
-        var sipPort = FreeUdpPort(_address);
-        _rtpPort = FreeUdpPort(_rtpAddress);
-        _rtp = new UdpClient(new IPEndPoint(_rtpAddress, _rtpPort));
         _transport = new SIPTransport();
-        _transport.AddSIPChannel(new SIPUDPChannel(new IPEndPoint(_address, sipPort)));
+        var sipPort = 0;
+        for (var attempt = 1; ; attempt++)
+        {
+            sipPort = FreeUdpPort(_address);
+            try
+            {
+                _transport.AddSIPChannel(new SIPUDPChannel(new IPEndPoint(_address, sipPort)));
+                break;
+            }
+            catch (Exception) when (attempt < 10)
+            {
+                // Another test can take the port between the probe and the bind, and Windows can
+                // refuse a port from its excluded range. Try another port.
+            }
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            _rtpPort = FreeUdpPort(_rtpAddress);
+            try
+            {
+                _rtp = new UdpClient(new IPEndPoint(_rtpAddress, _rtpPort));
+                break;
+            }
+            catch (Exception) when (attempt < 10)
+            {
+            }
+        }
         _transport.SIPTransportRequestReceived += OnRequestAsync;
         _transport.SIPTransportResponseReceived += OnResponseAsync;
         _serverUri = SIPURI.ParseSIPURI($"sip:{number}@{serverEndPoint.Address}:{serverEndPoint.Port}");
@@ -113,6 +138,9 @@ internal sealed class TestSipCaller : IDisposable
     }
 
     public bool ByeReceived => _byeReceived.Task.IsCompleted;
+
+    /// <summary>How many BYE requests the program sent to this caller.</summary>
+    public int ByeCount => Volatile.Read(ref _byeCount);
 
     /// <summary>The RTP address and port that the program put in its SDP answer.</summary>
     public IPEndPoint? ServerMediaEndPoint => _serverMedia;
@@ -388,6 +416,7 @@ internal sealed class TestSipCaller : IDisposable
         {
             var ok = SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.Ok, null);
             await _transport.SendResponseAsync(ok);
+            Interlocked.Increment(ref _byeCount);
             _byeReceived.TrySetResult(true);
         }
     }

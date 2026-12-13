@@ -7,12 +7,14 @@ It waits for a call from CUCM on UDP 5060 and answers it. It collects keypad
 digits from the caller, plays the goodbye prompt and hangs up after 120 seconds
 or when the caller hangs up. It never places a call and never changes CUCM.
 
-The media mode is set by "mediaMode" in appsettings.json. Four values:
+The media mode is set by "mediaMode" in appsettings.json. Five values:
   Silence   - sends G.711 silence only.
   TestTone  - sends a test tone (440 Hz, 1 s on, 1 s off).
   Prompt    - plays "greeting.wav" once, then silence.
-  Collect   - collects keypad digits, then plays "goodbye.wav". This is the
-              default in the shipped appsettings.json.
+    Collect   - collects keypad digits, then plays "goodbye.wav".
+  Record    - records the caller's voice to WAV files. This is the default in
+              the shipped appsettings.json.
+
 
 In Collect mode the call runs like this:
   1. plays "code.wav" (2 short beeps). Pressing a key during it stops the
@@ -20,7 +22,24 @@ In Collect mode the call runs like this:
   2. waits for the code, ending with '#'. '*' and '#' are the end keys.
   3. on a wrong or missing code it plays "problem.wav" (3 beeps) and asks again,
      up to 3 attempts in total.
-  4. plays "goodbye.wav" (4 beeps) and then silence until hang-up.
+  4. plays "goodbye.wav" (4 beeps) and then hangs up (see "The call ends
+     after the goodbye").
+
+The call ends after the goodbye
+--------------------------------
+Record and Collect calls hang up by themselves when the goodbye prompt has
+played. Without this the caller hears silence until the phone gives up.
+
+  hangUpAfterGoodbye              end the call after the goodbye (default true)
+  hangUpDelayMilliseconds         wait after the goodbye before BYE, 0-5000
+                                  (default 500)
+
+With "hangUpAfterGoodbye": false the call stays open until the caller hangs up
+or maxCallSeconds is reached. A caller that is on hold gets the BYE when the
+call resumes. A caller that hangs up sends no BYE back.
+
+The startup output shows these two values:
+  hang up after goodbye: yes, delay 500 ms (Record and Collect modes only)
 
 The new settings (all have defaults, so they can be left out):
   collectPrompt                   WAV played at the start of every attempt (default code.wav)
@@ -84,6 +103,7 @@ The startup output must show:
     allowed peers: 10.7.7.0/24
     accepted numbers: 888 (other numbers get 404)
     media mode: Prompt (plays 'greeting.wav' once, then G.711 silence)
+    hang up after goodbye: yes, delay 500 ms (Record and Collect modes only)
     audio folder: C:\NovaIvrSip\Audio
     demo prompt: greeting.wav
     max prompt length: 120 s
@@ -180,3 +200,34 @@ The logs are in C:\NovaIvrSip\logs
 There is one file per day, named nova-ivr-siptest-YYYYMMDD.log
 Files older than 14 days are deleted.
 Copy the file of the test day and send it back.
+
+Record mode (mediaMode = "Record")
+----------------------------------
+Records the caller's voice to WAV files. After the ACK:
+  1. plays recordPrompt (default problem.wav), then a short beep, then records.
+  2. the attempt ends with # (or by silence, or at 60 s).
+  3. on Silent/TooShort it retries up to 3 attempts.
+  4. plays goodbyePrompt once, then hangs up (see "The call ends after the
+     goodbye").
+
+New settings:
+  recordPrompt                    WAV played before each attempt (default problem.wav)
+  recordRetryPrompt                WAV played before each repeat attempt (default problem.wav)
+  recordingsFolder                folder for recordings (default Recordings)
+  recordMaxSeconds                max length of one attempt, 1-600 (default 60)
+  recordMinSeconds                min length for a valid recording (default 1.0)
+  recordSilenceTimeoutSeconds     silence after speech ends the attempt (default 3)
+  recordInitialSilenceTimeoutSeconds  no speech in this time is Silent (default 6)
+  recordSilenceThresholdDb        silence threshold in dBFS (default -45)
+  recordEndKey                    "#", "*" or "" (default "#")
+  recordRetries                   repeat attempts, 0-10 (default 2)
+  recordStartBeep                 play a 200 ms 1 kHz beep (default true)
+  minFreeDiskMegabytes            refuse to record below this free space (default 200)
+
+Recordings are stored under Recordings\yyyy\MM\dd\<safe-call-id>\attempt-N.wav.
+The Call-ID is made safe: only letters, digits, '-' and '_' are kept. Files are
+written as .part and renamed to .wav when closed. They load with WavPromptLoader,
+so a recording can be copied to Audio\ and reused as a prompt.
+
+Tune recordSilenceThresholdDb from the level lines in the log (peak/average dBFS).
+The recordings folder holds voice data: protect it, never commit it, never send it.

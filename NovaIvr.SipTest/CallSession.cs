@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Threading.Channels;
 using SIPSorcery.SIP;
 
 namespace NovaIvr.SipTest;
@@ -8,7 +9,7 @@ namespace NovaIvr.SipTest;
 /// One inbound call. Answers, plays the test tone or a prompt, counts key events, and ends on BYE,
 /// on CANCEL or after the maximum call length. Each call has its own RTP socket.
 /// </summary>
-public sealed class CallSession : IDisposable, IPromptMediaSink
+public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
 {
     private const int FrameMilliseconds = 20;
     private const int SamplesPerFrame = 160;
@@ -40,6 +41,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
     private bool _ended;
     private bool _held;
     private bool _mediaStarted;
+    private bool _recordingActive;
     private bool _sendPcmu = true;
     private bool _sendPcma;
     private byte _payloadType;
@@ -52,6 +54,14 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
     private long _packetsSent;
     private long _packetsReceived;
     private long _packetsIgnored;
+    private long _audioPacketsDropped;
+    private readonly Channel<AudioPacket> _audioChannel = Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(500)
+    {
+        FullMode = BoundedChannelFullMode.DropWrite,
+        SingleReader = false,
+        SingleWriter = true,
+    });
+    private readonly AudioPacketQueue _audioQueue;
     private long _socketResets;
     private bool _firstPacketLogged;
     private bool _firstIgnoredLogged;
@@ -76,8 +86,9 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         _invite = invite;
         _remoteSip = remoteSip;
         _bindAddress = SipTestServer.ResolveBindAddress(settings.ListenIp);
-        _player = new PromptPlayer(prompts, this);
+                _player = new PromptPlayer(prompts, this);
         _keyInput = new KeyInput(TimeProvider.System);
+        _audioQueue = new AudioPacketQueue(_audioChannel);
     }
 
     public CallRecord Record => _record;
@@ -320,11 +331,13 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         }
 
         _ = HangUpAfterMaxSecondsAsync();
-        _log.Info(_settings.PromptMedia
-            ? $"[{_record.CallId}] call answered. Media mode Prompt: playing '{_settings.DemoPrompt}' once, then G.711 silence."
-            : _settings.SilenceMedia
-                ? $"[{_record.CallId}] call answered. Media mode Silence: sending G.711 silence."
-                : $"[{_record.CallId}] call answered. Media mode TestTone: playing the test tone.");
+        var modeText =
+            _settings.PromptMedia ? $"Prompt: playing '{_settings.DemoPrompt}' once, then G.711 silence."
+            : _settings.SilenceMedia ? "Silence: sending G.711 silence."
+            : _settings.CollectMedia ? "Collect: collecting keypad digits."
+            : _settings.RecordMedia ? "Record: recording the caller's voice."
+            : "TestTone: playing the test tone.";
+        _log.Info($"[{_record.CallId}] call answered. Media mode {modeText}");
     }
 
     private async Task MediaLoopAsync()
@@ -348,6 +361,40 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
                     $"[{_record.CallId}] the prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
                     "The call continues with silence.");
             }
+        }
+
+        if (_settings.RecordMedia)
+        {
+            try
+            {
+                await RunRecordingAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The call ended during the recording. The media loop ends below.
+            }
+            catch (Exception ex)
+            {
+                _log.Error(
+                    $"[{_record.CallId}] recording stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
+
+            try
+            {
+                await PlayGoodbyePromptAsync();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log.Error(
+                    $"[{_record.CallId}] the goodbye prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
+
+            await EndAfterGoodbyeAsync();
         }
 
         if (_settings.CollectMedia)
@@ -380,6 +427,8 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
                     $"[{_record.CallId}] the goodbye prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
                     "The call continues with silence.");
             }
+
+            await EndAfterGoodbyeAsync();
         }
 
         var pacer = new FramePacer(TimeSpan.FromMilliseconds(FrameMilliseconds));
@@ -389,7 +438,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             {
                 pacer.Reset();
             }
-            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia)
+            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia || _settings.RecordMedia)
             {
                 SendSilence();
             }
@@ -492,7 +541,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             Retries = _settings.CollectRetries,
         };
 
-        _log.Info($"[{_record.CallId}] call answered. Media mode Collect: collecting digits.");
+        _log.Info($"[{_record.CallId}] collecting keypad digits.");
 
         var result = await collector.CollectAsync(options, _cts.Token);
 
@@ -521,9 +570,147 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         }
     }
 
-    /// <summary>Plays the goodbye prompt once. A missing or broken file never ends the call.</summary>
+    /// <summary>Runs the voice recording and stores its result in the call record.</summary>
+    private async Task RunRecordingAsync()
+    {
+        var recorder = new VoiceRecorder(
+            _player,
+            this,
+            this,
+            TimeProvider.System,
+            _log,
+            _record.CallId,
+            _settings.RecordingsFolder,
+            _settings.MinFreeDiskMegabytes,
+            _keyInput);
+
+        var options = new VoiceRecordingOptions
+        {
+            InstructionPromptFile = _settings.RecordPrompt,
+            RetryPromptFile = _settings.RecordRetryPrompt,
+            StartBeep = _settings.RecordStartBeep,
+            MaxSeconds = _settings.RecordMaxSeconds,
+            MinSeconds = _settings.RecordMinSeconds,
+            SilenceTimeoutSeconds = _settings.RecordSilenceTimeoutSeconds,
+            InitialSilenceTimeoutSeconds = _settings.RecordInitialSilenceTimeoutSeconds,
+            SilenceThresholdDb = _settings.RecordSilenceThresholdDb,
+            EndKey = _settings.RecordEndKey,
+            Retries = _settings.RecordRetries,
+            RecordingsFolder = _settings.RecordingsFolder,
+            MinFreeDiskMegabytes = _settings.MinFreeDiskMegabytes,
+        };
+
+        _recordingActive = true;
+        // Flush any audio that arrived before recording started (including during the instruction prompt).
+        try
+        {
+            this.DrainPending();
+        }
+        catch
+        {
+        }
+
+        _log.Info(
+            $"[{_record.CallId}] recording voice. " +
+            $"maxSeconds={options.MaxSeconds}, minSeconds={options.MinSeconds}, silenceTimeout={options.SilenceTimeoutSeconds}s, " +
+            $"initialSilence={options.InitialSilenceTimeoutSeconds}s, threshold={options.SilenceThresholdDb}dBFS, " +
+            $"endKey={(string.IsNullOrEmpty(options.EndKey) ? "none" : options.EndKey)}, retries={options.Retries}.");
+
+        var result = await recorder.RecordAsync(options, _cts.Token);
+
+        _record.RecordOutcome = result.Outcome.ToString();
+        _record.RecordAttemptsUsed = result.AttemptsUsed;
+        _record.RecordAttemptDetails = result.Attempts;
+        _record.RecordTotalElapsedSeconds = result.TotalElapsed.TotalSeconds;
+
+        _log.Info(
+            $"[{_record.CallId}] recording finished: outcome {result.Outcome}, attempts {result.AttemptsUsed}, " +
+            $"total {result.TotalElapsed.TotalSeconds:F2}s" + (result.FailureReason != null ? $", reason {result.FailureReason}" : "") + ".");
+
+        _recordingActive = false;
+    }
+
+    /// <summary>True when the call is over: the caller hung up, we hung up, or the call was stopped.</summary>
+    private bool IsCallEnded
+    {
+        get
+        {
+            if (_cts.IsCancellationRequested)
+            {
+                return true;
+            }
+
+            lock (_sync)
+            {
+                return _ended;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ends a Record or Collect call after the goodbye prompt: wait the configured delay, then send
+    /// BYE. A call that already ended gets nothing, and a held call waits for the resume.
+    /// </summary>
+    private async Task EndAfterGoodbyeAsync()
+    {
+        var action = GoodbyeHangUp.Decide(_settings.MediaMode, _settings.HangUpAfterGoodbye, IsHeld, IsCallEnded);
+        if (action == GoodbyeHangUpAction.WaitForResume)
+        {
+            _log.Info($"[{_record.CallId}] the caller is on hold. The call ends when it resumes or the caller hangs up.");
+            while (!IsCallEnded && IsHeld)
+            {
+                try
+                {
+                    await Task.Delay(50, _cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+
+            action = GoodbyeHangUp.Decide(_settings.MediaMode, _settings.HangUpAfterGoodbye, IsHeld, IsCallEnded);
+        }
+
+        if (action != GoodbyeHangUpAction.HangUpNow)
+        {
+            return;
+        }
+
+        if (_settings.HangUpDelayMilliseconds > 0)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(_settings.HangUpDelayMilliseconds), _cts.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        // The caller may have hung up during the delay: then there is nothing to end.
+        if (IsCallEnded)
+        {
+            return;
+        }
+
+        await HangUpAsync("the IVR flow finished", waitForMediaLoop: false);
+    }
+
+    /// <summary>
+    /// Plays the goodbye prompt once. A missing or broken file never ends the call. When the call
+    /// already ended, the prompt does not start, so no start or end line is written.
+    /// </summary>
     private async Task PlayGoodbyePromptAsync()
     {
+        if (IsCallEnded)
+        {
+            _record.GoodbyePromptOutcome = "CallEnded";
+            return;
+        }
+
         var file = _settings.GoodbyePrompt;
         _record.GoodbyePromptFile = file;
 
@@ -551,6 +738,23 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
 
     /// <summary>The G.711 payload type of this call: 0 for PCMU, 8 for PCMA.</summary>
     public byte PayloadType => _payloadType;
+
+    /// <inheritdoc/>
+    public bool IsHeld
+    {
+        get { lock (_sync) { return _held; } }
+    }
+
+    /// <inheritdoc/>
+        public Task<AudioPacket?> ReadAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        return _audioQueue.ReadAsync(timeout, cancellationToken);
+    }
+
+    public int DrainPending()
+    {
+        return _audioQueue.DrainPending();
+    }
 
     /// <summary>Sends one prompt frame. The player encodes nothing; the codec of the call decides the bytes.</summary>
     public void SendPromptFrame(short[] samples, int offset, int count, bool marker)
@@ -580,6 +784,11 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
     }
 
     /// <summary>A G.711 frame of digital silence. RTP keeps flowing, so the phone does not time out.</summary>
+    public static bool SendsSilenceAfterGoodbye(string mediaMode)
+    {
+        return !string.Equals(mediaMode, "TestTone", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void SendSilence()
     {
         var payload = new byte[SamplesPerFrame];
@@ -629,8 +838,28 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
             _log.Info($"[{_record.CallId}] first RTP packet received, {packet.Length} bytes, payload type {packet[1] & 0x7F}.");
         }
 
+        var payloadType = packet[1] & 0x7F;
+
+        // Hand only audio packets to the recorder. The negotiated codec is payload type 0 (PCMU) or 8 (PCMA);
+        // telephone-event packets and anything else are never audio.
+        if (payloadType == _payloadType && (_payloadType == 0 || _payloadType == 8) && packet.Length >= 12)
+        {
+            var audioPayload = new byte[packet.Length - 12];
+            Buffer.BlockCopy(packet, 12, audioPayload, 0, audioPayload.Length);
+            var audioTimestamp = ((uint)packet[4] << 24) | ((uint)packet[5] << 16) | ((uint)packet[6] << 8) | packet[7];
+            var audioSequence = (ushort)((packet[2] << 8) | packet[3]);
+            var audioPacket = new AudioPacket(audioPayload, audioTimestamp, audioSequence, DateTimeOffset.UtcNow, payloadType);
+            if (_recordingActive)
+            {
+                if (!_audioChannel.Writer.TryWrite(audioPacket))
+                {
+                    Interlocked.Increment(ref _audioPacketsDropped);
+                }
+            }
+        }
+
         // Only the payload type that CUCM offered for telephone-event can carry a key. Audio is never a key.
-        if (_telephoneEventPayloadType == 255 || (packet[1] & 0x7F) != _telephoneEventPayloadType || packet.Length < 16)
+        if (_telephoneEventPayloadType == 255 || payloadType != _telephoneEventPayloadType || packet.Length < 16)
         {
             return;
         }
@@ -809,7 +1038,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
 
     public void OnByeResponse() => _byeAnswered.TrySetResult(true);
 
-    private async Task HangUpAsync(string reason, bool sendBye = true)
+    private async Task HangUpAsync(string reason, bool sendBye = true, bool waitForMediaLoop = true)
     {
         lock (_sync)
         {
@@ -837,7 +1066,8 @@ public sealed class CallSession : IDisposable, IPromptMediaSink
         }
 
         // Give the media loop a short window to store the collection result before the summary is logged.
-        if (_mediaLoopTask != null)
+        // A hang-up from inside the media loop has its result stored already.
+        if (waitForMediaLoop && _mediaLoopTask != null)
         {
             try
             {
