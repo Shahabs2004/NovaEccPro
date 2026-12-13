@@ -20,6 +20,9 @@ public sealed class SipTestSettingsTests
         Assert.Equal(new[] { "888" }, settings.AcceptedNumbers);
         Assert.Equal("Silence", settings.MediaMode);
         Assert.True(settings.SilenceMedia);
+        Assert.Equal("Audio", settings.AudioFolder);
+        Assert.Equal("greeting.wav", settings.DemoPrompt);
+        Assert.Equal(120, settings.MaxPromptSeconds);
         Assert.False(settings.LogKeyValues);
         Assert.Equal(440, settings.ToneFrequency);
         Assert.Equal(1000, settings.ToneOnMilliseconds);
@@ -39,8 +42,11 @@ public sealed class SipTestSettingsTests
         settings.Validate();
 
         Assert.Equal("10.7.7.14", settings.MediaIp);
-        Assert.Equal("Silence", settings.MediaMode);
-        Assert.True(settings.SilenceMedia);
+        Assert.Equal("Prompt", settings.MediaMode);
+        Assert.True(settings.PromptMedia);
+        Assert.Equal("Audio", settings.AudioFolder);
+        Assert.Equal("greeting.wav", settings.DemoPrompt);
+        Assert.Equal(120, settings.MaxPromptSeconds);
         Assert.True(settings.LogKeyValues, "The server settings file must log the key values for the real test.");
         Assert.True(settings.IsAllowedPeer(IPAddress.Parse("10.7.7.10")));
         Assert.True(settings.IsAcceptedNumber("888"));
@@ -67,12 +73,44 @@ public sealed class SipTestSettingsTests
     [InlineData("silence", true)]
     [InlineData("TestTone", false)]
     [InlineData("testtone", false)]
+    [InlineData("Prompt", false)]
+    [InlineData("prompt", false)]
     public void MediaModeSelectsSilenceOrTheTestTone(string mode, bool silence)
     {
         var settings = new SipTestSettings { MediaMode = mode };
         settings.Validate();
 
         Assert.Equal(silence, settings.SilenceMedia);
+    }
+
+    [Theory]
+    [InlineData("Prompt", true)]
+    [InlineData("Silence", false)]
+    [InlineData("TestTone", false)]
+    public void PromptModeIsItsOwnMediaMode(string mode, bool prompt)
+    {
+        var settings = new SipTestSettings { MediaMode = mode };
+        settings.Validate();
+
+        Assert.Equal(prompt, settings.PromptMedia);
+    }
+
+    [Fact]
+    public void ADemoPromptWithAPathIsRejected()
+    {
+        var settings = new SipTestSettings { MediaMode = "Prompt", DemoPrompt = "C:\\Audio\\greeting.wav" };
+        var error = Assert.Throws<SipTestConfigurationException>(settings.Validate);
+
+        Assert.Contains("demoPrompt", error.Message);
+    }
+
+    [Fact]
+    public void AnEmptyAudioFolderIsRejected()
+    {
+        var settings = new SipTestSettings { AudioFolder = "  " };
+        var error = Assert.Throws<SipTestConfigurationException>(settings.Validate);
+
+        Assert.Contains("audioFolder", error.Message);
     }
 
     [Fact]

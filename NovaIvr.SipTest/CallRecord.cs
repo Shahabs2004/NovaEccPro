@@ -18,6 +18,12 @@ public sealed class CallRecord
     public string MediaMode { get; set; } = "";
     public bool LogKeyValues { get; set; }
     public int KeyEventsReceived { get; set; }
+    public string PromptFile { get; set; } = "";
+    public string PromptOutcome { get; set; } = "";
+    public string PromptReason { get; set; } = "";
+    public int PromptFramesSent { get; set; }
+    public double PromptMaxTimingErrorMilliseconds { get; set; }
+    public double PromptAverageTimingErrorMilliseconds { get; set; }
     public string LocalRtpEndPoint { get; set; } = "";
     public string RemoteRtpEndPoint { get; set; } = "(none)";
     public long RtpPacketsSent { get; set; }
@@ -55,11 +61,16 @@ public sealed class CallRecord
         var seconds = EndedAt.HasValue ? (EndedAt.Value - StartedAt).TotalSeconds : 0;
         var keys = $"key events received={KeyEventsReceived}" +
                    (LogKeyValues ? $", digits={(KeyDigits.Length > 0 ? KeyDigits : "(none)")}" : "");
+        var prompt = PromptFile.Length == 0
+            ? "(none)"
+            : $"{PromptFile} (outcome {PromptOutcome}, frames sent {PromptFramesSent}, " +
+              $"max timing error {PromptMaxTimingErrorMilliseconds:F1} ms)";
         return $"Call summary [{CallId}]: caller={Caller}, called={Called}, " +
                $"INVITE had SDP={InviteHadSdp}, codec={Codec} (payload type {CodecPayloadType}), " +
                $"telephone-event offered={TelephoneEventOffered}" +
                (TelephoneEventPayloadType >= 0 ? $" (pt {TelephoneEventPayloadType})" : "") + ", " +
-               $"media mode={MediaMode}, local RTP={LocalRtpEndPoint}, remote RTP={RemoteRtpEndPoint}, " +
+               $"media mode={MediaMode}, prompt={prompt}, " +
+               $"local RTP={LocalRtpEndPoint}, remote RTP={RemoteRtpEndPoint}, " +
                keys + ", " +
                $"re-INVITE events={ReInvites.Count}" +
                (ReInvites.Count > 0 ? $" ({string.Join("; ", ReInvites)})" : "") + ", " +

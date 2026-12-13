@@ -7,15 +7,19 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
-        if (args.Length > 1)
+        var arguments = new List<string>(args);
+        var makeSampleAudio = arguments.Remove("--make-sample-audio");
+
+        if (arguments.Count > 1)
         {
-            Console.Error.WriteLine("Usage: NovaIvr.SipTest.exe [settings.json]");
-            Console.Error.WriteLine("Without an argument the program reads appsettings.json next to the program.");
+            Console.Error.WriteLine("Usage: NovaIvr.SipTest.exe [--make-sample-audio] [settings.json]");
+            Console.Error.WriteLine("Without a settings file the program reads appsettings.json next to the program.");
+            Console.Error.WriteLine("--make-sample-audio writes the four placeholder WAV files into the audio folder and stops.");
             return 2;
         }
 
-        var settingsPath = args.Length == 1
-            ? args[0]
+        var settingsPath = arguments.Count == 1
+            ? arguments[0]
             : Path.Combine(AppContext.BaseDirectory, "appsettings.json");
 
         SipTestSettings settings;
@@ -28,6 +32,11 @@ public static class Program
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
             return 1;
+        }
+
+        if (makeSampleAudio)
+        {
+            return MakeSampleAudio(settings);
         }
 
         var version = GetVersion();
@@ -44,7 +53,7 @@ public static class Program
             return 1;
         }
 
-        PrintStartup(version, settingsPath, settings, server.Log.FilePath);
+        PrintStartup(version, settingsPath, settings, server.Log.FilePath, server.Prompts, server.Prompts.Scan());
 
         try
         {
@@ -89,7 +98,44 @@ public static class Program
         return assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     }
 
-    private static void PrintStartup(string version, string settingsPath, SipTestSettings settings, string? logFilePath)
+    /// <summary>Writes the four placeholder prompts into the audio folder and returns the exit code.</summary>
+    private static int MakeSampleAudio(SipTestSettings settings)
+    {
+        var folder = new PromptLibrary(settings.AudioFolder, settings.MaxPromptSeconds).Folder;
+        try
+        {
+            var written = SampleAudio.EnsureFiles(folder);
+            Console.WriteLine($"Audio folder: {folder}");
+            if (written.Count == 0)
+            {
+                Console.WriteLine("All four sample prompts are already there. No file was changed.");
+            }
+            else
+            {
+                foreach (var name in written)
+                {
+                    Console.WriteLine($"Wrote {Path.Combine(folder, name)}");
+                }
+            }
+
+            Console.WriteLine($"Names: {string.Join(", ", SampleAudio.FileNames)}");
+            Console.WriteLine("These are placeholders: 1, 2, 3 and 4 short beeps. Replace them with real recordings under the same names.");
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Error: the sample prompts cannot be written to '{folder}': {ex.Message}");
+            return 1;
+        }
+    }
+
+    private static void PrintStartup(
+        string version,
+        string settingsPath,
+        SipTestSettings settings,
+        string? logFilePath,
+        PromptLibrary prompts,
+        IReadOnlyList<PromptFileStatus> promptFiles)
     {
         Console.WriteLine($"NOVA IVR SIP test {version}");
         Console.WriteLine($"Settings file: {Path.GetFullPath(settingsPath)}");
@@ -103,9 +149,26 @@ public static class Program
         Console.WriteLine($"  RTP ports: {settings.RtpPortStart}-{settings.RtpPortEnd}");
         Console.WriteLine($"  allowed peers: {string.Join(", ", settings.AllowedPeers)}");
         Console.WriteLine($"  accepted numbers: {string.Join(", ", settings.AcceptedNumbers)} (other numbers get 404)");
-        Console.WriteLine(settings.SilenceMedia
-            ? "  media mode: Silence (G.711 silence, no tone)"
-            : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+        Console.WriteLine(settings.PromptMedia
+            ? $"  media mode: Prompt (plays '{settings.DemoPrompt}' once, then G.711 silence)"
+            : settings.SilenceMedia
+                ? "  media mode: Silence (G.711 silence, no tone)"
+                : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+
+        var validPrompts = promptFiles.Count(file => file.IsValid);
+        Console.WriteLine($"  audio folder: {prompts.Folder}");
+        Console.WriteLine($"  demo prompt: {settings.DemoPrompt}");
+        Console.WriteLine($"  max prompt length: {settings.MaxPromptSeconds} s");
+        Console.WriteLine($"  prompt files: {validPrompts} valid of {promptFiles.Count} WAV files in the audio folder");
+        foreach (var file in promptFiles.Where(file => file.IsValid))
+        {
+            Console.WriteLine($"    {file.Name}: {file.Duration.TotalSeconds:F1} s");
+        }
+
+        foreach (var file in promptFiles.Where(file => !file.IsValid))
+        {
+            Console.WriteLine($"    {file.Name}: INVALID, {file.Reason}");
+        }
         Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
         Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");
         Console.WriteLine($"  max concurrent calls: {settings.MaxConcurrentCalls}");
