@@ -11,6 +11,12 @@ internal sealed class FakeAudioInput : IAudioInput
 
     public FakeAudioInput(TimeProvider time) => _time = time;
 
+    /// <summary>How many packets are still waiting to be read.</summary>
+    public int Pending
+    {
+        get { lock (_sync) { return _q.Count; } }
+    }
+
     public void Enqueue(AudioPacket p) { lock (_sync) _q.Enqueue(p); }
 
     public void EnqueueSilence(int count, uint startTs, ushort startSeq, int payloadType = 0)

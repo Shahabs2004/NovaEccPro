@@ -70,7 +70,12 @@ public sealed class WavFileWriterTests : IDisposable
         w.WritePcm(new short[10], 10);
         // block the final path with a directory so rename fails
         Directory.CreateDirectory(path);
-        Assert.Throws<IOException>(() => w.Close());
+        w.Close();
+        Assert.NotNull(w.CloseError);
+        Assert.Contains("could not rename", w.CloseError);
+        // The handle is released even though the rename failed.
+        Assert.True(File.Exists(path + ".part"));
+        File.Delete(path + ".part");
         w.Dispose();
     }
 }

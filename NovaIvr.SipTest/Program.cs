@@ -58,6 +58,19 @@ public static class Program
             return 1;
         }
 
+        // Stale *.part files are left by a recording that was interrupted. Warn, never delete.
+        var stalePartCount = 0;
+        try
+        {
+            var recRoot = Path.IsPathRooted(settings.RecordingsFolder)
+                ? Path.GetFullPath(settings.RecordingsFolder)
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, settings.RecordingsFolder));
+            stalePartCount = Directory.GetFiles(recRoot, "*.part", SearchOption.AllDirectories).Length;
+        }
+        catch
+        {
+        }
+
         SipTestServer server;
 
         try
@@ -68,6 +81,13 @@ public static class Program
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
             return 1;
+        }
+
+        if (stalePartCount > 0)
+        {
+            var message = $"there are {stalePartCount} stale recording file(s) (*.part) in the recordings folder. A recording was interrupted. They are not deleted automatically.";
+            Console.WriteLine($"Warning: {message}");
+            try { server.Log.Warn(message); } catch { }
         }
 
         PrintStartup(version, settingsPath, settings, server.Log.FilePath, server.Prompts, server.Prompts.Scan());

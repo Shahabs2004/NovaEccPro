@@ -15,6 +15,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
     private readonly string _recordingsFolderSetting;
     private readonly int _minFreeDiskMegabytes;
     private readonly Func<string, long> _freeSpace;
+    private readonly Func<string, WavFileWriter> _writerFactory;
 
     private const int SampleRate = 8000;
     private const int FrameSamples = 160;
@@ -30,7 +31,8 @@ public sealed class VoiceRecorder : IVoiceRecorder
         string recordingsFolder,
         int minFreeDiskMegabytes,
         IKeyInput? keys = null,
-        Func<string, long>? freeSpaceProvider = null)
+        Func<string, long>? freeSpaceProvider = null,
+        Func<string, WavFileWriter>? writerFactory = null)
     {
         _player = player;
         _audio = audio;
@@ -41,6 +43,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
         _recordingsFolderSetting = recordingsFolder;
         _minFreeDiskMegabytes = minFreeDiskMegabytes;
         _keys = keys;
+        _writerFactory = writerFactory ?? (path => new WavFileWriter(path));
         _freeSpace = freeSpaceProvider ?? (path =>
         {
             try
@@ -231,6 +234,15 @@ public sealed class VoiceRecorder : IVoiceRecorder
                 return result;
             }
 
+            if (attemptResult.Verdict == "Failed")
+            {
+                result.Outcome = VoiceRecordingOutcome.Failed;
+                result.FailureReason = "the recording writer failed";
+                result.AttemptsUsed = attempt;
+                result.TotalElapsed = _time.GetUtcNow() - totalStart;
+                return result;
+            }
+
             if (attemptResult.Verdict == "Valid")
             {
                 result.Outcome = VoiceRecordingOutcome.Success;
@@ -356,6 +368,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
         }
 
         WavFileWriter? writer = null;
+        string? writerError = null;
         string? endReason = null;
 
         // Frame processor
@@ -391,21 +404,50 @@ public sealed class VoiceRecorder : IVoiceRecorder
         bool overflowLogged = false;
         var writerTask = Task.Run(async () =>
         {
-            await foreach (var chunk in pcmChannel.Reader.ReadAllAsync(cancellationToken))
+            try
             {
-                if (writer == null) writer = new WavFileWriter(attemptFile);
-                if (chunk.Length > 0) writer.WritePcm(chunk, chunk.Length);
+                // CancellationToken.None on purpose. After Writer.Complete() this drains what is
+                // already queued and then ends normally. A hang-up must not abort the file write.
+                await foreach (var chunk in pcmChannel.Reader.ReadAllAsync(CancellationToken.None))
+                {
+                    if (writer == null) writer = _writerFactory(attemptFile);
+                    if (chunk.Length > 0) writer.WritePcm(chunk, chunk.Length);
+                }
             }
-
-            writer?.Close();
+            catch (Exception ex)
+            {
+                writerError = $"{ex.GetType().Name}: {ex.Message}";
+                _log.Warn($"[{_callId}] recording writer failed: {ex.GetType().Name}: {ex.Message}.");
+            }
+            finally
+            {
+                // The file is closed and renamed whatever happened above.
+                try
+                {
+                    writer?.Close();
+                }
+                catch (Exception ex)
+                {
+                    writerError ??= $"{ex.GetType().Name}: {ex.Message}";
+                    _log.Warn($"[{_callId}] recording writer close failed: {ex.GetType().Name}: {ex.Message}.");
+                }
+            }
         });
 
-        // Main loop
+        // Main loop. A cancelled token is a normal hang-up, not an error.
+        try
+        {
         while (endReason == null)
         {
             if (cancellationToken.IsCancellationRequested)
             {
                 endReason = "CallEnded";
+                break;
+            }
+
+            if (writerError != null)
+            {
+                endReason = "WriterFailed";
                 break;
             }
 
@@ -660,6 +702,11 @@ public sealed class VoiceRecorder : IVoiceRecorder
             lastEndTimestamp = packet.Value.Timestamp + (uint)decoded.Length;
             haveLast = true;
         }
+        }
+        catch (OperationCanceledException)
+        {
+            endReason = "CallEnded";
+        }
 
         // Flush leftover frame buffer (partial frame) - pad? For stats, process if any.
         if (frameBufferCount > 0)
@@ -670,53 +717,8 @@ public sealed class VoiceRecorder : IVoiceRecorder
             // write padded? Already wrote actual samples; padded only for stats. Don't write extra.
         }
 
-        // Determine verdict.
-        var duration = TimeSpan.FromSeconds(sampleCount / (double)SampleRate);
-        if (endReason == "CallEnded")
-        {
-            verdict = speechDetected && sampleCount >= (long)(options.MinSeconds * SampleRate) ? "Valid" : (speechDetected ? "TooShort" : "Silent");
-        }
-        else if (endReason == "EndedBySilence" && !speechDetected)
-        {
-            // no speech within initial timeout
-            verdict = "Silent";
-        }
-        else if (endReason == "EndedBySilence" && speechDetected)
-        {
-            if (sampleCount < (long)(options.MinSeconds * SampleRate))
-            {
-                verdict = "TooShort";
-            }
-            else
-            {
-                verdict = "Valid";
-            }
-        }
-        else if (endReason == "MaxReached")
-        {
-            verdict = speechDetected && sampleCount >= (long)(options.MinSeconds * SampleRate) ? "Valid" : (speechDetected ? "TooShort" : "Silent");
-        }
-        else if (endReason == "EndedByKey")
-        {
-            if (!speechDetected)
-            {
-                verdict = "Silent";
-            }
-            else if (sampleCount < (long)(options.MinSeconds * SampleRate))
-            {
-                verdict = "TooShort";
-            }
-            else
-            {
-                verdict = "Valid";
-            }
-        }
-        else
-        {
-            verdict = speechDetected && sampleCount >= (long)(options.MinSeconds * SampleRate) ? "Valid" : (speechDetected ? "TooShort" : "Silent");
-        }
-
-        // Close the writer channel and await the writer task.
+        // The writer never uses the call token: it drains what is already queued and then closes
+        // the file, so a hang-up cannot leave a locked *.part file behind.
         pcmChannel.Writer.Complete();
         try
         {
@@ -725,6 +727,25 @@ public sealed class VoiceRecorder : IVoiceRecorder
         catch (Exception ex)
         {
             _log.Warn($"[{_callId}] recording writer failed: {ex.GetType().Name}: {ex.Message}.");
+            writerError ??= "the recording writer failed";
+        }
+
+        // Close() is idempotent, so this second call costs nothing. It also covers a file that
+        // was never created and a writer task that ended before it closed the file.
+        try
+        {
+            writer?.Close();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"[{_callId}] recording writer close failed: {ex.GetType().Name}: {ex.Message}.");
+            writerError ??= "the recording file could not be closed";
+        }
+
+        if (writer?.CloseError != null)
+        {
+            _log.Warn($"[{_callId}] {writer.CloseError}.");
+            writerError ??= "the recording file could not be closed";
         }
 
         if (writerOverflowCount > 0)
@@ -732,35 +753,46 @@ public sealed class VoiceRecorder : IVoiceRecorder
             _log.Warn($"[{_callId}] recording write queue overflowed {writerOverflowCount} time(s).");
         }
 
-        // If call ended partial validity: keep file if has audio. If no audio, delete.
-        if (sampleCount == 0 && writer != null)
+        // Determine verdict.
+        var duration = TimeSpan.FromSeconds(sampleCount / (double)SampleRate);
+        var validLength = speechDetected && sampleCount >= (long)(options.MinSeconds * SampleRate);
+        if (writerError != null)
         {
-            try { File.Delete(attemptFile); } catch { }
-            writer = null;
+            verdict = "Failed";
+        }
+        else if (endReason == "EndedBySilence" && !speechDetected)
+        {
+            verdict = "Silent";
+        }
+        else
+        {
+            verdict = !speechDetected ? "Silent" : (validLength ? "Valid" : "TooShort");
         }
 
-        // If invalid (not valid) and not call ended? Keep file only if contains audio (already lazily created).
-        // File already written. Keep.
-
-        // If no audio, ensure no file.
-        if (sampleCount == 0)
+        // A writer error always deletes the file, so no *.part file stays on disk. After a hang-up
+        // only a valid partial is kept; every other hang-up deletes the file.
+        var keepFile = writerError == null
+            && sampleCount > 0
+            && !(endReason == "CallEnded" && verdict != "Valid")
+            && File.Exists(attemptFile);
+        if (!keepFile)
         {
-            try { if (File.Exists(attemptFile)) File.Delete(attemptFile); } catch { }
+            DeleteAttemptFiles(attemptFile);
+        }
+
+        if (writerError != null)
+        {
+            _log.Warn($"[{_callId}] the recording of attempt {attempt} failed: {writerError}. The call continues with silence.");
         }
 
         var avgDb = sampleCount > 0 ? 20.0 * Math.Log10(Math.Sqrt(sumSquares / sampleCount) / 32768.0) : -90.0;
         if (double.IsNaN(avgDb) || double.IsInfinity(avgDb)) avgDb = -90.0;
         if (peakDb == double.NegativeInfinity) peakDb = -90.0;
 
-        attemptResult.EndReason = endReason ?? "Failed";
-        if (endReason == "CallEnded" && verdict == "Valid")
+        attemptResult.EndReason = writerError != null ? "Failed" : (endReason ?? "Failed");
+        if (attemptResult.EndReason == "CallEnded")
         {
-            attemptResult.EndReason = "CallEnded";
-        }
-        // Mark partial
-        if (endReason == "CallEnded" && verdict == "Valid")
-        {
-            attemptResult.EndReason = "CallEnded (partial)";
+            _log.Info($"[{_callId}] the call ended during attempt {attempt}. The recording is a partial file ({verdict}).");
         }
 
         attemptResult.Verdict = verdict;
@@ -782,32 +814,58 @@ public sealed class VoiceRecorder : IVoiceRecorder
             attemptResult.FilePath = "";
         }
 
-        if (endReason == "CallEnded")
+        return attemptResult;
+    }
+
+    /// <summary>Deletes the final and the partial file of one attempt. Never throws.</summary>
+    private void DeleteAttemptFiles(string attemptFile)
+    {
+        try
         {
-            // ensure file closed (already)
+            if (File.Exists(attemptFile)) File.Delete(attemptFile);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"[{_callId}] the recording file cannot be deleted: {ex.Message}.");
         }
 
-        return attemptResult;
+        var partFile = attemptFile + ".part";
+        try
+        {
+            if (File.Exists(partFile)) File.Delete(partFile);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"[{_callId}] the partial recording file cannot be deleted: {ex.Message}.");
+        }
     }
 }
 
 /// <summary>WAV file writer with lazy creation and header patching.</summary>
-public sealed class WavFileWriter : IDisposable
+public class WavFileWriter : IDisposable
 {
     private readonly string _finalPath;
     private readonly string _partPath;
+    private readonly Action<string>? _log;
     private FileStream? _stream;
     private long _dataBytes;
     private bool _created;
+    private bool _closed;
 
-    public WavFileWriter(string finalPath)
+    public WavFileWriter(string finalPath, Action<string>? log = null)
     {
         _finalPath = finalPath;
         _partPath = finalPath + ".part";
+        _log = log;
     }
 
-    public void WritePcm(short[] samples, int count)
+    /// <summary>Why the file could not be finished, or null when it was finished correctly.</summary>
+    public string? CloseError { get; private set; }
+
+    public virtual void WritePcm(short[] samples, int count)
     {
+        if (_closed) throw new ObjectDisposedException(nameof(WavFileWriter));
+
         if (!_created)
         {
             // create file lazily
@@ -860,21 +918,51 @@ public sealed class WavFileWriter : IDisposable
         _stream!.Write(header, 0, header.Length);
     }
 
+    /// <summary>
+    /// Writes the header sizes, releases the file handle and renames the .part file to the final
+    /// name. Call it as often as you like: the second call does nothing. It never throws, so a
+    /// caller can always call it from a finally block. A problem is reported in
+    /// <see cref="CloseError"/> and through the log action.
+    /// </summary>
     public void Close()
     {
-        if (!_created || _stream == null) return;
-        // patch header sizes
-        _stream.Flush();
-        _stream.Position = 4;
-        var riffSize = (int)(_dataBytes + 36);
-        _stream.Write(BitConverter.GetBytes(riffSize), 0, 4);
-        _stream.Position = 40;
-        _stream.Write(BitConverter.GetBytes((int)_dataBytes), 0, 4);
-        _stream.Flush();
-        _stream.Close();
-        _stream = null;
+        if (_closed) return;
+        _closed = true;
 
-        // rename .part to final
+        var stream = _stream;
+        _stream = null;
+        if (!_created || stream == null) return;
+
+        // Patch the header sizes. A failure here must not keep the file handle open.
+        try
+        {
+            stream.Flush();
+            stream.Position = 4;
+            var riffSize = (int)(_dataBytes + 36);
+            stream.Write(BitConverter.GetBytes(riffSize), 0, 4);
+            stream.Position = 40;
+            stream.Write(BitConverter.GetBytes((int)_dataBytes), 0, 4);
+            stream.Flush();
+        }
+        catch (Exception ex)
+        {
+            CloseError = $"the WAV header cannot be written: {ex.Message}";
+            _log?.Invoke(CloseError);
+        }
+        finally
+        {
+            try
+            {
+                stream.Dispose();
+            }
+            catch (Exception ex)
+            {
+                CloseError ??= $"the WAV file cannot be closed: {ex.Message}";
+                _log?.Invoke(CloseError);
+            }
+        }
+
+        // Rename .part to the final name.
         try
         {
             if (File.Exists(_finalPath)) File.Delete(_finalPath);
@@ -882,7 +970,8 @@ public sealed class WavFileWriter : IDisposable
         }
         catch (Exception ex)
         {
-            throw new IOException($"could not rename '{_partPath}' to '{_finalPath}': {ex.Message}", ex);
+            CloseError ??= $"could not rename '{_partPath}' to '{_finalPath}': {ex.Message}";
+            _log?.Invoke(CloseError);
         }
 
         _created = false;

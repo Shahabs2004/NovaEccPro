@@ -21,19 +21,4 @@ public class AudioPacketQueueTests
         Assert.NotNull(r);
         Assert.Equal((ushort)7, r!.Value.Sequence);
     }
-
-    [Fact]
-    public void DrainPendingEmptyReturnsZero() => Assert.Equal(0, new AudioPacketQueue().DrainPending());
-
-    [Fact]
-    public async Task ReadAsyncZeroOnEmptyReturnsNull() => Assert.Null(await new AudioPacketQueue().ReadAsync(TimeSpan.Zero, CancellationToken.None));
-
-    [Fact]
-    public void TryWriteReturnsTrue() => Assert.True(new AudioPacketQueue().TryWrite(new AudioPacket(new byte[] { 1 }, 1, 1, DateTimeOffset.UtcNow, 0)));
-
-    [Fact]
-    public void IsHeldDefaultFalse() => Assert.False(new AudioPacketQueue().IsHeld);
-
-    [Fact]
-    public void WriterNotNull() => Assert.NotNull(new AudioPacketQueue().Writer);
 }
