@@ -16,8 +16,8 @@ public interface IKeyInput
     /// <see cref="OperationCanceledException"/> when <paramref name="cancellationToken"/> fires.</summary>
     Task<char> WaitAsync(TimeSpan timeout, CancellationToken cancellationToken);
 
-    /// <summary>Removes every key that has not been consumed yet.</summary>
-    void Clear();
+    /// <summary>Removes every key that has not been consumed yet and returns them.</summary>
+    IReadOnlyList<char> Clear();
 }
 
 /// <summary>The normal implementation, backed by a queue and a completion source per waiter.</summary>
@@ -107,11 +107,13 @@ public sealed class KeyInput : IKeyInput
         }
     }
 
-    public void Clear()
+    public IReadOnlyList<char> Clear()
     {
         lock (_sync)
         {
+            var removed = _queue.ToArray();
             _queue.Clear();
+            return removed;
         }
     }
 }

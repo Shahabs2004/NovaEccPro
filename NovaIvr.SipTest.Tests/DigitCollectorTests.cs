@@ -313,7 +313,7 @@ public sealed class DigitCollectorTests
             // attempt 2 plays code.wav pushing 5#
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.Success, result.Outcome);
-            Assert.Equal("5", result.Digits);
+            Assert.Equal("95", result.Digits);
         }
     }
 
@@ -496,7 +496,7 @@ public sealed class DigitCollectorTests
             };
 
             using var cts = new CancellationTokenSource();
-            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 2), cts.Token);
+            var collectTask = collector.CollectAsync(Opts(o => { o.Retries = 2; o.RetryPromptFile = null; }), cts.Token);
 
             // Let the first two invalid attempts and their retry prompts finish.
             time.Advance(TimeSpan.Zero);

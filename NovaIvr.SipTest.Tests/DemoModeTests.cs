@@ -231,6 +231,7 @@ public sealed class DemoModeTests : IDisposable
         var call = server.Calls[0];
         Assert.Equal("Success", call.CollectOutcome);
         Assert.Equal("12", call.CollectDigits);
+        Assert.Equal(2, call.CollectIgnoredKeyCount);
         Assert.True(call.KeyEventsReceived >= 4);
     }
 
