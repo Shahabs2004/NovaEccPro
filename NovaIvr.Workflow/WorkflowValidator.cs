@@ -131,20 +131,16 @@ public static class WorkflowValidator
                     ValidateOptionalInt(step, "silenceTimeoutSeconds", 1, errors);
                     ValidateOptionalInt(step, "maxAttempts", 1, errors);
 
-                    // minSeconds <= maxSeconds using effective values.
+                    // minSeconds <= maxSeconds using effective values (defaults included).
                     var rvMax = step.GetInt("maxSeconds") ?? 60;
                     var rvMin = step.GetInt("minSeconds") ?? 1;
-                    if (step.GetInt("maxSeconds").HasValue && step.GetInt("minSeconds").HasValue)
+                    if (step.GetInt("maxSeconds").HasValue || step.GetInt("minSeconds").HasValue)
                     {
                         if (rvMin > rvMax)
                         {
                             errors.Add(new ValidationIssue(step.Id,
                                 $"minSeconds ({rvMin}) is greater than maxSeconds ({rvMax})."));
                         }
-                    }
-                    else
-                    {
-                        // both defaults, fine.
                     }
 
                     // endKey validation.
@@ -538,11 +534,11 @@ public static class WorkflowValidator
             return true;
         }
 
-        return value.Length == 1 && (char.IsDigit(value[0]) || value[0] == '#' || value[0] == '*');
+        return value.Length == 1 && ((value[0] >= '0' && value[0] <= '9') || value[0] == '#' || value[0] == '*');
     }
 
     private static bool IsValidMenuKey(string value)
-        => value.Length == 1 && (char.IsDigit(value[0]) || value[0] == '#' || value[0] == '*');
+        => value.Length == 1 && ((value[0] >= '0' && value[0] <= '9') || value[0] == '#' || value[0] == '*');
 
     private static bool IsValidVariableName(string value)
         => !string.IsNullOrWhiteSpace(value)
