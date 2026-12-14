@@ -282,7 +282,7 @@ public sealed class DigitCollectorTests
     }
 
     [Fact]
-    public async Task KeysDuringRetryPromptAreDiscarded()
+    public async Task KeyDuringRetryPromptCountsAsDigit()
     {
         var (collector, player, keys, time, folder) = Create();
         using (folder)
@@ -296,24 +296,24 @@ public sealed class DigitCollectorTests
                 return new PromptPlaybackResult { Outcome = PromptOutcome.Completed };
             };
 
-            // retry prompt play: push keys during it (should be discarded)
+            // retry prompt play: push keys during it; they now count as digits
             var origOnPlay = player.OnPlay;
             player.OnPlay = (file, intr, k) =>
             {
                 if (file == "problem.wav")
                 {
-                    k.Push('9'); // stale, discarded by Clear at next attempt start
+                    k.Push('9'); // now collected as the first digit
                 }
                 return origOnPlay(file, intr, k);
             };
 
             var collectTask = collector.CollectAsync(Opts(), CancellationToken.None);
             time.Advance(TimeSpan.FromSeconds(11)); // attempt 1 timeout
-            // retry prompt plays (problem.wav) pushing '9' -> discarded
-            // attempt 2 plays code.wav pushing 5#
+            // retry prompt plays (problem.wav) pushing '9', which is collected
+            // together with the '5#' pushed on the retry attempt
             var result = await collectTask;
             Assert.Equal(DigitCollectorOutcome.Success, result.Outcome);
-            Assert.Equal("5", result.Digits);
+            Assert.Equal("95", result.Digits);
         }
     }
 
@@ -496,7 +496,7 @@ public sealed class DigitCollectorTests
             };
 
             using var cts = new CancellationTokenSource();
-            var collectTask = collector.CollectAsync(Opts(o => o.Retries = 2), cts.Token);
+            var collectTask = collector.CollectAsync(Opts(o => { o.Retries = 2; o.RetryPromptFile = null; }), cts.Token);
 
             // Let the first two invalid attempts and their retry prompts finish.
             time.Advance(TimeSpan.Zero);

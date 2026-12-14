@@ -24,7 +24,7 @@ public sealed class DigitCollectorOptions
     /// <summary>Prompt played at the start of every attempt. Played with barge-in: the first key stops it and counts.</summary>
     public string? PromptFile { get; set; }
 
-    /// <summary>Prompt played before each repeat attempt. Not interruptible; keys pressed during it are discarded.</summary>
+    /// <summary>Prompt played at the start of each repeat attempt, instead of the normal prompt. Interruptible: a key stops it and counts as the first digit.</summary>
     public string? RetryPromptFile { get; set; }
 
     /// <summary>Minimum number of digits for a valid code. Default 1.</summary>
@@ -47,6 +47,9 @@ public sealed class DigitCollectorOptions
 
     /// <summary>Repeat attempts after a failed one. Default 2, so 3 attempts in total.</summary>
     public int Retries { get; set; } = 2;
+
+    /// <summary>Keys already discarded before this collection started (for example during a greeting). Default 0.</summary>
+    public int InitialIgnoredKeyCount { get; set; }
 
     public bool HasEndKey => EndKey == '#' || EndKey == '*';
 }
@@ -118,7 +121,8 @@ public sealed class DigitCollector : IDigitCollector
     {
         var totalStart = _time.GetUtcNow();
         var result = new DigitCollectorResult();
-        _ignoredKeysTotal = 0;
+        _ignoredKeysTotal = options.InitialIgnoredKeyCount;
+        result.IgnoredKeyCount = _ignoredKeysTotal;
         var attemptsTotal = Math.Clamp(options.Retries, 0, 10) + 1;
 
         _log.Info(
@@ -139,14 +143,28 @@ public sealed class DigitCollector : IDigitCollector
             }
 
             var attemptStart = _time.GetUtcNow();
-            _keys.Clear();
+
+            var discardedBeforeAttempt = _keys.Clear();
+            if (discardedBeforeAttempt.Count > 0)
+            {
+                _ignoredKeysTotal += discardedBeforeAttempt.Count;
+                result.IgnoredKeyCount = _ignoredKeysTotal;
+                var valuePart = _logKeyValues ? $" Keys: {string.Concat(discardedBeforeAttempt)}." : "";
+                _log.Info($"[{_callId}] attempt {attempt}: {discardedBeforeAttempt.Count} stale key(s) discarded. Total ignored keys so far: {_ignoredKeysTotal}.{valuePart}");
+            }
+
+            // On a retry attempt the retry prompt is played instead of the normal prompt.
+            // If no retry prompt is configured, the normal prompt is played as on the first attempt.
+            var promptForThisAttempt = attempt > 1 && !string.IsNullOrWhiteSpace(options.RetryPromptFile)
+                ? options.RetryPromptFile
+                : options.PromptFile;
 
             // Play the prompt with barge-in. A broken or missing prompt is skipped.
-            if (!string.IsNullOrWhiteSpace(options.PromptFile))
+            if (!string.IsNullOrWhiteSpace(promptForThisAttempt))
             {
                 try
                 {
-                    var playResult = await _player.PlayAsync(options.PromptFile!, interruptOnKey: true, cancellationToken);
+                    var playResult = await _player.PlayAsync(promptForThisAttempt!, interruptOnKey: true, cancellationToken);
                     if (playResult.Outcome == PromptOutcome.CallEnded)
                     {
                         result.Outcome = DigitCollectorOutcome.CallEnded;
@@ -156,7 +174,7 @@ public sealed class DigitCollector : IDigitCollector
                     }
                     else if (playResult.Outcome == PromptOutcome.Failed)
                     {
-                        _log.Warn($"[{_callId}] attempt {attempt}: prompt '{options.PromptFile}' could not be played: {playResult.Reason}. The wait continues.");
+                        _log.Warn($"[{_callId}] attempt {attempt}: prompt '{promptForThisAttempt}' could not be played: {playResult.Reason}. The wait continues.");
                     }
                 }
                 catch (OperationCanceledException)
@@ -168,7 +186,7 @@ public sealed class DigitCollector : IDigitCollector
                 }
                 catch (Exception ex)
                 {
-                    _log.Warn($"[{_callId}] attempt {attempt}: prompt '{options.PromptFile}' failed: {ex.GetType().Name}: {ex.Message}. The wait continues.");
+                    _log.Warn($"[{_callId}] attempt {attempt}: prompt '{promptForThisAttempt}' failed: {ex.GetType().Name}: {ex.Message}. The wait continues.");
                 }
             }
 
@@ -348,41 +366,8 @@ public sealed class DigitCollector : IDigitCollector
             lastFailure = attemptOutcome;
             result.LastFailureReason = lastFailure;
 
-            if (attempt < attemptsTotal)
-            {
-                // Play retry prompt if set; keys pressed during it are discarded.
-                if (!string.IsNullOrWhiteSpace(options.RetryPromptFile))
-                {
-                    try
-                    {
-                        var retryResult = await _player.PlayAsync(options.RetryPromptFile!, interruptOnKey: false, cancellationToken);
-                        if (retryResult.Outcome == PromptOutcome.CallEnded)
-                        {
-                            result.Outcome = DigitCollectorOutcome.CallEnded;
-                            result.AttemptsUsed = attempt;
-                            result.TotalElapsed = _time.GetUtcNow() - totalStart;
-                            return result;
-                        }
-                        else if (retryResult.Outcome == PromptOutcome.Failed)
-                        {
-                            _log.Warn($"[{_callId}] retry prompt '{options.RetryPromptFile}' could not be played: {retryResult.Reason}. The next attempt starts anyway.");
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        result.Outcome = DigitCollectorOutcome.CallEnded;
-                        result.AttemptsUsed = attempt;
-                        result.TotalElapsed = _time.GetUtcNow() - totalStart;
-                        return result;
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Warn($"[{_callId}] retry prompt '{options.RetryPromptFile}' failed: {ex.GetType().Name}: {ex.Message}. The next attempt starts anyway.");
-                    }
-                }
-
-                _keys.Clear();
-            }
+            // The retry prompt is now played at the start of the next attempt (see above),
+            // so there is nothing to do here between attempts.
         }
 
         // Retries exhausted.

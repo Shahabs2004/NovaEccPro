@@ -42,6 +42,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     private bool _held;
     private bool _mediaStarted;
     private volatile bool _recordingActive;
+    private int _greetingIgnoredKeys;
     private bool _sendPcmu = true;
     private bool _sendPcma;
     private byte _payloadType;
@@ -514,8 +515,14 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             return;
         }
 
-        // Discard any digits pressed during the greeting.
-        _keyInput.Clear();
+        // Discard any digits pressed during the greeting, but count and log them.
+        var discardedGreetingKeys = _keyInput.Clear();
+        _greetingIgnoredKeys = discardedGreetingKeys.Count;
+        if (discardedGreetingKeys.Count > 0)
+        {
+            var valuePart = _settings.LogKeyValues ? $" Keys: {string.Concat(discardedGreetingKeys)}." : "";
+            _log.Info($"[{_record.CallId}] {discardedGreetingKeys.Count} key(s) pressed during the greeting were discarded. Total ignored keys so far: {discardedGreetingKeys.Count}.{valuePart}");
+        }
 
         // 2. Branch code.
         try
@@ -674,6 +681,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             MaxDigits = _settings.CollectMaxDigits,
             EndKey = string.IsNullOrEmpty(_settings.CollectEndKey) ? '\0' : _settings.CollectEndKey[0],
             AllowedDigits = "0123456789",
+            InitialIgnoredKeyCount = _greetingIgnoredKeys,
             FirstDigitTimeoutSeconds = _settings.CollectFirstDigitTimeoutSeconds,
             InterDigitTimeoutSeconds = _settings.CollectInterDigitTimeoutSeconds,
             Retries = _settings.CollectRetries,
