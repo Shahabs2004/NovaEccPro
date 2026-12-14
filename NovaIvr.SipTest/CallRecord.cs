@@ -36,6 +36,7 @@ public sealed class CallRecord
     public int RecordAttemptsUsed { get; set; }
     public List<VoiceRecordingAttemptResult> RecordAttemptDetails { get; set; } = new();
     public double RecordTotalElapsedSeconds { get; set; }
+    public string DemoOutcome { get; set; } = "";
     public string GoodbyePromptFile { get; set; } = "";
     public string GoodbyePromptOutcome { get; set; } = "";
     public string LocalRtpEndPoint { get; set; } = "";

@@ -41,7 +41,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     private bool _ended;
     private bool _held;
     private bool _mediaStarted;
-    private bool _recordingActive;
+    private volatile bool _recordingActive;
     private bool _sendPcmu = true;
     private bool _sendPcma;
     private byte _payloadType;
@@ -336,6 +336,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             : _settings.SilenceMedia ? "Silence: sending G.711 silence."
             : _settings.CollectMedia ? "Collect: collecting keypad digits."
             : _settings.RecordMedia ? "Record: recording the caller's voice."
+            : _settings.DemoMedia ? "Demo: greeting, branch code, recording, goodbye."
             : "TestTone: playing the test tone.";
         _log.Info($"[{_record.CallId}] call answered. Media mode {modeText}");
     }
@@ -431,6 +432,24 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             await EndAfterGoodbyeAsync();
         }
 
+        if (_settings.DemoMedia)
+        {
+            try
+            {
+                await RunDemoAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The call ended during the demo flow. The media loop ends below.
+            }
+            catch (Exception ex)
+            {
+                _log.Error(
+                    $"[{_record.CallId}] the demo flow stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                    "The call continues with silence.");
+            }
+        }
+
         var pacer = new FramePacer(TimeSpan.FromMilliseconds(FrameMilliseconds));
         while (!_cts.IsCancellationRequested)
         {
@@ -438,7 +457,7 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
             {
                 pacer.Reset();
             }
-            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia || _settings.RecordMedia)
+            else if (_settings.SilenceMedia || _settings.PromptMedia || _settings.CollectMedia || _settings.RecordMedia || _settings.DemoMedia)
             {
                 SendSilence();
             }
@@ -462,6 +481,125 @@ public sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Runs the demo flow: greeting, branch code, recording, goodbye. Each step stops at once when
+    /// the caller hangs up, and a missing or broken prompt is logged and skipped.
+    /// </summary>
+    private async Task RunDemoAsync()
+    {
+        _record.DemoOutcome = "";
+
+        // 1. Greeting: played to the end, keys do not interrupt it.
+        try
+        {
+            await PlayDemoPromptAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            _record.DemoOutcome = "CallerHungUp";
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Error(
+                $"[{_record.CallId}] the greeting stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                "The flow continues.");
+        }
+
+        if (IsCallEnded || _record.PromptOutcome == "CallEnded")
+        {
+            _record.DemoOutcome = "CallerHungUp";
+            return;
+        }
+
+        // Discard any digits pressed during the greeting.
+        _keyInput.Clear();
+
+        // 2. Branch code.
+        try
+        {
+            await RunCollectionAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            _record.DemoOutcome = "CallerHungUp";
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Error(
+                $"[{_record.CallId}] collection stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                "The flow continues.");
+        }
+
+        if (IsCallEnded || _record.CollectOutcome == "CallEnded")
+        {
+            _record.DemoOutcome = "CallerHungUp";
+            return;
+        }
+
+        if (_record.CollectOutcome != "Success")
+        {
+            _record.DemoOutcome = "NoBranchCode";
+            await PlayGoodbyeAndHangUpAsync();
+            return;
+        }
+
+        // 3. Recording, only on a successful branch code.
+        try
+        {
+            await RunRecordingAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            _record.DemoOutcome = "CallerHungUp";
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Error(
+                $"[{_record.CallId}] recording stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                "The flow continues.");
+        }
+
+        if (IsCallEnded || _record.RecordOutcome == "CallEnded")
+        {
+            _record.DemoOutcome = "CallerHungUp";
+            return;
+        }
+
+        if (_record.RecordOutcome != "Success")
+        {
+            _record.DemoOutcome = "RecordingFailed";
+        }
+        else
+        {
+            _record.DemoOutcome = "Completed";
+        }
+
+        await PlayGoodbyeAndHangUpAsync();
+    }
+
+    /// <summary>Plays the goodbye prompt and runs the hang-up decision, unless the call already ended.</summary>
+    private async Task PlayGoodbyeAndHangUpAsync()
+    {
+        try
+        {
+            await PlayGoodbyePromptAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Error(
+                $"[{_record.CallId}] the goodbye prompt stopped with an unexpected error: {ex.GetType().Name}: {ex.Message} " +
+                "The call continues with silence.");
+        }
+
+        await EndAfterGoodbyeAsync();
     }
 
     /// <summary>

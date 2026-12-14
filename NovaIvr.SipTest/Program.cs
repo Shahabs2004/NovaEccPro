@@ -194,7 +194,9 @@ public static class Program
                     ? $"  media mode: Collect (collects keypad digits, then plays '{settings.GoodbyePrompt}')"
                     : settings.RecordMedia
                         ? $"  media mode: Record (records the caller's voice, then plays '{settings.GoodbyePrompt}')"
-                        : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
+                        : settings.DemoMedia
+                            ? $"  media mode: Demo (greeting, branch code, recording, goodbye)"
+                            : $"  media mode: TestTone ({settings.ToneFrequency} Hz, {settings.ToneOnMilliseconds} ms on, {settings.ToneOffMilliseconds} ms off, repeating)");
         Console.WriteLine($"  hang up after goodbye: {(settings.HangUpAfterGoodbye ? "yes" : "no")}, delay {settings.HangUpDelayMilliseconds} ms (Record and Collect modes only)");
 
 
