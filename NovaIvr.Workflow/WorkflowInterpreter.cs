@@ -168,6 +168,12 @@ public sealed class WorkflowInterpreter
             case WorkflowStepTypes.CollectDigits:
                 return await CollectDigitsAsync(step, channel, variables, cancellationToken).ConfigureAwait(false);
 
+            case WorkflowStepTypes.RecordVoice:
+                return await RecordVoiceAsync(step, channel, variables, cancellationToken).ConfigureAwait(false);
+
+            case WorkflowStepTypes.Menu:
+                return await MenuAsync(step, channel, variables, cancellationToken).ConfigureAwait(false);
+
             case WorkflowStepTypes.CheckBlacklist:
                 var blocked = await channel.IsBlacklistedAsync(channel.CallerId, cancellationToken).ConfigureAwait(false);
                 variables["IsBlacklisted"] = WorkflowValue.FromBoolean(blocked);
@@ -244,6 +250,111 @@ public sealed class WorkflowInterpreter
         }
 
         return StepOutcome.Of(lastOutcome == DigitsOutcome.TimedOut ? "timeout" : "invalid");
+    }
+
+    private static async Task<StepOutcome> RecordVoiceAsync(
+        WorkflowStep step,
+        ICallChannel channel,
+        Dictionary<string, WorkflowValue> variables,
+        CancellationToken cancellationToken)
+    {
+        var prompt = step.GetText("prompt") ?? "";
+        var retryPrompt = step.GetText("retryPrompt");
+        var maxSeconds = step.GetInt("maxSeconds") ?? 60;
+        var minSeconds = step.GetInt("minSeconds") ?? 1;
+        var silenceTimeoutSeconds = step.GetInt("silenceTimeoutSeconds") ?? 3;
+        var endKey = step.GetText("endKey") ?? "#";
+        var maxAttempts = step.GetInt("maxAttempts") ?? 1;
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            var attemptPrompt = (attempt > 1 && !string.IsNullOrWhiteSpace(retryPrompt)) ? retryPrompt! : prompt;
+            var request = new RecordRequest(
+                Prompt: attemptPrompt,
+                MaxSeconds: maxSeconds,
+                MinSeconds: minSeconds,
+                SilenceTimeoutSeconds: silenceTimeoutSeconds,
+                EndKey: endKey);
+
+            var result = await channel.RecordAsync(request, cancellationToken).ConfigureAwait(false);
+
+            if (result.Outcome == RecordOutcome.CallerHungUp)
+            {
+                return StepOutcome.HungUp();
+            }
+
+            if (result.Outcome == RecordOutcome.Recorded)
+            {
+                variables["RecordingPath"] = WorkflowValue.FromText(result.RecordingPath ?? "");
+                variables["RecordingDuration"] = WorkflowValue.FromNumber(result.DurationSeconds);
+                variables["RecordingAttempt"] = WorkflowValue.FromNumber(attempt);
+                return StepOutcome.Of("success");
+            }
+
+            if (result.Outcome == RecordOutcome.Failed)
+            {
+                return StepOutcome.Of("error");
+            }
+
+            // Silent: try next attempt.
+        }
+
+        return StepOutcome.Of("silent");
+    }
+
+    private static async Task<StepOutcome> MenuAsync(
+        WorkflowStep step,
+        ICallChannel channel,
+        Dictionary<string, WorkflowValue> variables,
+        CancellationToken cancellationToken)
+    {
+        var prompt = step.GetText("prompt") ?? "";
+        var keys = step.GetTextList("keys") ?? new List<string>();
+        var timeoutSeconds = step.GetInt("timeoutSeconds") ?? 5;
+        var maxAttempts = step.GetInt("maxAttempts") ?? 1;
+        var output = step.GetText("output");
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            output = "MenuSelection";
+        }
+
+        var allowed = new HashSet<string>(keys, StringComparer.Ordinal);
+        var lastTimedOut = false;
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            var request = new DigitsRequest(
+                Prompt: prompt,
+                MinDigits: 1,
+                MaxDigits: 1,
+                EndKey: "",
+                TimeoutSeconds: timeoutSeconds);
+
+            var result = await channel.CollectDigitsAsync(request, cancellationToken).ConfigureAwait(false);
+
+            if (result.Outcome == DigitsOutcome.CallerHungUp)
+            {
+                return StepOutcome.HungUp();
+            }
+
+            if (result.Outcome == DigitsOutcome.TimedOut)
+            {
+                lastTimedOut = true;
+                continue;
+            }
+
+            lastTimedOut = false;
+            var key = result.Digits ?? "";
+            if (allowed.Contains(key))
+            {
+                variables[output!] = WorkflowValue.FromText(key);
+                return StepOutcome.Of(key);
+            }
+
+            // invalid key: try next attempt.
+        }
+
+        return StepOutcome.Of(lastTimedOut ? "timeout" : "invalid");
     }
 
     private static void SetVariable(WorkflowStep step, Dictionary<string, WorkflowValue> variables)

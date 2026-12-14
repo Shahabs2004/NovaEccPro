@@ -74,7 +74,7 @@ public sealed class WorkflowValidatorTests
             StartStepId = "a",
             Steps =
             {
-                new WorkflowStep { Id = "a", Type = "RecordVoice", Next = { ["success"] = "end" } },
+                new WorkflowStep { Id = "a", Type = "DefinitelyUnknown", Next = { ["success"] = "end" } },
                 new WorkflowStep { Id = "end", Type = WorkflowStepTypes.HangUp },
             },
         };
