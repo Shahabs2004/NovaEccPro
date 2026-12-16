@@ -71,21 +71,41 @@ Prompt files used by the sample: `greeting.wav`, `Code.wav`, `CodeRetry.wav`, `p
 
 ## Settings
 
-`appsettings.json` is in this folder and is copied next to the program. It uses the same keys as
-`NovaIvr.SipTest/appsettings.json`, plus `workflowFile`. The SIP and media keys keep the same names
-and defaults. The engine values that differ from the SIP test file:
+`appsettings.json` is in this folder and is copied next to the program. The engine reads only the
+keys in the table below. The file uses the same flat key names as `NovaIvr.SipTest/appsettings.json`
+for the SIP and media keys, so the shared loader and validation still work.
 
-| Setting | Engine value | Meaning |
+Keys that the SIP test program uses but the engine does not (for example `mediaMode`, `demoPrompt`,
+`collect*`, `goodbyePrompt`, `recordPrompt`, `recordRetryPrompt`, `recordMaxSeconds`,
+`recordMinSeconds`, `recordSilenceTimeoutSeconds`, `recordEndKey`, `recordRetries`,
+`hangUpAfterGoodbye` and the tone keys) may still be present, but the engine prints a startup
+warning for each of them: `setting 'x' is not used by the engine (the workflow decides this)`.
+Business rules such as prompts, keys, timeouts, attempts, digit counts and recording limits belong to
+the workflow JSON file, not to these settings.
+
+| Setting | Default | Meaning |
 |---|---|---|
+| `listenIp` | `0.0.0.0` | IP address the SIP UDP listener binds to. |
+| `sipPort` | `5060` | UDP port for SIP. The SIP test program uses the same port; run only one at a time. |
+| `transport` | `udp` | Transport protocol. Only UDP is supported. |
+| `mediaIp` | `10.7.7.14` | IP address placed in the SDP, so the caller sends audio to it. |
+| `rtpPortStart` | `20000` | First RTP port. |
+| `rtpPortEnd` | `20100` | Last RTP port. Each call needs one even/odd port pair. |
+| `allowedPeers` | `["10.7.7.0/24"]` | Addresses or subnets allowed to call the engine. |
+| `acceptedNumbers` | `["888"]` | Called numbers the engine answers. Other numbers get 404. |
 | `workflowFile` | `sample-workflow.json` | Workflow JSON file. A relative name is taken from the program folder. |
-| `audioFolder` | `C:\NovaIvr.Sip\Audio` | Prompt folder. Shared with the SIP test program for now. |
-| `logKeyValues` | `false` | Key values and collected digits are logged only when true. |
-| `mediaMode` | `Silence` | Not used by the engine while a call handler runs. It stays valid for the shared settings loader. |
-
-The `record*` keys set the voice recording defaults (`recordStartBeep`,
-`recordInitialSilenceTimeoutSeconds`, `recordSilenceThresholdDb`, `recordingsFolder`,
-`minFreeDiskMegabytes`). The step settings in the workflow set the prompt, length, silence timeout
-and end key.
+| `audioFolder` | `C:\NovaIvr.Sip\Audio` | Folder with the WAV prompts. Shared with the SIP test program for now. |
+| `maxPromptSeconds` | `120` | Maximum length of a prompt WAV file. |
+| `logKeyValues` | `false` | When true, key values and collected digits are written to the log. |
+| `recordingsFolder` | `Recordings` | Folder for voice recordings. A relative name is taken from the program folder. |
+| `recordStartBeep` | `true` | Play a beep before recording starts. |
+| `recordInitialSilenceTimeoutSeconds` | `6` | Seconds of silence allowed before speech starts. |
+| `recordSilenceThresholdDb` | `-45` | Silence threshold in dB for recording. |
+| `minFreeDiskMegabytes` | `200` | Minimum free disk space required before a recording is allowed. |
+| `hangUpDelayMilliseconds` | `500` | Wait time after the workflow ends before sending BYE. |
+| `maxCallSeconds` | `300` | Maximum length of one call. |
+| `maxConcurrentCalls` | `30` | Maximum number of calls at the same time. |
+| `logLevel` | `Information` | Log level: Debug, Information, Warning or Error. |
 
 ## Logs
 

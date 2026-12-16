@@ -224,6 +224,7 @@ public sealed class EngineStartupTests : IDisposable
         Assert.False(config.Sip.LogKeyValues);
         Assert.Equal(5060, config.Sip.SipPort);
         Assert.Contains("888", config.Sip.AcceptedNumbers);
+        Assert.Empty(config.UnusedSettingKeys);
     }
 
     [Fact]

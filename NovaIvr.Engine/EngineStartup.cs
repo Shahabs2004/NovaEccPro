@@ -72,6 +72,11 @@ public static class EngineStartup
             }
         }
 
+        foreach (var unusedKey in configuration.UnusedSettingKeys)
+        {
+            warnings.Add($"setting '{unusedKey}' is not used by the engine (the workflow decides this)");
+        }
+
         if (workflow != null)
         {
             var validation = WorkflowValidator.Validate(workflow);

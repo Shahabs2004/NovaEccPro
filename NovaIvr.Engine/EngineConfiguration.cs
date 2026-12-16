@@ -12,11 +12,26 @@ public sealed class EngineConfiguration
     public const string DefaultAudioFolder = @"C:\NovaIvr.Sip\Audio";
     public const string DefaultWorkflowFile = "sample-workflow.json";
 
+    /// <summary>
+    /// Settings keys that the engine reads and uses. Any other key in appsettings.json is ignored
+    /// by the engine (the workflow decides those values) and produces a startup warning.
+    /// </summary>
+    public static readonly HashSet<string> UsedSettingKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "listenIp", "sipPort", "transport", "mediaIp", "rtpPortStart", "rtpPortEnd",
+        "allowedPeers", "acceptedNumbers", "workflowFile", "audioFolder", "maxPromptSeconds",
+        "logKeyValues", "recordingsFolder", "recordStartBeep", "recordInitialSilenceTimeoutSeconds",
+        "recordSilenceThresholdDb", "minFreeDiskMegabytes", "hangUpDelayMilliseconds",
+        "maxCallSeconds", "maxConcurrentCalls", "logLevel",
+    };
+
     public SipTestSettings Sip { get; init; } = new() { AudioFolder = DefaultAudioFolder };
 
     public string WorkflowFile { get; init; } = DefaultWorkflowFile;
 
     public string SettingsPath { get; init; } = "";
+
+    public IReadOnlyList<string> UnusedSettingKeys { get; init; } = Array.Empty<string>();
 
     public static EngineConfiguration Load(string path)
     {
@@ -24,6 +39,7 @@ public sealed class EngineConfiguration
 
         string? workflowFile = null;
         var hasAudioFolder = false;
+        var unusedSettingKeys = new List<string>();
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
@@ -45,6 +61,11 @@ public sealed class EngineConfiguration
                     else if (string.Equals(property.Name, "audioFolder", StringComparison.OrdinalIgnoreCase))
                     {
                         hasAudioFolder = true;
+                    }
+
+                    if (!UsedSettingKeys.Contains(property.Name))
+                    {
+                        unusedSettingKeys.Add(property.Name);
                     }
                 }
             }
@@ -69,6 +90,7 @@ public sealed class EngineConfiguration
             Sip = sip,
             WorkflowFile = workflowFile,
             SettingsPath = path,
+            UnusedSettingKeys = unusedSettingKeys,
         };
     }
 
