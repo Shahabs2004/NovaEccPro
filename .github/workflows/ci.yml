@@ -60,6 +60,9 @@ jobs:
       - name: Test NOVA IVR workflow core
         run: dotnet test NovaIvr.Workflow.Tests -c Release
 
+      - name: Test NOVA IVR engine
+        run: dotnet test NovaIvr.Engine.Tests -c Release
+
       - name: Test NOVA IVR data
         run: |
           # The SQL tests skip themselves when the database is missing, so a skip counts as a failure here.

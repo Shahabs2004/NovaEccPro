@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "name": "Branch call sample",
+  "startStepId": "main-menu",
+  "steps": [
+    {
+      "id": "main-menu",
+      "type": "Menu",
+      "settings": {
+        "prompt": "greeting.wav",
+        "retryPrompt": "greeting.wav",
+        "keys": [ "1", "2" ],
+        "timeoutSeconds": 5,
+        "maxAttempts": 2
+      },
+      "next": { "1": "collect-code", "2": "goodbye", "timeout": "goodbye", "invalid": "goodbye" }
+    },
+    {
+      "id": "collect-code",
+      "type": "CollectDigits",
+      "settings": {
+        "prompt": "Code.wav",
+        "retryPrompt": "CodeRetry.wav",
+        "minDigits": 4,
+        "maxDigits": 4,
+        "endKey": "#",
+        "timeoutSeconds": 5,
+        "maxAttempts": 3,
+        "output": "CallerCode"
+      },
+      "next": { "success": "record-problem", "timeout": "goodbye", "invalid": "goodbye" }
+    },
+    {
+      "id": "record-problem",
+      "type": "RecordVoice",
+      "settings": {
+        "prompt": "problem.wav",
+        "retryPrompt": "problemRetry.wav",
+        "maxSeconds": 30,
+        "minSeconds": 1,
+        "silenceTimeoutSeconds": 3,
+        "maxAttempts": 2,
+        "endKey": "#"
+      },
+      "next": { "success": "goodbye", "silent": "goodbye", "error": "goodbye" }
+    },
+    {
+      "id": "goodbye",
+      "type": "PlayAudio",
+      "settings": { "audio": "goodbye.wav" },
+      "next": { "success": "hangup" }
+    },
+    {
+      "id": "hangup",
+      "type": "HangUp",
+      "settings": {},
+      "next": {}
+    }
+  ]
+}

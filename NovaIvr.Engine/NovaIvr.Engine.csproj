@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NovaIvr.Engine</RootNamespace>
+    <AssemblyName>NovaIvr.Engine</AssemblyName>
+    <Version>0.7.0</Version>
+    <Product>NOVA IVR Engine</Product>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <CETCompat>false</CETCompat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NovaIvr.Telephony\NovaIvr.Telephony.csproj" />
+    <ProjectReference Include="..\NovaIvr.Workflow\NovaIvr.Workflow.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="sample-workflow.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NovaIvr.Engine.Tests" />
+  </ItemGroup>
+
+</Project>
