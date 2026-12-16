@@ -51,6 +51,16 @@ public sealed class DigitCollectorOptions
     /// <summary>Keys already discarded before this collection started (for example during a greeting). Default 0.</summary>
     public int InitialIgnoredKeyCount { get; set; }
 
+    /// <summary>
+    /// When true and an end key is configured, a fixed-length code completes as soon as maxDigits
+    /// digits are entered, then waits a short grace period for a trailing end key. Default false
+    /// (SipTest behavior unchanged).
+    /// </summary>
+    public bool CompleteAtMaxDigits { get; set; }
+
+    /// <summary>Grace period in milliseconds waited for a trailing end key after fixed-length completion. Default 1000.</summary>
+    public int EndKeyGraceMilliseconds { get; set; } = 1000;
+
     public bool HasEndKey => EndKey == '#' || EndKey == '*';
 }
 
@@ -273,6 +283,59 @@ public sealed class DigitCollector : IDigitCollector
                 haveAnyDigit = true;
                 // Reset the deadline only for an accepted digit.
                 _waitDeadline = _time.GetUtcNow() + TimeSpan.FromSeconds(options.InterDigitTimeoutSeconds);
+
+                if (options.CompleteAtMaxDigits && options.HasEndKey && digits.Length >= options.MaxDigits)
+                {
+                    // Fixed-length code: complete now, then wait a short grace period for a
+                    // trailing end key and consume it so it does not leak into the next step.
+                    terminatingKey = '\0';
+                    var graceMs = options.EndKeyGraceMilliseconds > 0 ? options.EndKeyGraceMilliseconds : 1000;
+                    var graceDeadline = _time.GetUtcNow().AddMilliseconds(graceMs);
+                    while (_time.GetUtcNow() < graceDeadline)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            callEnded = true;
+                            break;
+                        }
+
+                        var remaining = graceDeadline - _time.GetUtcNow();
+                        if (remaining <= TimeSpan.Zero)
+                        {
+                            break;
+                        }
+
+                        var slice = remaining < TimeSpan.FromMilliseconds(50)
+                            ? remaining
+                            : TimeSpan.FromMilliseconds(50);
+
+                        try
+                        {
+                            var graceKey = await _keys.WaitAsync(slice, cancellationToken).ConfigureAwait(false);
+                            if (graceKey == options.EndKey)
+                            {
+                                terminatingKey = graceKey;
+                                break;
+                            }
+
+                            _ignoredKeysTotal++;
+                            result.IgnoredKeyCount = _ignoredKeysTotal;
+                            var valuePart = _logKeyValues ? $" Key: {graceKey}." : "";
+                            _log.Info($"[{_callId}] key ignored during end-key grace period. Total ignored keys so far: {_ignoredKeysTotal}.{valuePart}");
+                        }
+                        catch (TimeoutException)
+                        {
+                            // Slice expired: loop and recompute the remaining time.
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            callEnded = true;
+                            break;
+                        }
+                    }
+
+                    break;
+                }
 
                 if (!options.HasEndKey && digits.Length >= options.MaxDigits)
                 {

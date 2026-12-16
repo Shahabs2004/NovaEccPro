@@ -11,13 +11,28 @@ public enum SipLogLevel
 }
 
 /// <summary>
+/// Cosmetic options for the SIP log and server. Defaults keep the SipTest program unchanged.
+/// </summary>
+public sealed class SipLogOptions
+{
+    /// <summary>Prefix used for the daily log file name. Default "nova-ivr-siptest-".</summary>
+    public string FilePrefix { get; init; } = "nova-ivr-siptest-";
+
+    /// <summary>Message printed when the server stops. Default "Stopping the SIP test program.".</summary>
+    public string StopMessage { get; init; } = "Stopping the SIP test program.";
+
+    /// <summary>Whether the "Demo prompt: ..." line is printed. Default true.</summary>
+    public bool LogDemoPrompt { get; init; } = true;
+}
+
+/// <summary>
 /// Writes to the console and to one log file per day in a logs folder.
 /// Files older than 14 days are deleted, so the folder stays small.
 /// </summary>
 public sealed class SipLog : IDisposable
 {
     public const int KeepDays = 14;
-    private const string FilePrefix = "nova-ivr-siptest-";
+    private readonly string _filePrefix;
 
     private readonly string? _directory;
     private readonly SipLogLevel _minimum;
@@ -25,9 +40,10 @@ public sealed class SipLog : IDisposable
     private StreamWriter? _writer;
     private DateTime _fileDate;
 
-    public SipLog(string? logDirectory, string level)
+    public SipLog(string? logDirectory, string level, SipLogOptions? options = null)
     {
         _minimum = ParseLevel(level);
+        _filePrefix = options?.FilePrefix ?? "nova-ivr-siptest-";
         if (string.IsNullOrWhiteSpace(logDirectory))
         {
             return;
@@ -94,7 +110,7 @@ public sealed class SipLog : IDisposable
     {
         _writer?.Dispose();
         _fileDate = date;
-        FilePath = Path.Combine(_directory!, $"{FilePrefix}{date:yyyyMMdd}.log");
+        FilePath = Path.Combine(_directory!, $"{_filePrefix}{date:yyyyMMdd}.log");
         _writer = new StreamWriter(new FileStream(FilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
         {
             AutoFlush = true,
@@ -111,10 +127,10 @@ public sealed class SipLog : IDisposable
         var oldest = DateTime.Today.AddDays(-KeepDays);
         try
         {
-            foreach (var file in Directory.EnumerateFiles(_directory, $"{FilePrefix}*.log"))
+            foreach (var file in Directory.EnumerateFiles(_directory, $"{_filePrefix}*.log"))
             {
                 var name = Path.GetFileNameWithoutExtension(file);
-                var dateText = name[FilePrefix.Length..];
+                var dateText = name[_filePrefix.Length..];
                 if (DateTime.TryParseExact(dateText, "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out var date) &&
                     date < oldest)
                 {

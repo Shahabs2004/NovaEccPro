@@ -15,6 +15,7 @@ internal sealed class EngineCallChannel : ICallChannel
     private readonly EngineCallSettings _settings;
     private readonly TimeProvider _time;
     private int _ignoredKeys;
+    private int _recordingAttemptNumber = 1;
 
     public EngineCallChannel(ICallContext context, EngineCallSettings settings, TimeProvider? time = null)
     {
@@ -100,6 +101,7 @@ internal sealed class EngineCallChannel : ICallChannel
             FirstDigitTimeoutSeconds = request.TimeoutSeconds,
             InterDigitTimeoutSeconds = request.TimeoutSeconds,
             Retries = 0,
+            CompleteAtMaxDigits = true,
         };
 
         var result = await collector.CollectAsync(options, cancellationToken).ConfigureAwait(false);
@@ -123,6 +125,7 @@ internal sealed class EngineCallChannel : ICallChannel
 
         var options = new VoiceRecordingOptions
         {
+            FirstAttemptNumber = _recordingAttemptNumber,
             InstructionPromptFile = request.Prompt,
             RetryPromptFile = null, // the interpreter chooses the retry prompt per attempt
             StartBeep = _settings.RecordStartBeep,
@@ -149,6 +152,7 @@ internal sealed class EngineCallChannel : ICallChannel
             }
 
             var result = await recorder.RecordAsync(options, cancellationToken).ConfigureAwait(false);
+            _recordingAttemptNumber += Math.Max(1, result.AttemptsUsed);
             return MapRecord(result);
         }
         finally

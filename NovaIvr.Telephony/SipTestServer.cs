@@ -11,6 +11,7 @@ public sealed class SipTestServer : IIvrSipEndpoint
 {
     private readonly SipTestSettings _settings;
     private readonly SipLog _log;
+    private readonly SipLogOptions _displayOptions;
     private readonly IPAddress _bindAddress;
     private readonly PromptLibrary _prompts;
     private readonly object _sync = new();
@@ -20,10 +21,11 @@ public sealed class SipTestServer : IIvrSipEndpoint
     private SIPTransport? _transport;
     private bool _stopped;
 
-    public SipTestServer(SipTestSettings settings, string? logDirectory)
+    public SipTestServer(SipTestSettings settings, string? logDirectory, SipLogOptions? options = null)
     {
         _settings = settings;
-        _log = new SipLog(logDirectory, settings.LogLevel);
+        _displayOptions = options ?? new SipLogOptions();
+        _log = new SipLog(logDirectory, settings.LogLevel, _displayOptions);
         _bindAddress = ResolveBindAddress(settings.ListenIp);
         _prompts = new PromptLibrary(settings.AudioFolder, settings.MaxPromptSeconds);
     }
@@ -96,9 +98,8 @@ public sealed class SipTestServer : IIvrSipEndpoint
     {
         var files = _prompts.Scan();
         var valid = files.Count(file => file.IsValid);
-        _log.Info(
-            $"Audio folder: {_prompts.Folder}. {valid} of {files.Count} WAV files are valid prompts. " +
-            $"Demo prompt: '{_settings.DemoPrompt}'.");
+        var demoPart = _displayOptions.LogDemoPrompt ? $" Demo prompt: '{_settings.DemoPrompt}'." : "";
+        _log.Info($"Audio folder: {_prompts.Folder}. {valid} of {files.Count} WAV files are valid prompts.{demoPart}");
 
         foreach (var file in files.Where(file => file.IsValid))
         {
@@ -351,7 +352,7 @@ public sealed class SipTestServer : IIvrSipEndpoint
             active = _active.Values.ToArray();
         }
 
-        _log.Info("Stopping the SIP test program.");
+        _log.Info(_displayOptions.StopMessage);
         foreach (var session in active)
         {
             await session.OnCallerHangUpAsync();

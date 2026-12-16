@@ -52,10 +52,17 @@ public static class Program
         var settings = configuration.Sip;
         var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
 
+        var displayOptions = new SipLogOptions
+        {
+            FilePrefix = "nova-ivr-engine-",
+            StopMessage = "Stopping the engine.",
+            LogDemoPrompt = false,
+        };
+
         SipTestServer server;
         try
         {
-            server = new SipTestServer(settings, logDirectory);
+            server = new SipTestServer(settings, logDirectory, displayOptions);
         }
         catch (SipTestConfigurationException ex)
         {

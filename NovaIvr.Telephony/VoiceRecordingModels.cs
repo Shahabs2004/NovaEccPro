@@ -55,6 +55,9 @@ public sealed class VoiceRecordingOptions
     /// <summary>Minimum free disk space in megabytes.</summary>
     public int MinFreeDiskMegabytes { get; set; } = 200;
 
+    /// <summary>First attempt number used for file naming. Default 1. Lets numbering continue across a call.</summary>
+    public int FirstAttemptNumber { get; set; } = 1;
+
     public bool HasEndKey => EndKey == "#" || EndKey == "*";
     public char EndKeyChar => string.IsNullOrEmpty(EndKey) ? '\0' : EndKey[0];
 }
