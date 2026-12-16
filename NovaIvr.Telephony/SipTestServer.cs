@@ -45,6 +45,12 @@ public sealed class SipTestServer : IIvrSipEndpoint
 
     public IPEndPoint LocalEndPoint => new(_bindAddress, _settings.SipPort);
 
+    /// <summary>
+    /// Optional call handler. When it is set, every answered call runs the handler instead of the
+    /// media mode. The handler runs once per call, and calls run independently.
+    /// </summary>
+    public ICallHandler? CallHandler { get; set; }
+
     public event Action<CallRecord>? CallCompleted;
 
     public static IPAddress ResolveBindAddress(string text) => IPAddress.Parse(text);
@@ -73,7 +79,9 @@ public sealed class SipTestServer : IIvrSipEndpoint
 
         _log.Info(
             $"Listening for SIP over UDP on {endpoint}. Media mode: " +
-            (_settings.SilenceMedia ? "Silence (G.711 silence, no tone)." :
+            (CallHandler != null
+                ? "Workflow (a call handler runs the IVR flow)." :
+                _settings.SilenceMedia ? "Silence (G.711 silence, no tone)." :
                 _settings.PromptMedia ? $"Prompt (plays '{_settings.DemoPrompt}' once, then silence)." :
                 _settings.CollectMedia ? $"Collect (collects keypad digits, then plays '{_settings.GoodbyePrompt}')." :
                 _settings.RecordMedia ? $"Record (records the caller's voice, then plays '{_settings.GoodbyePrompt}')." :
