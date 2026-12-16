@@ -2,6 +2,8 @@
 
 A small SIP test program. It proves one thing only: **CUCM can call us, and the call is answered and ended cleanly.**
 
+> Note: the SIP test program and `NovaIvr.Engine` both listen on UDP 5060 by default. Only one of them can run at a time. The engine shares the prompt folder of this program (`C:\NovaIvr.Sip\Audio`) for now.
+
 It listens for SIP over UDP, answers calls to an accepted number, plays a WAV prompt or a generated test tone, counts key events, and hangs up when the caller hangs up or after the maximum call length. It never places a call and never transfers. It is not the IVR engine.
 
 ## What it does

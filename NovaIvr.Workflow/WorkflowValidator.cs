@@ -109,7 +109,18 @@ public static class WorkflowValidator
 
                 case WorkflowStepTypes.CollectDigits:
                     RequireText(step, "prompt", errors);
+                    ValidateOptionalText(step, "retryPrompt", errors);
                     RequireText(step, "endKey", errors);
+                    if (step.TryGetSetting("endKey", out _))
+                    {
+                        var collectEndKey = step.GetText("endKey");
+                        if (collectEndKey == null || !IsValidEndKey(collectEndKey))
+                        {
+                            errors.Add(new ValidationIssue(step.Id,
+                                $"The setting 'endKey' is '{collectEndKey}'. It must be one of 0-9, #, * or empty."));
+                        }
+                    }
+
                     RequireText(step, "output", errors);
                     var min = RequireInt(step, "minDigits", 1, errors);
                     var max = RequireInt(step, "maxDigits", 1, errors);
@@ -125,6 +136,7 @@ public static class WorkflowValidator
 
                 case WorkflowStepTypes.RecordVoice:
                     RequireText(step, "prompt", errors);
+                    ValidateOptionalText(step, "retryPrompt", errors);
 
                     ValidateOptionalInt(step, "maxSeconds", 1, errors);
                     ValidateOptionalInt(step, "minSeconds", 0, errors);
@@ -158,6 +170,7 @@ public static class WorkflowValidator
 
                 case WorkflowStepTypes.Menu:
                     RequireText(step, "prompt", errors);
+                    ValidateOptionalText(step, "retryPrompt", errors);
 
                     // keys
                     if (!step.TryGetSetting("keys", out _))
@@ -504,6 +517,19 @@ public static class WorkflowValidator
         if (string.IsNullOrWhiteSpace(step.GetText(name)))
         {
             errors.Add(new ValidationIssue(step.Id, $"The setting '{name}' is missing."));
+        }
+    }
+
+    private static void ValidateOptionalText(WorkflowStep step, string name, List<ValidationIssue> errors)
+    {
+        if (!step.TryGetSetting(name, out _))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(step.GetText(name)))
+        {
+            errors.Add(new ValidationIssue(step.Id, $"The setting '{name}' must be a non-empty text."));
         }
     }
 

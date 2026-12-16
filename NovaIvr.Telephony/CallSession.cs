@@ -9,7 +9,7 @@ namespace NovaIvr.Telephony;
 /// One inbound call. Answers, plays the test tone or a prompt, counts key events, and ends on BYE,
 /// on CANCEL or after the maximum call length. Each call has its own RTP socket.
 /// </summary>
-internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
+internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput, ICallMedia
 {
     private const int FrameMilliseconds = 20;
     private const int SamplesPerFrame = 160;
@@ -71,6 +71,7 @@ internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
     private bool _finished;
     private Task? _mediaLoopTask;
     private SipTestServer? _server;
+    private ICallHandler? _callHandler;
 
     public CallSession(
         SIPTransport transport,
@@ -106,7 +107,8 @@ internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
         _record.Caller = _invite.Header.From?.FromURI?.User ?? _remoteSip.Address.ToString();
         _record.Called = _invite.Header.To?.ToURI?.User ?? "";
         _record.InviteHadSdp = !string.IsNullOrWhiteSpace(_invite.Body);
-        _record.MediaMode = _settings.MediaMode;
+        _callHandler = _server?.CallHandler;
+        _record.MediaMode = _callHandler != null ? "Workflow" : _settings.MediaMode;
         _record.LogKeyValues = _settings.LogKeyValues;
         _record.StartedAt = DateTimeOffset.Now;
         _ = Task.Run(RunAsync);
@@ -333,7 +335,8 @@ internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
 
         _ = HangUpAfterMaxSecondsAsync();
         var modeText =
-            _settings.PromptMedia ? $"Prompt: playing '{_settings.DemoPrompt}' once, then G.711 silence."
+            _callHandler != null ? "Workflow: a call handler runs the IVR flow."
+            : _settings.PromptMedia ? $"Prompt: playing '{_settings.DemoPrompt}' once, then G.711 silence."
             : _settings.SilenceMedia ? "Silence: sending G.711 silence."
             : _settings.CollectMedia ? "Collect: collecting keypad digits."
             : _settings.RecordMedia ? "Record: recording the caller's voice."
@@ -344,6 +347,12 @@ internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
 
     private async Task MediaLoopAsync()
     {
+        if (_callHandler != null)
+        {
+            await RunCallHandlerAsync(_callHandler).ConfigureAwait(false);
+            return;
+        }
+
         if (_settings.PromptMedia)
         {
             try
@@ -482,6 +491,76 @@ internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Runs the call handler once. A handler exception is logged without caller numbers or key
+    /// values, then the call ends with BYE and the server keeps running. When the handler returns
+    /// and the call is still active, the call ends with BYE after any hold and the hang-up delay.
+    /// </summary>
+    private async Task RunCallHandlerAsync(ICallHandler handler)
+    {
+        var context = new CallContext(this);
+        try
+        {
+            await handler.HandleAsync(context, _cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            // The caller hung up, or the call ended during the handler.
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Error(
+                $"[{_record.CallId}] the call handler failed: {ex.GetType().Name}: {ex.Message}. The call ends.");
+            if (!IsCallEnded)
+            {
+                await HangUpAsync("the call handler failed", sendBye: true, waitForMediaLoop: false)
+                    .ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (IsCallEnded)
+        {
+            return;
+        }
+
+        try
+        {
+            if (IsHeld)
+            {
+                _log.Info($"[{_record.CallId}] the caller is on hold. The call ends when it resumes or the caller hangs up.");
+                while (!IsCallEnded && IsHeld)
+                {
+                    await Task.Delay(50, _cts.Token).ConfigureAwait(false);
+                }
+            }
+
+            if (IsCallEnded)
+            {
+                return;
+            }
+
+            if (_settings.HangUpDelayMilliseconds > 0)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(_settings.HangUpDelayMilliseconds), _cts.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (IsCallEnded)
+        {
+            return;
+        }
+
+        await HangUpAsync("the IVR flow finished", waitForMediaLoop: false).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -884,6 +963,42 @@ internal sealed class CallSession : IDisposable, IPromptMediaSink, IAudioInput
 
     /// <summary>The G.711 payload type of this call: 0 for PCMU, 8 for PCMA.</summary>
     public byte PayloadType => _payloadType;
+
+    /// <inheritdoc/>
+    public PromptLibrary Prompts => _prompts;
+
+    /// <inheritdoc/>
+    public IPromptPlayer Player => _player;
+
+    /// <inheritdoc/>
+    public IAudioInput Audio => this;
+
+    /// <inheritdoc/>
+    public IKeyInput Keys => _keyInput;
+
+    /// <inheritdoc/>
+    public IPromptMediaSink Sink => this;
+
+    /// <inheritdoc/>
+    public void SetRecordingActive(bool active) => _recordingActive = active;
+
+    /// <summary>The call context handed to an optional call handler.</summary>
+    private sealed class CallContext : ICallContext
+    {
+        private readonly CallSession _session;
+
+        public CallContext(CallSession session) => _session = session;
+
+        public string CallId => _session._record.CallId;
+
+        public string? CallerId => _session._record.Caller;
+
+        public string? CalledNumber => _session._record.Called;
+
+        public ICallMedia Media => _session;
+
+        public SipLog Log => _session._log;
+    }
 
     /// <inheritdoc/>
     public bool IsHeld

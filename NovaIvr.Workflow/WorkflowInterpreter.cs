@@ -213,18 +213,28 @@ public sealed class WorkflowInterpreter
         CancellationToken cancellationToken)
     {
         var output = step.GetText("output");
-        var request = new DigitsRequest(
-            Prompt: step.GetText("prompt") ?? "",
-            MinDigits: step.GetInt("minDigits") ?? 1,
-            MaxDigits: step.GetInt("maxDigits") ?? 20,
-            EndKey: step.GetText("endKey") ?? "#",
-            TimeoutSeconds: step.GetInt("timeoutSeconds") ?? 5);
-
+        var prompt = step.GetText("prompt") ?? "";
+        var retryPrompt = step.GetText("retryPrompt");
+        var minDigits = step.GetInt("minDigits") ?? 1;
+        var maxDigits = step.GetInt("maxDigits") ?? 20;
+        var endKey = step.GetText("endKey") ?? "#";
+        var timeoutSeconds = step.GetInt("timeoutSeconds") ?? 5;
         var maxAttempts = step.GetInt("maxAttempts") ?? 1;
         var lastOutcome = DigitsOutcome.TimedOut;
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
+            var attemptPrompt = (attempt > 1 && !string.IsNullOrWhiteSpace(retryPrompt)) ? retryPrompt! : prompt;
+            var request = new DigitsRequest(
+                Prompt: attemptPrompt,
+                MinDigits: minDigits,
+                MaxDigits: maxDigits,
+                EndKey: endKey,
+                TimeoutSeconds: timeoutSeconds)
+            {
+                AllowedDigits = "0123456789",
+            };
+
             var result = await channel.CollectDigitsAsync(request, cancellationToken).ConfigureAwait(false);
 
             if (result.Outcome == DigitsOutcome.CallerHungUp)
@@ -237,7 +247,7 @@ public sealed class WorkflowInterpreter
             if (result.Outcome == DigitsOutcome.Received)
             {
                 var digits = result.Digits ?? "";
-                if (digits.Length >= request.MinDigits && digits.Length <= request.MaxDigits)
+                if (digits.Length >= minDigits && digits.Length <= maxDigits)
                 {
                     if (!string.IsNullOrWhiteSpace(output))
                     {
@@ -309,6 +319,7 @@ public sealed class WorkflowInterpreter
         CancellationToken cancellationToken)
     {
         var prompt = step.GetText("prompt") ?? "";
+        var retryPrompt = step.GetText("retryPrompt");
         var keys = step.GetTextList("keys") ?? new List<string>();
         var timeoutSeconds = step.GetInt("timeoutSeconds") ?? 5;
         var maxAttempts = step.GetInt("maxAttempts") ?? 1;
@@ -323,12 +334,16 @@ public sealed class WorkflowInterpreter
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
+            var attemptPrompt = (attempt > 1 && !string.IsNullOrWhiteSpace(retryPrompt)) ? retryPrompt! : prompt;
             var request = new DigitsRequest(
-                Prompt: prompt,
+                Prompt: attemptPrompt,
                 MinDigits: 1,
                 MaxDigits: 1,
                 EndKey: "",
-                TimeoutSeconds: timeoutSeconds);
+                TimeoutSeconds: timeoutSeconds)
+            {
+                AllowedDigits = "0123456789#*",
+            };
 
             var result = await channel.CollectDigitsAsync(request, cancellationToken).ConfigureAwait(false);
 
