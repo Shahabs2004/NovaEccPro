@@ -570,6 +570,45 @@ public sealed class EngineSipTests : IDisposable
     }
 
     [Fact]
+    public async Task A2_FixedLengthCode_TrailingEndKey_DoesNotEndRecordingEarly()
+    {
+        var logDirectory = CreateLogDirectory();
+        using var server = CreateServer(SampleWorkflow(), logKeyValues: true, logDirectory: logDirectory);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(150);
+        await caller.SendKeyAsync('1'); // menu selection during greeting
+
+        await Task.Delay(180);
+        foreach (var c in "1856") await caller.SendKeyAsync(c); // fixed length completes, grace starts
+
+        await Task.Delay(300);
+        await caller.SendKeyAsync('#'); // trailing end key inside the grace period
+
+        await Task.Delay(1500);
+        await TestVoice.SendSpeechAsync(caller, 150); // about 3 seconds of speech, no end key
+
+        Assert.True(await TestVoice.WaitUntilAsync(() => caller.ByeCount >= 1, 30000), "The engine did not hang up after the workflow.");
+        Assert.True(await TestVoice.WaitUntilAsync(() => server.Calls.Count == 1, 5000), "The call did not finish.");
+
+        var log = ReadLog(logDirectory);
+        Assert.Contains("digits '1856'", log);
+        Assert.Contains("terminating key '#'", log);
+        Assert.Contains("workflow finished: status Completed", log);
+        Assert.Contains("endReason EndedBySilence", log);
+        Assert.DoesNotContain("endReason EndedByKey", log);
+
+        var wavFiles = RecordingFiles(_recordingsFolder, "*.wav");
+        Assert.Single(wavFiles);
+        Assert.True(new FileInfo(wavFiles[0]).Length > 20000,
+            $"Recording is too short: {new FileInfo(wavFiles[0]).Length} bytes.");
+        Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
+    }
+
+    [Fact]
     public async Task A3_ShortCodeWithEndKey_IsInvalidAndPlaysRetryPrompt()
     {
         var logDirectory = CreateLogDirectory();
@@ -686,6 +725,9 @@ public sealed class EngineSipTests : IDisposable
 
         var log = ReadLog(logDirectory);
         Assert.Contains("attempt-2.wav", log);
+        var goodRecordingFiles = RecordingFiles(_recordingsFolder, "attempt-2.wav");
+        Assert.Single(goodRecordingFiles);
+        Assert.True(File.Exists(goodRecordingFiles[0]), $"Recording file does not exist: {goodRecordingFiles[0]}");
         Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
     }
 
