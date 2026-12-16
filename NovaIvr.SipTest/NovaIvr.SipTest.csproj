@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="SIPSorcery" Version="10.0.21" />
+    <ProjectReference Include="..\NovaIvr.Telephony\NovaIvr.Telephony.csproj" />
   </ItemGroup>
 
   <ItemGroup>
