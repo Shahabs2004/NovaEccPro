@@ -91,6 +91,41 @@ public sealed class EngineStartupFixTests : IDisposable
     }
 
     [Fact]
+    public void LogFilePrefix_Engine_UsesEngineName()
+    {
+        var directory = Path.Combine(_root, "logs");
+        Directory.CreateDirectory(directory);
+        var options = new SipLogOptions
+        {
+            FilePrefix = "nova-ivr-engine-",
+        };
+        using var log = new SipLog(directory, "Information", options);
+
+        Assert.NotNull(log.FilePath);
+        Assert.Contains("nova-ivr-engine-", Path.GetFileName(log.FilePath!));
+    }
+
+    [Fact]
+    public void CheckBlacklistWarning_IsNotPrintedAtEngineStartup()
+    {
+        _audio.WritePrompt("greeting.wav");
+        var workflowPath = WriteFile("workflow.json", """
+            { "schemaVersion": 1, "name": "valid", "startStepId": "play", "steps": [
+              { "id": "play", "type": "PlayAudio", "settings": { "audio": "greeting.wav" }, "next": { "success": "end" } },
+              { "id": "end", "type": "HangUp", "settings": {}, "next": {} } ] }
+            """);
+        var settingsPath = WriteSettings(includeUnusedKey: false);
+        var json = File.ReadAllText(settingsPath).Replace("workflow.json", workflowPath.Replace("\\", "\\\\"));
+        File.WriteAllText(settingsPath, json);
+
+        var config = EngineConfiguration.Load(settingsPath);
+        var startup = EngineStartup.Check(config);
+
+        Assert.True(startup.IsValid, string.Join(" | ", startup.Errors));
+        Assert.DoesNotContain(startup.Warnings, w => w.Contains("CheckBlacklist", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void UnusedSetting_ProducesStartupWarning()
     {
         _audio.WritePrompt("greeting.wav");

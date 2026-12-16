@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaIvr.Telephony</RootNamespace>
     <AssemblyName>NovaIvr.Telephony</AssemblyName>
-    <Version>0.7.0</Version>
+    <Version>0.7.1</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 

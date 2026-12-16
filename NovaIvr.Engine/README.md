@@ -109,5 +109,5 @@ the workflow JSON file, not to these settings.
 
 ## Logs
 
-The console and `logs\nova-ivr-siptest-YYYYMMDD.log` next to the program. One file per day,
+The console and `logs\nova-ivr-engine-YYYYMMDD.log` next to the program. One file per day,
 14 days kept.

@@ -87,6 +87,11 @@ public static class EngineStartup
 
             foreach (var issue in validation.Warnings)
             {
+                if (string.Equals(issue.Message, "The workflow has no CheckBlacklist step.", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 warnings.Add($"Workflow validation warning: {issue}");
             }
 

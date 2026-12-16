@@ -100,7 +100,13 @@ public sealed class EngineSipTests : IDisposable
         };
         settings.Validate();
 
-        var server = new SipTestServer(settings, logDirectory);
+        var displayOptions = new SipLogOptions
+        {
+            FilePrefix = "nova-ivr-engine-",
+            StopMessage = "Stopping the engine.",
+            LogDemoPrompt = false,
+        };
+        var server = new SipTestServer(settings, logDirectory, displayOptions);
         server.CallHandler = handler;
         server.Start();
         return server;
@@ -108,7 +114,7 @@ public sealed class EngineSipTests : IDisposable
 
     private static string ReadLog(string directory)
     {
-        var file = Directory.EnumerateFiles(directory, "nova-ivr-siptest-*.log").OrderBy(name => name).Last();
+        var file = Directory.EnumerateFiles(directory, "nova-ivr-engine-*.log").OrderBy(name => name).Last();
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
@@ -531,6 +537,156 @@ public sealed class EngineSipTests : IDisposable
         var log = ReadLog(logDirectory);
         Assert.Contains("digits '123'", log);
         Assert.Contains("prompt 'goodbye.wav': outcome Completed", log);
+    }
+
+    [Fact]
+    public async Task A1_FixedLengthCode_TypedWithoutEndKey_CompletesImmediately()
+    {
+        var logDirectory = CreateLogDirectory();
+        using var server = CreateServer(SampleWorkflow(), logKeyValues: true, logDirectory: logDirectory);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(150);
+        await caller.SendKeyAsync('1'); // menu selection during greeting
+
+        await Task.Delay(180);
+        foreach (var c in "1856") await caller.SendKeyAsync(c); // no end key
+
+        await Task.Delay(1500); // grace period
+        await TestVoice.SendSpeechAsync(caller, 70);
+        await caller.SendKeyAsync('#');
+
+        Assert.True(await TestVoice.WaitUntilAsync(() => caller.ByeCount >= 1, 20000), "The engine did not hang up after the workflow.");
+        Assert.True(await TestVoice.WaitUntilAsync(() => server.Calls.Count == 1, 5000), "The call did not finish.");
+
+        var log = ReadLog(logDirectory);
+        Assert.Contains("digits '1856'", log);
+        Assert.Contains("workflow finished: status Completed", log);
+        Assert.Single(RecordingFiles(_recordingsFolder, "*.wav"));
+        Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
+    }
+
+    [Fact]
+    public async Task A3_ShortCodeWithEndKey_IsInvalidAndPlaysRetryPrompt()
+    {
+        var logDirectory = CreateLogDirectory();
+        using var server = CreateServer(SampleWorkflow(), logKeyValues: true, logDirectory: logDirectory);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(150);
+        await caller.SendKeyAsync('1');
+
+        await Task.Delay(180);
+        await caller.SendKeyAsync('1');
+        await caller.SendKeyAsync('2');
+        await caller.SendKeyAsync('#'); // too short -> invalid
+
+        await Task.Delay(300);
+        var log = ReadLog(logDirectory);
+        Assert.Contains("prompt='CodeRetry.wav'", log);
+
+        // finish the call cleanly
+        await caller.HangUpAsync();
+        Assert.True(await TestVoice.WaitUntilAsync(() => server.Calls.Count == 1, 10000), "The call did not finish.");
+        Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
+    }
+
+    [Fact]
+    public async Task A4_HangUpDuringGracePeriod_EndsCleanly()
+    {
+        var logDirectory = CreateLogDirectory();
+        using var server = CreateServer(SampleWorkflow(), logKeyValues: false, logDirectory: logDirectory);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(150);
+        await caller.SendKeyAsync('1');
+
+        await Task.Delay(180);
+        foreach (var c in "1856") await caller.SendKeyAsync(c); // triggers grace period
+        await Task.Delay(100);
+        await caller.HangUpAsync();
+
+        Assert.True(await TestVoice.WaitUntilAsync(() => server.Calls.Count == 1, 10000), "The call did not finish.");
+        await Task.Delay(300);
+        var call = server.Calls[0];
+        Assert.Contains("caller hung up", call.EndReason);
+        Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
+    }
+
+    [Fact]
+    public async Task B1_TwoRecordVoiceSteps_ProduceTwoDistinctFiles()
+    {
+        var logDirectory = CreateLogDirectory();
+        var workflow = WorkflowParser.Parse("""
+            { "schemaVersion": 1, "name": "two-record", "startStepId": "menu", "steps": [
+              { "id": "menu", "type": "Menu",
+                "settings": { "prompt": "greeting.wav", "keys": [ "1" ], "timeoutSeconds": 2, "maxAttempts": 1 },
+                "next": { "1": "rec1", "timeout": "end", "invalid": "end" } },
+              { "id": "rec1", "type": "RecordVoice",
+                "settings": { "prompt": "problem.wav", "maxSeconds": 10, "minSeconds": 1, "silenceTimeoutSeconds": 2, "maxAttempts": 1, "endKey": "#" },
+                "next": { "success": "rec2", "silent": "rec2", "error": "rec2" } },
+              { "id": "rec2", "type": "RecordVoice",
+                "settings": { "prompt": "problem.wav", "maxSeconds": 10, "minSeconds": 1, "silenceTimeoutSeconds": 2, "maxAttempts": 1, "endKey": "#" },
+                "next": { "success": "end", "silent": "end", "error": "end" } },
+              { "id": "end", "type": "HangUp", "settings": {}, "next": {} } ] }
+            """);
+        using var server = CreateServer(workflow, logKeyValues: false, logDirectory: logDirectory);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(150);
+        await caller.SendKeyAsync('1');
+        await Task.Delay(180);
+        await TestVoice.SendSpeechAsync(caller, 70);
+        await caller.SendKeyAsync('#');
+        await Task.Delay(950);
+        await TestVoice.SendSpeechAsync(caller, 70);
+        await caller.SendKeyAsync('#');
+
+        Assert.True(await TestVoice.WaitUntilAsync(() => caller.ByeCount >= 1, 20000), "The engine did not hang up.");
+        Assert.True(await TestVoice.WaitUntilAsync(() => server.Calls.Count == 1, 5000), "The call did not finish.");
+
+        var files = RecordingFiles(_recordingsFolder, "*.wav");
+        Assert.Equal(2, files.Count);
+        Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
+    }
+
+    [Fact]
+    public async Task B2_SilentFirstAttemptThenGoodRetry_ReferencesRightFile()
+    {
+        var logDirectory = CreateLogDirectory();
+        using var server = CreateServer(SampleWorkflow(), logKeyValues: true, logDirectory: logDirectory);
+        using var caller = new TestSipCaller(server.LocalEndPoint);
+
+        var response = await caller.InviteAsync();
+        Assert.Equal(SIPResponseStatusCodesEnum.Ok, response.Status);
+
+        await Task.Delay(150);
+        await caller.SendKeyAsync('1');
+        await Task.Delay(180);
+        await PressCodeAsync(caller, "1856");
+        await Task.Delay(12000); // first attempt ends by initial silence (silent)
+        await Task.Delay(300);
+        await TestVoice.SendSpeechAsync(caller, 70); // good retry
+        await caller.SendKeyAsync('#');
+
+        Assert.True(await TestVoice.WaitUntilAsync(() => caller.ByeCount >= 1, 20000), "The engine did not hang up.");
+        Assert.True(await TestVoice.WaitUntilAsync(() => server.Calls.Count == 1, 5000), "The call did not finish.");
+
+        var log = ReadLog(logDirectory);
+        Assert.Contains("attempt-2.wav", log);
+        Assert.Empty(RecordingFiles(_recordingsFolder, "*.part"));
     }
 
     private sealed class FailFirstHandler : ICallHandler

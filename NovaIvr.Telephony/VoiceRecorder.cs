@@ -126,7 +126,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
                 return result;
             }
 
-            var attemptFile = Path.Combine(folderPath, $"attempt-{attempt}.wav");
+            var attemptFile = Path.Combine(folderPath, $"attempt-{options.FirstAttemptNumber + attempt - 1}.wav");
             if (!RecordingPaths.IsInside(recordingsRoot, attemptFile))
             {
                 _log.Error($"[{_callId}] recording path is outside the recordings folder. Recording refused.");
