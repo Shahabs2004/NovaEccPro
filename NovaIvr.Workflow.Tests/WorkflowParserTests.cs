@@ -53,10 +53,10 @@ public sealed class WorkflowParserTests
     {
         var error = Assert.Throws<WorkflowParseException>(() => WorkflowParser.Parse("""
             { "schemaVersion": 1, "name": "x", "startStepId": "a", "steps": [
-              { "id": "a", "type": "RecordVoice", "settings": {}, "next": {} } ] }
+              { "id": "a", "type": "DefinitelyUnknown", "settings": {}, "next": {} } ] }
             """));
 
-        Assert.Contains("RecordVoice", error.Message);
+        Assert.Contains("DefinitelyUnknown", error.Message);
         Assert.Contains("unknown type", error.Message);
     }
 

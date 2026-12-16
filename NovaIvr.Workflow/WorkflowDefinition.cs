@@ -7,6 +7,8 @@ public static class WorkflowStepTypes
 {
     public const string PlayAudio = "PlayAudio";
     public const string CollectDigits = "CollectDigits";
+    public const string RecordVoice = "RecordVoice";
+    public const string Menu = "Menu";
     public const string CheckBlacklist = "CheckBlacklist";
     public const string SetVariable = "SetVariable";
     public const string Compare = "Compare";
@@ -15,7 +17,7 @@ public static class WorkflowStepTypes
 
     public static readonly IReadOnlyList<string> Known = new[]
     {
-        PlayAudio, CollectDigits, CheckBlacklist, SetVariable, Compare, SaveCallData, HangUp,
+        PlayAudio, CollectDigits, RecordVoice, Menu, CheckBlacklist, SetVariable, Compare, SaveCallData, HangUp,
     };
 
     public static bool IsKnown(string? type)

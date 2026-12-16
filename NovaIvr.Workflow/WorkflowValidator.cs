@@ -41,7 +41,7 @@ public static class WorkflowValidator
         "equals", "notEquals", "isEmpty", "notEmpty", "greater", "less",
     };
 
-    private static readonly string[] AutomaticVariables = { "CallId", "CallerID", "CalledNumber", "IsBlacklisted", "CallerCode" };
+    private static readonly string[] AutomaticVariables = { "CallId", "CallerID", "CalledNumber", "IsBlacklisted", "CallerCode", "MenuSelection", "RecordingPath", "RecordingDuration", "RecordingAttempt" };
 
     public static WorkflowValidationResult Validate(WorkflowDefinition? workflow)
     {
@@ -119,6 +119,101 @@ public static class WorkflowValidator
                     {
                         errors.Add(new ValidationIssue(step.Id,
                             $"minDigits ({min.Value}) is greater than maxDigits ({max.Value})."));
+                    }
+
+                    break;
+
+                case WorkflowStepTypes.RecordVoice:
+                    RequireText(step, "prompt", errors);
+
+                    ValidateOptionalInt(step, "maxSeconds", 1, errors);
+                    ValidateOptionalInt(step, "minSeconds", 0, errors);
+                    ValidateOptionalInt(step, "silenceTimeoutSeconds", 1, errors);
+                    ValidateOptionalInt(step, "maxAttempts", 1, errors);
+
+                    // minSeconds <= maxSeconds using effective values (defaults included).
+                    var rvMax = step.GetInt("maxSeconds") ?? 60;
+                    var rvMin = step.GetInt("minSeconds") ?? 1;
+                    if (step.GetInt("maxSeconds").HasValue || step.GetInt("minSeconds").HasValue)
+                    {
+                        if (rvMin > rvMax)
+                        {
+                            errors.Add(new ValidationIssue(step.Id,
+                                $"minSeconds ({rvMin}) is greater than maxSeconds ({rvMax})."));
+                        }
+                    }
+
+                    // endKey validation.
+                    if (step.TryGetSetting("endKey", out _))
+                    {
+                        var ek = step.GetText("endKey");
+                        if (ek == null || !IsValidEndKey(ek))
+                        {
+                            errors.Add(new ValidationIssue(step.Id,
+                                $"The setting 'endKey' is '{ek}'. It must be one of 0-9, #, * or empty."));
+                        }
+                    }
+
+                    break;
+
+                case WorkflowStepTypes.Menu:
+                    RequireText(step, "prompt", errors);
+
+                    // keys
+                    if (!step.TryGetSetting("keys", out _))
+                    {
+                        errors.Add(new ValidationIssue(step.Id, "The setting 'keys' is missing."));
+                    }
+                    else if (step.GetTextList("keys") == null)
+                    {
+                        errors.Add(new ValidationIssue(step.Id, "The setting 'keys' must be a list of keys."));
+                    }
+                    else
+                    {
+                        var keyList = step.GetTextList("keys")!;
+                        if (keyList.Count == 0)
+                        {
+                            errors.Add(new ValidationIssue(step.Id, "The setting 'keys' must not be empty."));
+                        }
+
+                        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (var k in keyList)
+                        {
+                            if (k.Length != 1 || !IsValidMenuKey(k))
+                            {
+                                errors.Add(new ValidationIssue(step.Id,
+                                    $"The key '{k}' is not allowed. Each key must be a single character 0-9, # or *."));
+                            }
+
+                            if (!seenKeys.Add(k))
+                            {
+                                errors.Add(new ValidationIssue(step.Id,
+                                    $"The setting 'keys' contains a duplicate key '{k}'."));
+                            }
+                        }
+
+                        // every key outcome needs a next step
+                        foreach (var k in keyList.Distinct(StringComparer.Ordinal))
+                        {
+                            if (!step.Next.ContainsKey(k))
+                            {
+                                errors.Add(new ValidationIssue(step.Id,
+                                    $"The outcome '{k}' has no next step."));
+                            }
+                        }
+                    }
+
+                    ValidateOptionalInt(step, "timeoutSeconds", 1, errors);
+                    ValidateOptionalInt(step, "maxAttempts", 1, errors);
+
+                    if (step.TryGetSetting("output", out _))
+                    {
+                        var outName = step.GetText("output");
+                        if (string.IsNullOrWhiteSpace(outName) || !IsValidVariableName(outName!))
+                        {
+                            errors.Add(new ValidationIssue(step.Id,
+                                $"The setting 'output' is '{outName}'. It must be a valid variable name."));
+                        }
                     }
 
                     break;
@@ -360,6 +455,26 @@ public static class WorkflowValidator
                     }
 
                     break;
+
+                case WorkflowStepTypes.RecordVoice:
+                    setVariables.Add("RecordingPath");
+                    setVariables.Add("RecordingDuration");
+                    setVariables.Add("RecordingAttempt");
+                    break;
+
+                case WorkflowStepTypes.Menu:
+                    var menuOutput = step.GetText("output");
+                    if (string.IsNullOrWhiteSpace(menuOutput))
+                    {
+                        menuOutput = "MenuSelection";
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(menuOutput))
+                    {
+                        setVariables.Add(menuOutput);
+                    }
+
+                    break;
             }
         }
 
@@ -391,6 +506,43 @@ public static class WorkflowValidator
             errors.Add(new ValidationIssue(step.Id, $"The setting '{name}' is missing."));
         }
     }
+
+    private static void ValidateOptionalInt(WorkflowStep step, string name, int minimum, List<ValidationIssue> errors)
+    {
+        if (!step.TryGetSetting(name, out _))
+        {
+            return;
+        }
+
+        var value = step.GetInt(name);
+        if (value == null)
+        {
+            errors.Add(new ValidationIssue(step.Id, $"The setting '{name}' is missing or not a whole number."));
+            return;
+        }
+
+        if (value.Value < minimum)
+        {
+            errors.Add(new ValidationIssue(step.Id, $"The setting '{name}' is {value.Value}. It must be at least {minimum}."));
+        }
+    }
+
+    private static bool IsValidEndKey(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return true;
+        }
+
+        return value.Length == 1 && ((value[0] >= '0' && value[0] <= '9') || value[0] == '#' || value[0] == '*');
+    }
+
+    private static bool IsValidMenuKey(string value)
+        => value.Length == 1 && ((value[0] >= '0' && value[0] <= '9') || value[0] == '#' || value[0] == '*');
+
+    private static bool IsValidVariableName(string value)
+        => !string.IsNullOrWhiteSpace(value)
+            && System.Text.RegularExpressions.Regex.IsMatch(value, @"^[A-Za-z_][A-Za-z0-9_]*$");
 
     private static int? RequireInt(WorkflowStep step, string name, int minimum, List<ValidationIssue> errors)
     {
