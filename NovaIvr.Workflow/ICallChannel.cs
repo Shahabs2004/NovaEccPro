@@ -26,7 +26,11 @@ public sealed record RecordResult(RecordOutcome Outcome, string RecordingPath = 
 }
 
 /// <summary>The settings of one digit collection: what to play and what to accept.</summary>
-public sealed record DigitsRequest(string Prompt, int MinDigits, int MaxDigits, string EndKey, int TimeoutSeconds);
+public sealed record DigitsRequest(string Prompt, int MinDigits, int MaxDigits, string EndKey, int TimeoutSeconds)
+{
+    /// <summary>The keys that count as digits. Default "0123456789". Menu adds '#' and '*'.</summary>
+    public string AllowedDigits { get; init; } = "0123456789";
+}
 
 /// <summary>How one digit collection ended.</summary>
 public enum DigitsOutcome
