@@ -193,7 +193,7 @@ public static class EngineStartup
 
         if (!schemaOk)
         {
-            errors.Add("The database schema is missing or older than this engine; ask the DBA to run sql\\ivr-schema.sql.");
+            errors.Add("The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
         }
 
         if (schemaOk)

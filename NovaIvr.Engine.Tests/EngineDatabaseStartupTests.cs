@@ -43,6 +43,16 @@ public sealed class EngineDatabaseStartupTests
     }
 
     [Fact]
+    public async Task Db_OldSchema_MessageNamesSchemaAndPermissions()
+    {
+        var store = new FakeWorkflowStore { SchemaOk = false };
+        var result = await EngineStartup.CheckAsync(DbConfig("main"), store);
+        Assert.Contains(
+            "The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.",
+            result.Errors);
+    }
+
+    [Fact]
     public async Task Db_NotFound_IsRefused()
     {
         var store = new FakeWorkflowStore { Exists = false, SchemaOk = true };

@@ -69,6 +69,43 @@ public sealed class EngineSecretTests : IDisposable
         return capturedOut.ToString() + capturedError.ToString();
     }
 
+    private static async Task<string> RunMainAsync(params string[] args)
+    {
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        var capturedOut = new StringWriter();
+        var capturedError = new StringWriter();
+        Console.SetOut(capturedOut);
+        Console.SetError(capturedError);
+        try
+        {
+            await Program.Main(args);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+
+        return capturedOut.ToString() + capturedError.ToString();
+    }
+
+    private static void AssertSecretNotInLogs(string secret, string whole)
+    {
+        var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
+        if (!Directory.Exists(logDirectory))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.GetFiles(logDirectory, "*.log"))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain(secret, text);
+            Assert.DoesNotContain(whole, text);
+        }
+    }
+
     [Fact]
     public async Task Secret_Unreachable_DoesNotLeakConnectionString()
     {
@@ -96,6 +133,58 @@ public sealed class EngineSecretTests : IDisposable
         Assert.Contains("workflowName is required", output);
         Assert.DoesNotContain(fakePassword, output);
         Assert.DoesNotContain(fakeConnStr, output);
+    }
+
+    [Fact]
+    public async Task Secret_MalformedConnectionString_DoesNotLeak()
+    {
+        const string fakePassword = "Secret-123";
+        const string fakeConnStr = "Password=Secret-123;;Server";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+
+        var settings = WriteSettings("Database", "main");
+        var output = await RunProgramAsync(settings);
+
+        Assert.Contains("connection string is not valid", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
+    }
+
+    [Fact]
+    public async Task Secret_MalformedConnectionString_Import_DoesNotLeak()
+    {
+        const string fakePassword = "Secret-123";
+        const string fakeConnStr = "Password=Secret-123;;Server";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+
+        var workflowPath = Path.Combine(_root, "workflow.json");
+        File.WriteAllText(workflowPath,
+            "{\"schemaVersion\":1,\"name\":\"ok\",\"startStepId\":\"end\",\"steps\":[{\"id\":\"end\",\"type\":\"HangUp\",\"settings\":{},\"next\":{}}]}");
+
+        var output = await RunMainAsync("--import-workflow", workflowPath, "--name", "main");
+
+        Assert.Contains("connection string is not valid", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
+    }
+
+    [Fact]
+    public async Task Secret_Unreachable_NamesServerAndDatabase_NotCredentials()
+    {
+        const string fakePassword = "P@ssw0rd!Secret-98";
+        const string fakeConnStr = $"Server=127.0.0.1,1;Database=NovaIvrLookup;User Id=sa;Password={fakePassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=2";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+
+        var settings = WriteSettings("Database", "main");
+        var output = await RunProgramAsync(settings);
+
+        Assert.Contains("127.0.0.1,1", output);
+        Assert.Contains("NovaIvrLookup", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
     }
 
     [Fact]

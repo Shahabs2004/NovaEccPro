@@ -58,6 +58,11 @@ public static class Program
             {
                 store = new IvrStore(connectionString!);
             }
+            catch (ArgumentException)
+            {
+                Console.Error.WriteLine("Error: The database connection string is not valid.");
+                return 1;
+            }
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"Error: The database is not reachable: {ex.Message}");
@@ -209,6 +214,11 @@ public static class Program
         {
             store = new IvrStore(connectionString!);
         }
+        catch (ArgumentException)
+        {
+            Console.Error.WriteLine("Error: The database connection string is not valid.");
+            return 1;
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: The database is not reachable: {ex.Message}");
@@ -219,7 +229,7 @@ public static class Program
         {
             if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
             {
-                Console.Error.WriteLine("Error: The database schema is missing or older than this engine; ask the DBA to run sql\\ivr-schema.sql.");
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
                 return 1;
             }
         }

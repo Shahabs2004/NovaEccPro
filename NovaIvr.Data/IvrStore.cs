@@ -19,6 +19,8 @@ public sealed class IvrStore : IWorkflowStore
     private const int NameLength = 200;
 
     private readonly DbContextOptions<IvrDbContext> _options;
+    private readonly string _server;
+    private readonly string _database;
 
     public IvrStore(string connectionString)
     {
@@ -26,6 +28,19 @@ public sealed class IvrStore : IWorkflowStore
         {
             throw new ArgumentException("A connection string is needed.", nameof(connectionString));
         }
+
+        SqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException("The connection string is not valid.", nameof(connectionString));
+        }
+
+        _server = builder.DataSource;
+        _database = builder.InitialCatalog;
 
         _options = new DbContextOptionsBuilder<IvrDbContext>()
             .UseSqlServer(connectionString)
@@ -349,9 +364,13 @@ public sealed class IvrStore : IWorkflowStore
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
 
-                return ids.Contains(ExpectedMigrationId);
+                return ids.Count > 0
+                    && string.Equals(
+                        ids.OrderBy(id => id, StringComparer.Ordinal).Last(),
+                        ExpectedMigrationId,
+                        StringComparison.Ordinal);
             }
-            catch
+            catch (SqlException ex) when (ex.Number is 208 or 229)
             {
                 return false;
             }
@@ -738,7 +757,7 @@ public sealed class IvrStore : IWorkflowStore
         catch (SqlException ex)
         {
             throw new IvrStoreException(
-                "The IVR database could not be reached or a command failed. Check the connection string and the server.",
+                $"The IVR database on server '{_server}', database '{_database}' could not be reached or a command failed.",
                 ex);
         }
     }

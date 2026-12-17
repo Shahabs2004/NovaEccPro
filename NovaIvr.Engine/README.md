@@ -147,9 +147,30 @@ The schema is in `sql\ivr-schema.sql` (copy it to the server). The engine never 
 changes the schema at runtime. If the schema is missing or older than this engine build, the
 engine refuses to start and asks the DBA to run `sql\ivr-schema.sql`.
 
-Minimum rights are in `sql\ivr-engine-permissions.sql`. The runtime account gets SELECT only.
-The import account additionally needs INSERT and UPDATE on `Workflow`, `WorkflowDraft` and
-`WorkflowVersion`, plus EXECUTE on `sp_getapplock`.
+Minimum rights are in `sql\ivr-engine-permissions.sql`. The runtime account gets SELECT only, on
+`Workflow`, `WorkflowVersion` and `__EFMigrationsHistory`.
+
+Import/admin rights, derived from the code:
+
+| Operation | Tables | Rights |
+|---|---|---|
+| Startup schema check (`HasExpectedSchemaAsync`) | `__EFMigrationsHistory` | SELECT |
+| Startup load workflow (`GetPublishedByNameAsync`) | `Workflow`, `WorkflowVersion` | SELECT |
+| Import: list and find workflow (`ListWorkflowsAsync`, `WorkflowExistsByNameAsync`) | `Workflow` | SELECT |
+| Import: create workflow (`CreateWorkflowAsync`) | `Workflow` | SELECT, INSERT |
+| Import: save draft (`SaveDraftAsync`) | `Workflow`, `WorkflowDraft` | SELECT, INSERT, UPDATE |
+| Import: publish (`PublishAsync`, `InsertVersionAsync`) | `WorkflowDraft`, `Workflow`, `WorkflowVersion` | SELECT (`WorkflowDraft`), SELECT + UPDATE (`Workflow`), SELECT + INSERT (`WorkflowVersion`) |
+
+Notes, derived from the code:
+
+- Publishing inserts a new `WorkflowVersion` row and updates `Workflow.UpdatedUtc`. It does not
+  update or delete `WorkflowVersion` rows, so no UPDATE right is needed on `WorkflowVersion`.
+- Publishing does not delete the draft. The draft stays in `WorkflowDraft` and is overwritten on
+  the next save, so no DELETE right is needed.
+- `sp_getapplock` is a system stored procedure that every database user can execute. The
+  permissions script does not grant EXECUTE on it.
+- The import command also runs the schema check, so the import account needs SELECT on
+  `__EFMigrationsHistory`.
 
 ## Logs
 
