@@ -23,11 +23,18 @@ public sealed class EngineConfiguration
         "logKeyValues", "recordingsFolder", "recordStartBeep", "recordInitialSilenceTimeoutSeconds",
         "recordSilenceThresholdDb", "minFreeDiskMegabytes", "hangUpDelayMilliseconds",
         "maxCallSeconds", "maxConcurrentCalls", "logLevel",
+        "workflowSource", "workflowName",
     };
+
+    public const string DefaultWorkflowSource = "File";
 
     public SipTestSettings Sip { get; init; } = new() { AudioFolder = DefaultAudioFolder };
 
     public string WorkflowFile { get; init; } = DefaultWorkflowFile;
+
+    public string WorkflowSource { get; init; } = DefaultWorkflowSource;
+
+    public string WorkflowName { get; init; } = "";
 
     public string SettingsPath { get; init; } = "";
 
@@ -38,6 +45,8 @@ public sealed class EngineConfiguration
         var sip = SipTestSettings.Load(path);
 
         string? workflowFile = null;
+        string? workflowSource = null;
+        string? workflowName = null;
         var hasAudioFolder = false;
         var unusedSettingKeys = new List<string>();
         try
@@ -55,6 +64,18 @@ public sealed class EngineConfiguration
                     if (string.Equals(property.Name, "workflowFile", StringComparison.OrdinalIgnoreCase))
                     {
                         workflowFile = property.Value.ValueKind == JsonValueKind.String
+                            ? property.Value.GetString()
+                            : null;
+                    }
+                    else if (string.Equals(property.Name, "workflowSource", StringComparison.OrdinalIgnoreCase))
+                    {
+                        workflowSource = property.Value.ValueKind == JsonValueKind.String
+                            ? property.Value.GetString()
+                            : null;
+                    }
+                    else if (string.Equals(property.Name, "workflowName", StringComparison.OrdinalIgnoreCase))
+                    {
+                        workflowName = property.Value.ValueKind == JsonValueKind.String
                             ? property.Value.GetString()
                             : null;
                     }
@@ -85,10 +106,17 @@ public sealed class EngineConfiguration
             workflowFile = DefaultWorkflowFile;
         }
 
+        if (string.IsNullOrWhiteSpace(workflowSource))
+        {
+            workflowSource = DefaultWorkflowSource;
+        }
+
         return new EngineConfiguration
         {
             Sip = sip,
             WorkflowFile = workflowFile,
+            WorkflowSource = workflowSource,
+            WorkflowName = workflowName ?? "",
             SettingsPath = path,
             UnusedSettingKeys = unusedSettingKeys,
         };
@@ -104,5 +132,57 @@ public sealed class EngineConfiguration
 
         var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         return Path.GetFullPath(Path.Combine(root, WorkflowFile));
+    }
+
+    /// <summary>
+    /// Resolves the SQL connection string. The environment variable wins; otherwise an optional
+    /// appsettings.local.json next to the program (gitignored) is read. Returns null when none is set.
+    /// </summary>
+    public static string? ResolveConnectionString(string? baseDirectory = null)
+    {
+        var fromEnv = Environment.GetEnvironmentVariable("NOVAIVR_CONNECTION_STRING");
+        if (!string.IsNullOrWhiteSpace(fromEnv))
+        {
+            return fromEnv.Trim();
+        }
+
+        var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+        var localPath = Path.Combine(root, "appsettings.local.json");
+        if (!File.Exists(localPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(localPath), new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true,
+            });
+
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("connectionString", out var value)
+                && value.ValueKind == JsonValueKind.String)
+            {
+                var text = value.GetString();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return text!.Trim();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore a broken local file; the caller reports the missing connection string.
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return null;
     }
 }

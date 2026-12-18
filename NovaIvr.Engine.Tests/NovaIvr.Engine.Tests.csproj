@@ -24,11 +24,13 @@
     <ProjectReference Include="..\NovaIvr.Engine\NovaIvr.Engine.csproj" />
     <ProjectReference Include="..\NovaIvr.Telephony\NovaIvr.Telephony.csproj" />
     <ProjectReference Include="..\NovaIvr.Workflow\NovaIvr.Workflow.csproj" />
+    <ProjectReference Include="..\NovaIvr.Data\NovaIvr.Data.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="..\NovaIvr.Engine\sample-workflow.json" Link="sample-workflow.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\NovaIvr.Engine\appsettings.json" Link="engine-appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

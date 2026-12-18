@@ -244,8 +244,8 @@ public sealed class EngineStartupTests : IDisposable
     }
 
     [Fact]
-    public void S8_ProgramVersion_Is070()
+    public void S8_ProgramVersion_Is080()
     {
-        Assert.Equal("0.7.1", Program.GetVersion());
+        Assert.Equal("0.8.0", Program.GetVersion());
     }
 }

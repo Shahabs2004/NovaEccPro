@@ -1,3 +1,4 @@
+using NovaIvr.Data;
 using NovaIvr.Telephony;
 using NovaIvr.Workflow;
 
@@ -124,6 +125,159 @@ public static class EngineStartup
                         $"These prompt files are missing from the audio folder '{audioFolder}': {string.Join(", ", missing)}.");
                 }
             }
+        }
+
+        return new EngineStartupResult(errors, warnings, workflow, workflowPath);
+    }
+
+    public static Task<EngineStartupResult> CheckAsync(
+        EngineConfiguration configuration,
+        IWorkflowStore? store,
+        string? baseDirectory = null,
+        CancellationToken cancellationToken = default)
+    {
+        var source = configuration.WorkflowSource ?? EngineConfiguration.DefaultWorkflowSource;
+        if (!string.Equals(source, "Database", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(Check(configuration, baseDirectory));
+        }
+
+        return CheckDatabaseAsync(configuration, store, baseDirectory, cancellationToken);
+    }
+
+    private static async Task<EngineStartupResult> CheckDatabaseAsync(
+        EngineConfiguration configuration,
+        IWorkflowStore? store,
+        string? baseDirectory,
+        CancellationToken cancellationToken)
+    {
+        var errors = new List<string>();
+        var warnings = new List<string>();
+        var workflowName = configuration.WorkflowName?.Trim() ?? "";
+        var workflowPath = $"database:{workflowName}";
+
+        if (workflowName.Length == 0)
+        {
+            errors.Add("workflowName is required when workflowSource is Database.");
+            return new EngineStartupResult(errors, warnings, null, workflowPath);
+        }
+
+        if (store == null)
+        {
+            errors.Add("The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
+            return new EngineStartupResult(errors, warnings, null, workflowPath);
+        }
+
+        bool schemaOk;
+        bool exists;
+        PublishedWorkflow? published;
+        try
+        {
+            schemaOk = await store.HasExpectedSchemaAsync(cancellationToken).ConfigureAwait(false);
+            if (schemaOk)
+            {
+                exists = await store.WorkflowExistsByNameAsync(workflowName, cancellationToken).ConfigureAwait(false);
+                published = exists ? await store.GetPublishedByNameAsync(workflowName, cancellationToken).ConfigureAwait(false) : null;
+            }
+            else
+            {
+                exists = false;
+                published = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"The database is not reachable: {ex.Message}");
+            return new EngineStartupResult(errors, warnings, null, workflowPath);
+        }
+
+        if (!schemaOk)
+        {
+            errors.Add("The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+        }
+
+        if (schemaOk)
+        {
+            if (!exists)
+            {
+                errors.Add($"Workflow '{workflowName}' was not found in the database.");
+            }
+            else if (published == null)
+            {
+                errors.Add($"Workflow '{workflowName}' has no published version.");
+            }
+        }
+
+        WorkflowDefinition? workflow = null;
+        if (published != null && errors.Count == 0)
+        {
+            try
+            {
+                workflow = WorkflowParser.Parse(published.DefinitionJson);
+            }
+            catch (WorkflowParseException ex)
+            {
+                errors.Add($"The workflow '{workflowName}' is not valid: {ex.Message}");
+            }
+
+            if (workflow != null)
+            {
+                var validation = WorkflowValidator.Validate(workflow);
+                foreach (var issue in validation.Errors)
+                {
+                    errors.Add($"Workflow validation error: {issue}");
+                }
+
+                foreach (var issue in validation.Warnings)
+                {
+                    if (string.Equals(issue.Message, "The workflow has no CheckBlacklist step.", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    warnings.Add($"Workflow validation warning: {issue}");
+                }
+
+                var databaseSteps = workflow.Steps
+                    .Where(step => string.Equals(step.Type, WorkflowStepTypes.SaveCallData, StringComparison.Ordinal)
+                                   || string.Equals(step.Type, WorkflowStepTypes.CheckBlacklist, StringComparison.Ordinal))
+                    .ToList();
+                if (databaseSteps.Count > 0)
+                {
+                    var detail = string.Join("; ", databaseSteps.Select(step => $"{step.Type} step '{step.Id}'"));
+                    errors.Add(
+                        $"The engine cannot run the workflow because it has database steps: {detail}. " +
+                        "This version of the engine has no database connection. Remove the SaveCallData and CheckBlacklist steps from the workflow.");
+                }
+
+                var audioFolder = new PromptLibrary(configuration.Sip.AudioFolder, configuration.Sip.MaxPromptSeconds).Folder;
+                if (!Directory.Exists(audioFolder))
+                {
+                    errors.Add(
+                        $"The audio folder '{audioFolder}' does not exist. Create the folder with the prompt files, or set audioFolder in appsettings.json.");
+                }
+                else
+                {
+                    var missing = CollectPromptNames(workflow)
+                        .Where(name => !IsPlainFileName(name) || !File.Exists(Path.Combine(audioFolder, name)))
+                        .ToList();
+                    if (missing.Count > 0)
+                    {
+                        errors.Add(
+                            $"These prompt files are missing from the audio folder '{audioFolder}': {string.Join(", ", missing)}.");
+                    }
+                }
+            }
+        }
+
+        foreach (var unusedKey in configuration.UnusedSettingKeys)
+        {
+            warnings.Add($"setting '{unusedKey}' is not used by the engine (the workflow decides this)");
+        }
+
+        if (errors.Count > 0)
+        {
+            workflow = null;
         }
 
         return new EngineStartupResult(errors, warnings, workflow, workflowPath);

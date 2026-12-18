@@ -1,7 +1,7 @@
 # NovaIvr.Engine
 
-The first runnable NOVA IVR engine. It listens for an inbound SIP call, answers it and runs a
-workflow from a JSON file. It has no database connection in this version.
+The NOVA IVR engine. It listens for an inbound SIP call, answers it and runs a workflow.
+The workflow comes from a JSON file (default) or from SQL Server (Database mode).
 
 The engine never places a call, never transfers and never changes CUCM. It waits for CUCM to call it.
 
@@ -106,6 +106,71 @@ the workflow JSON file, not to these settings.
 | `maxCallSeconds` | `300` | Maximum length of one call. |
 | `maxConcurrentCalls` | `30` | Maximum number of calls at the same time. |
 | `logLevel` | `Information` | Log level: Debug, Information, Warning or Error. |
+
+## Workflow source
+
+The engine reads its workflow from one of two sources, set by `workflowSource` in `appsettings.json`:
+
+- `File` (default): the JSON file named by `workflowFile`.
+- `Database`: the latest published version of the workflow named by `workflowName` in SQL Server.
+  `workflowName` is required in Database mode. An empty name is a startup error.
+
+In Database mode the connection string is resolved in this order:
+
+1. The `NOVAIVR_CONNECTION_STRING` environment variable.
+2. An optional `appsettings.local.json` file next to the program (gitignored). Its format is
+   `{ "connectionString": "..." }`.
+
+The connection string is never stored in `appsettings.json`, never logged and never printed.
+Only the server and database name are shown at startup.
+
+Startup order in Database mode: configuration, then database load and validation, then port bind.
+The connection timeout is short (about 15 seconds) so the engine never hangs at startup.
+On failure the engine prints one clear error line and exits with code 1. The possible causes are:
+not reachable, workflow not found, no published version, invalid definition, missing name,
+missing connection string, or an old database schema.
+
+## Importing a workflow (admin action)
+
+`NovaIvr.Engine.exe --import-workflow <file.json> --name <name> [--publish]`
+
+The import is an ADMIN action. It uses the same connection-string sources, but the runtime engine
+account only has SELECT rights. Run it with an admin connection string, never the runtime one.
+The import refuses to run without a connection string and never prints it.
+
+By default the import saves the workflow as a draft. With `--publish` it also publishes it and
+prints the resulting version number. Importing the same name again creates a new version.
+
+## Database schema and permissions
+
+The schema is in `sql\ivr-schema.sql` (copy it to the server). The engine never creates or
+changes the schema at runtime. If the schema is missing or older than this engine build, the
+engine refuses to start and asks the DBA to run `sql\ivr-schema.sql`.
+
+Minimum rights are in `sql\ivr-engine-permissions.sql`. The runtime account gets SELECT only, on
+`Workflow`, `WorkflowVersion` and `__EFMigrationsHistory`.
+
+Import/admin rights, derived from the code:
+
+| Operation | Tables | Rights |
+|---|---|---|
+| Startup schema check (`HasExpectedSchemaAsync`) | `__EFMigrationsHistory` | SELECT |
+| Startup load workflow (`GetPublishedByNameAsync`) | `Workflow`, `WorkflowVersion` | SELECT |
+| Import: list and find workflow (`ListWorkflowsAsync`, `WorkflowExistsByNameAsync`) | `Workflow` | SELECT |
+| Import: create workflow (`CreateWorkflowAsync`) | `Workflow` | SELECT, INSERT |
+| Import: save draft (`SaveDraftAsync`) | `Workflow`, `WorkflowDraft` | SELECT, INSERT, UPDATE |
+| Import: publish (`PublishAsync`, `InsertVersionAsync`) | `WorkflowDraft`, `Workflow`, `WorkflowVersion` | SELECT (`WorkflowDraft`), SELECT + UPDATE (`Workflow`), SELECT + INSERT (`WorkflowVersion`) |
+
+Notes, derived from the code:
+
+- Publishing inserts a new `WorkflowVersion` row and updates `Workflow.UpdatedUtc`. It does not
+  update or delete `WorkflowVersion` rows, so no UPDATE right is needed on `WorkflowVersion`.
+- Publishing does not delete the draft. The draft stays in `WorkflowDraft` and is overwritten on
+  the next save, so no DELETE right is needed.
+- `sp_getapplock` is a system stored procedure that every database user can execute. The
+  permissions script does not grant EXECUTE on it.
+- The import command also runs the schema check, so the import account needs SELECT on
+  `__EFMigrationsHistory`.
 
 ## Logs
 

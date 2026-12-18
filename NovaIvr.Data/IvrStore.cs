@@ -12,12 +12,15 @@ namespace NovaIvr.Data;
 /// Reads and writes the IVR database. Every method takes the connection string from the caller
 /// through the constructor. Drafts are stored as text; only publishing checks them.
 /// </summary>
-public sealed class IvrStore
+public sealed class IvrStore : IWorkflowStore
 {
+    public const string ExpectedMigrationId = "20261209091847_InitialCreate";
     private const int PublishLockTimeoutMs = 60_000;
     private const int NameLength = 200;
 
     private readonly DbContextOptions<IvrDbContext> _options;
+    private readonly string _server;
+    private readonly string _database;
 
     public IvrStore(string connectionString)
     {
@@ -25,6 +28,19 @@ public sealed class IvrStore
         {
             throw new ArgumentException("A connection string is needed.", nameof(connectionString));
         }
+
+        SqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException("The connection string is not valid.", nameof(connectionString));
+        }
+
+        _server = builder.DataSource;
+        _database = builder.InitialCatalog;
 
         _options = new DbContextOptionsBuilder<IvrDbContext>()
             .UseSqlServer(connectionString)
@@ -291,6 +307,73 @@ public sealed class IvrStore
                 .ConfigureAwait(false);
 
             return version == null ? null : ToPublished(version);
+        }, cancellationToken);
+
+    public Task<PublishedWorkflow?> GetPublishedByNameAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Task.FromResult<PublishedWorkflow?>(null);
+        }
+
+        var cleanName = CleanName(name);
+        return RunAsync(async db =>
+        {
+            var workflowId = await db.Workflows
+                .Where(w => w.Name == cleanName)
+                .Select(w => (int?)w.Id)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            if (workflowId == null)
+            {
+                return null;
+            }
+
+            var version = await db.WorkflowVersions
+                .Where(v => v.WorkflowId == workflowId.Value)
+                .OrderByDescending(v => v.VersionNumber)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            return version == null ? null : ToPublished(version);
+        }, cancellationToken);
+    }
+
+    public Task<bool> WorkflowExistsByNameAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Task.FromResult(false);
+        }
+
+        var cleanName = CleanName(name);
+        return RunAsync(async db =>
+        {
+            return await db.Workflows.AnyAsync(w => w.Name == cleanName, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
+    }
+
+    public Task<bool> HasExpectedSchemaAsync(CancellationToken cancellationToken = default)
+        => RunAsync(async db =>
+        {
+            try
+            {
+                var ids = await db.Database
+                    .SqlQueryRaw<string>("SELECT [MigrationId] FROM [__EFMigrationsHistory]")
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                return ids.Count > 0
+                    && string.Equals(
+                        ids.OrderBy(id => id, StringComparer.Ordinal).Last(),
+                        ExpectedMigrationId,
+                        StringComparison.Ordinal);
+            }
+            catch (SqlException ex) when (ex.Number is 208 or 229)
+            {
+                return false;
+            }
         }, cancellationToken);
 
     public Task<PublishedWorkflow?> GetVersionAsync(int workflowId, int versionNumber,
@@ -674,7 +757,7 @@ public sealed class IvrStore
         catch (SqlException ex)
         {
             throw new IvrStoreException(
-                "The IVR database could not be reached or a command failed. Check the connection string and the server.",
+                $"The IVR database on server '{_server}', database '{_database}' could not be reached or a command failed.",
                 ex);
         }
     }
