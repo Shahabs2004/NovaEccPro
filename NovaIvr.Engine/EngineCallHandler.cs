@@ -9,7 +9,7 @@ namespace NovaIvr.Engine;
 /// and settings; every call gets its own channel and its own variables. A call takes one snapshot
 /// of the active workflow when it starts and uses that snapshot until it ends.
 /// </summary>
-public sealed class EngineCallHandler : ICallHandler
+public sealed class EngineCallHandler : ICallHandler, IRejectsCalledNumbers
 {
     private readonly EngineWorkflowHolder _workflowSource;
     private readonly EngineCallSettings _settings;
@@ -42,11 +42,58 @@ public sealed class EngineCallHandler : ICallHandler
     {
     }
 
+    private readonly HashSet<string> _brokenRouteLogged = new(StringComparer.Ordinal);
+
     public async Task HandleAsync(ICallContext call, CancellationToken cancellationToken)
     {
         var snapshot = _workflowSource.Current;
-        var workflow = snapshot.Workflow;
-        var published = snapshot.Published;
+        var behavior = _settings.UnknownNumberBehavior ?? "Default";
+        var called = call.CalledNumber?.Trim() ?? "";
+
+        // Routing by called number: an enabled entry point wins; otherwise the configured default.
+        WorkflowDefinition workflow = snapshot.Workflow;
+        EnginePublishedWorkflow? published = snapshot.Published;
+
+        if (snapshot.Routes.Count > 0)
+        {
+            if (snapshot.Routes.TryGetValue(called, out var routeName))
+            {
+                if (snapshot.WorkflowsByName.TryGetValue(routeName, out var routedWorkflow)
+                    && snapshot.PublishedByName.TryGetValue(routeName, out var routedPublished))
+                {
+                    workflow = routedWorkflow;
+                    published = routedPublished;
+                }
+                else
+                {
+                    // Entry point points at a workflow with no usable published version.
+                    var problem = $"{called}->{routeName}";
+                    if (_brokenRouteLogged.Add(problem))
+                    {
+                        call.Log.Error($"[{call.CallId}] entry point '{called}' references workflow '{routeName}' which has no published version.");
+                    }
+
+                    // Safest choice: fall back to the configured default workflow when it exists.
+                    if (snapshot.Published == null)
+                    {
+                        if (string.Equals(behavior, "Reject", StringComparison.OrdinalIgnoreCase))
+                        {
+                            await RejectUnknownAsync(call, cancellationToken).ConfigureAwait(false);
+                            return;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // Unknown number while entry points exist.
+                if (string.Equals(behavior, "Reject", StringComparison.OrdinalIgnoreCase))
+                {
+                    await RejectUnknownAsync(call, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+            }
+        }
 
         var channel = new EngineCallChannel(call, _settings, _workflowStore, activityTracker: _activityTracker);
         var recorder = _callStore == null
@@ -88,5 +135,53 @@ public sealed class EngineCallHandler : ICallHandler
                 "The call was cancelled.");
             await recorder.FinishAsync(finishResult, DateTime.UtcNow).ConfigureAwait(false);
         }
+    }
+
+    private async Task RejectUnknownAsync(ICallContext call, CancellationToken cancellationToken)
+    {
+        call.Log.Info($"[{call.CallId}] called number '{call.CalledNumber}' is not a configured route. Rejected.");
+
+        if (_callStore != null)
+        {
+            var callData = new CallData
+            {
+                SipCallId = call.CallId,
+                CallerNumber = call.CallerId,
+                CalledNumber = call.CalledNumber,
+                StartUtc = DateTime.UtcNow,
+                AnswerUtc = null,
+                EndUtc = DateTime.UtcNow,
+                Status = CallStatus.Rejected,
+                EndReason = "The called number is not a configured route.",
+            };
+
+            try
+            {
+                await _callStore.SaveCallAsync(callData, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                call.Log.Error($"[{call.CallId}] rejected call data was not saved: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>True when this handler would reject the called number at the SIP layer.</summary>
+    public bool RejectsCalledNumber(string? calledNumber)
+    {
+        var snapshot = _workflowSource.Current;
+        if (snapshot.Routes.Count == 0)
+        {
+            return false;
+        }
+
+        var behavior = _settings.UnknownNumberBehavior ?? "Default";
+        if (!string.Equals(behavior, "Reject", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var called = calledNumber?.Trim() ?? "";
+        return !snapshot.Routes.ContainsKey(called);
     }
 }

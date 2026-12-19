@@ -123,6 +123,7 @@ the workflow JSON file, not to these settings.
 | `workflowSource` | `File` | `File` or `Database`. |
 | `workflowName` | empty | Required name of the workflow in Database mode. |
 | `workflowReloadSeconds` | `30` | Poll interval for a new published version in Database mode. `0` turns it off. |
+| `unknownNumberBehavior` | `Default` | What to do when a call arrives for a number that is not in the entry points while entry points exist. `Default` uses the configured `workflowName`. `Reject` answers with SIP 404. |
 
 ## Workflow source
 
@@ -197,6 +198,59 @@ NovaIvr.Engine.exe --import-workflow <file.json> --name <name> --publish
 The engine picks up the new version on the next poll. No migration and no new permissions
 are needed: the runtime account already has SELECT on `Workflow` and `WorkflowVersion`.
 
+## Routing by called number (Database mode)
+
+In Database mode the engine can run a different workflow for each called number. The mapping is
+stored in the `EntryPoint` table: a called number points at a workflow. When a call arrives, the
+engine normalizes the dialed number (trim spaces, take the user part of the SIP URI) and looks it
+up in the entry points. An exact match selects that workflow. When no entry points are configured,
+or routing is not used, every call runs the configured `workflowName`, exactly as before.
+
+Only ENABLED entry points route. An entry point that points at a workflow with no published
+version never crashes a call: the engine logs one error line per problem (deduplicated) and falls
+back to the configured default workflow when it exists.
+
+### Settings
+
+- `unknownNumberBehavior`: `Default` (default) uses the configured `workflowName`; `Reject`
+  answers with SIP 404. An invalid value is a startup error.
+
+### Fallback rules
+
+- Empty entry-point table or routing not configured: the configured `workflowName` is used.
+- Unknown number with `Default`: the configured `workflowName` is used.
+- Unknown number with `Reject`: SIP 404.
+- Disabled entry point: ignored, treated as absent.
+- Broken entry point (workflow missing or unpublished): logged once, falls back to the default
+  workflow when it exists.
+
+### Hot reload
+
+Entry points are reloaded in the same poll as the published workflows (`workflowReloadSeconds`).
+Each call uses one immutable snapshot of the entry-point map and the workflows. A failed reload
+keeps the old snapshot.
+
+### Console admin commands
+
+```
+NovaIvr.Engine.exe --route-list
+NovaIvr.Engine.exe --route-add <number> <workflowName>
+NovaIvr.Engine.exe --route-remove <number>
+NovaIvr.Engine.exe --route-enable <number>
+NovaIvr.Engine.exe --route-disable <number>
+```
+
+These are ADMIN actions and use the same connection-string sources. They validate that the
+workflow exists. Exit codes follow the blacklist commands (0 success, 1 error, 2 usage).
+
+`--route-list` prints `number`, `workflow` and the enabled flag.
+
+### Upgrade notes
+
+Engine 0.13.0 adds the `Enabled` column to `EntryPoint`. Run `sql\ivr-schema.sql` first if the
+startup message says a migration was added, then check `sql\ivr-engine-permissions.sql` for the
+new SELECT right on `EntryPoint` (engine) and the SELECT/INSERT/UPDATE/DELETE rights (admin).
+
 ## Importing a workflow (admin action)
 
 `NovaIvr.Engine.exe --import-workflow <file.json> --name <name> [--publish]`
@@ -255,6 +309,11 @@ Operation -> tables -> rights, derived from the code:
 | Admin: blacklist list (`ListBlacklistAsync`) | `Blacklist` | SELECT |
 | Admin: blacklist add (`AddBlacklistAsync`) | `Blacklist` | SELECT, INSERT |
 | Admin: blacklist remove (`RemoveBlacklistAsync`) | `Blacklist` | SELECT, DELETE |
+| Engine: route lookup (startup and reload) | `EntryPoint` | SELECT |
+| Admin: route list (`ListEntryPointsAsync`) | `EntryPoint` | SELECT |
+| Admin: route add (`SetEntryPointAsync`) | `EntryPoint` | SELECT, INSERT, UPDATE |
+| Admin: route remove (`RemoveEntryPointAsync`) | `EntryPoint` | SELECT, DELETE |
+| Admin: route enable/disable (`SetEntryPointEnabledAsync`) | `EntryPoint` | SELECT, UPDATE |
 
 Notes, derived from the code:
 

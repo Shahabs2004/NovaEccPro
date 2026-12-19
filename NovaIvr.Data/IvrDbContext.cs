@@ -76,6 +76,7 @@ public sealed class IvrDbContext : DbContext
             entity.ToTable("EntryPoint");
             entity.HasKey(e => e.CalledNumber);
             entity.Property(e => e.CalledNumber).HasMaxLength(64);
+            entity.Property(e => e.Enabled).HasDefaultValue(true);
             entity.HasOne(e => e.Workflow)
                 .WithMany()
                 .HasForeignKey(e => e.WorkflowId)

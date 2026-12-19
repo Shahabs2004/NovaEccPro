@@ -7,6 +7,7 @@ namespace NovaIvr.Engine;
 /// <summary>
 /// Polls the database for a new published version of the configured workflow and activates it
 /// without restarting the engine. Runs in a background task that stops when the token is cancelled.
+/// Entry points are reloaded in the same poll, so each call uses one immutable snapshot.
 /// </summary>
 public sealed class EngineWorkflowReloader
 {
@@ -100,13 +101,14 @@ public sealed class EngineWorkflowReloader
         }
     }
 
-    /// <summary>Performs one poll: cheap version check, then full load and validation when changed.</summary>
+    /// <summary>Performs one poll: cheap version/entry-point check, then full load and validation when changed.</summary>
     public async Task PollOnceAsync(CancellationToken cancellationToken = default)
     {
-        int? latest;
+        // Load the entry points first (also detects DB failures).
+        IReadOnlyList<EntryPoint> entryPoints;
         try
         {
-            latest = await _store.GetPublishedVersionNumberAsync(_name, cancellationToken).ConfigureAwait(false);
+            entryPoints = await _store.ListEntryPointsAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsDatabaseException(ex))
         {
@@ -120,7 +122,154 @@ public sealed class EngineWorkflowReloader
             _log?.Info($"workflow '{_name}' database recovered.");
         }
 
-        if (latest is null)
+        var enabledEntryPoints = entryPoints.Where(e => e.Enabled).ToList();
+
+        // Unique workflow names that need a published version.
+        var names = new HashSet<string>(StringComparer.Ordinal) { _name };
+        foreach (var ep in enabledEntryPoints)
+        {
+            if (!string.IsNullOrWhiteSpace(ep.WorkflowName))
+            {
+                names.Add(ep.WorkflowName.Trim());
+            }
+        }
+
+        // Cheap version check for every referenced workflow.
+        var versions = new Dictionary<string, int?>(StringComparer.Ordinal);
+        foreach (var n in names)
+        {
+            int? latest;
+            try
+            {
+                latest = await _store.GetPublishedVersionNumberAsync(n, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsDatabaseException(ex))
+            {
+                HandleDbFailure(ex);
+                return;
+            }
+
+            if (_dbFailing)
+            {
+                _dbFailing = false;
+                _log?.Info($"workflow '{_name}' database recovered.");
+            }
+
+            versions[n] = latest;
+        }
+
+        var current = _holder.Current;
+
+        // Detect changes in the entry-point map.
+        bool changed = enabledEntryPoints.Count != current.Routes.Count;
+        if (!changed)
+        {
+            foreach (var ep in enabledEntryPoints)
+            {
+                if (!current.Routes.TryGetValue(ep.CalledNumber.Trim(), out var currentName)
+                    || !string.Equals(currentName, ep.WorkflowName.Trim(), StringComparison.Ordinal))
+                {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+
+        // Detect version changes.
+        if (!changed)
+        {
+            if (versions.TryGetValue(_name, out var defaultVersion)
+                && defaultVersion != current.Published?.VersionNumber)
+            {
+                changed = true;
+            }
+        }
+
+        if (!changed)
+        {
+            foreach (var (workflowName, version) in versions)
+            {
+                if (string.Equals(workflowName, _name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (current.PublishedByName.TryGetValue(workflowName, out var currentPublished))
+                {
+                    if (currentPublished.VersionNumber != version)
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+                else if (version.HasValue)
+                {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        var loaded = await LoadAsync(enabledEntryPoints, cancellationToken).ConfigureAwait(false);
+        if (loaded is null)
+        {
+            return;
+        }
+
+        var oldVersion = _holder.Current.Published?.VersionNumber;
+        _holder.Swap(loaded);
+        _log?.Info($"workflow '{_name}' switched from version {oldVersion} to version {loaded.Published?.VersionNumber}.");
+    }
+
+    /// <summary>Loads one full snapshot (default workflow + enabled entry points) or returns null when it cannot be activated.</summary>
+    public async Task<EngineWorkflowSnapshot?> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<EntryPoint> entryPoints;
+        try
+        {
+            entryPoints = await _store.ListEntryPointsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsDatabaseException(ex))
+        {
+            HandleDbFailure(ex);
+            return null;
+        }
+
+        if (_dbFailing)
+        {
+            _dbFailing = false;
+            _log?.Info($"workflow '{_name}' database recovered.");
+        }
+
+        return await LoadAsync(entryPoints.Where(e => e.Enabled), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Loads one full snapshot (default workflow + enabled entry points) or returns null when it cannot be activated.</summary>
+    public async Task<EngineWorkflowSnapshot?> LoadAsync(IEnumerable<EntryPoint> enabledEntryPoints, CancellationToken cancellationToken = default)
+    {
+        PublishedWorkflow? defaultPublished;
+        try
+        {
+            defaultPublished = await _store.GetPublishedByNameAsync(_name, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsDatabaseException(ex))
+        {
+            HandleDbFailure(ex);
+            return null;
+        }
+
+        if (_dbFailing)
+        {
+            _dbFailing = false;
+            _log?.Info($"workflow '{_name}' database recovered.");
+        }
+
+        if (defaultPublished is null)
         {
             if (!_missingLogged)
             {
@@ -128,64 +277,92 @@ public sealed class EngineWorkflowReloader
                 _missingLogged = true;
             }
 
-            return;
+            return null;
         }
 
         _missingLogged = false;
 
-        var active = _holder.Current.Published?.VersionNumber;
-        if (latest == active)
+        var defaultResult = EngineStartup.CheckPublishedWorkflow(_configuration, defaultPublished);
+        if (!defaultResult.IsValid || defaultResult.Workflow is null)
         {
-            return;
-        }
-
-        PublishedWorkflow? published;
-        try
-        {
-            published = await _store.GetPublishedByNameAsync(_name, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (IsDatabaseException(ex))
-        {
-            HandleDbFailure(ex);
-            return;
-        }
-
-        if (_dbFailing)
-        {
-            _dbFailing = false;
-            _log?.Info($"workflow '{_name}' database recovered.");
-        }
-
-        if (published is null)
-        {
-            if (!_missingLogged)
+            if (_lastInvalidVersion != defaultPublished.VersionNumber)
             {
-                _log?.Warn($"Workflow '{_name}' has no published version.");
-                _missingLogged = true;
+                var problems = string.Join("; ", defaultResult.Errors);
+                _log?.Error($"workflow '{_name}' version {defaultPublished.VersionNumber} is invalid: {problems}");
+                _lastInvalidVersion = defaultPublished.VersionNumber;
             }
 
-            return;
-        }
-
-        var result = EngineStartup.CheckPublishedWorkflow(_configuration, published);
-        if (!result.IsValid || result.Workflow is null)
-        {
-            if (_lastInvalidVersion != published.VersionNumber)
-            {
-                var problems = string.Join("; ", result.Errors);
-                _log?.Error($"workflow '{_name}' version {published.VersionNumber} is invalid: {problems}");
-                _lastInvalidVersion = published.VersionNumber;
-            }
-
-            return;
+            return null;
         }
 
         _lastInvalidVersion = null;
 
-        var oldVersion = _holder.Current.Published?.VersionNumber;
-        var newSnapshot = new EngineWorkflowSnapshot(result.Workflow, result.Published);
-        _holder.Swap(newSnapshot);
-        _log?.Info($"workflow '{_name}' switched from version {oldVersion} to version {published.VersionNumber}.");
+        var routeMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var workflows = new Dictionary<string, WorkflowDefinition>(StringComparer.Ordinal);
+        var publishedMap = new Dictionary<string, EnginePublishedWorkflow>(StringComparer.Ordinal);
+
+        workflows[_name] = defaultResult.Workflow!;
+        publishedMap[_name] = defaultResult.Published!;
+
+        foreach (var ep in enabledEntryPoints)
+        {
+            var number = ep.CalledNumber.Trim();
+            var workflowName = ep.WorkflowName.Trim();
+            if (number.Length == 0 || workflowName.Length == 0)
+            {
+                continue;
+            }
+
+            if (routeMap.ContainsKey(number))
+            {
+                continue;
+            }
+
+            routeMap[number] = workflowName;
+
+            if (workflows.ContainsKey(workflowName))
+            {
+                continue;
+            }
+
+            PublishedWorkflow? published;
+            try
+            {
+                published = await _store.GetPublishedByNameAsync(workflowName, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsDatabaseException(ex))
+            {
+                HandleDbFailure(ex);
+                return null;
+            }
+
+            if (_dbFailing)
+            {
+                _dbFailing = false;
+                _log?.Info($"workflow '{_name}' database recovered.");
+            }
+
+            if (published is null)
+            {
+                continue;
+            }
+
+            var result = EngineStartup.CheckPublishedWorkflow(_configuration, published);
+            if (!result.IsValid || result.Workflow is null)
+            {
+                continue;
+            }
+
+            workflows[workflowName] = result.Workflow!;
+            publishedMap[workflowName] = result.Published!;
+        }
+
+        return new EngineWorkflowSnapshot(
+            defaultResult.Workflow!,
+            defaultResult.Published,
+            routeMap,
+            workflows,
+            publishedMap);
     }
 
     private void HandleDbFailure(Exception ex)

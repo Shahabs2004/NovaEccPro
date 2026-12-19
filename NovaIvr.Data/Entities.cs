@@ -58,6 +58,9 @@ internal sealed class EntryPointEntity
 
     public int WorkflowId { get; set; }
 
+    /// <summary>True when this entry point is active. Defaults to true for existing rows.</summary>
+    public bool Enabled { get; set; } = true;
+
     public WorkflowEntity? Workflow { get; set; }
 }
 

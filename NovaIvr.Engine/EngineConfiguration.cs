@@ -26,6 +26,7 @@ public sealed class EngineConfiguration
         "workflowSource", "workflowName", "workflowReloadSeconds",
         "serviceStopWaitSeconds",
         "recordingRetentionDays", "recordingCleanupIntervalMinutes",
+        "unknownNumberBehavior",
     };
 
     public const string DefaultWorkflowSource = "File";
@@ -54,6 +55,10 @@ public sealed class EngineConfiguration
 
     public bool HasRecordingCleanupIntervalMinutes { get; init; }
 
+    public string UnknownNumberBehavior { get; init; } = "Default";
+
+    public bool HasUnknownNumberBehavior { get; init; }
+
     public string SettingsPath { get; init; } = "";
 
     public IReadOnlyList<string> UnusedSettingKeys { get; init; } = Array.Empty<string>();
@@ -81,6 +86,8 @@ public sealed class EngineConfiguration
         var hasRecordingRetentionDays = false;
         int? recordingCleanupIntervalMinutes = null;
         var hasRecordingCleanupIntervalMinutes = false;
+        string? unknownNumberBehavior = null;
+        var hasUnknownNumberBehavior = false;
         var unusedSettingKeys = new List<string>();
         try
         {
@@ -160,6 +167,13 @@ public sealed class EngineConfiguration
                             recordingCleanupIntervalMinutes = int.MinValue;
                         }
                     }
+                    else if (string.Equals(property.Name, "unknownNumberBehavior", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasUnknownNumberBehavior = true;
+                        unknownNumberBehavior = property.Value.ValueKind == JsonValueKind.String
+                            ? property.Value.GetString()
+                            : null;
+                    }
                     else if (string.Equals(property.Name, "audioFolder", StringComparison.OrdinalIgnoreCase))
                     {
                         hasAudioFolder = true;
@@ -196,6 +210,7 @@ public sealed class EngineConfiguration
         var resolvedStopWait = serviceStopWaitSeconds ?? 30;
         var resolvedRetention = recordingRetentionDays ?? 0;
         var resolvedInterval = recordingCleanupIntervalMinutes ?? 60;
+        var resolvedUnknown = string.IsNullOrWhiteSpace(unknownNumberBehavior) ? "Default" : unknownNumberBehavior!;
 
         return new EngineConfiguration
         {
@@ -211,6 +226,8 @@ public sealed class EngineConfiguration
             HasRecordingRetentionDays = hasRecordingRetentionDays,
             RecordingCleanupIntervalMinutes = resolvedInterval,
             HasRecordingCleanupIntervalMinutes = hasRecordingCleanupIntervalMinutes,
+            UnknownNumberBehavior = resolvedUnknown,
+            HasUnknownNumberBehavior = hasUnknownNumberBehavior,
             SettingsPath = path,
             UnusedSettingKeys = unusedSettingKeys,
         };
