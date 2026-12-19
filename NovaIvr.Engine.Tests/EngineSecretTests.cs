@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using NovaIvr.Data;
 
 namespace NovaIvr.Engine.Tests;
 
@@ -195,5 +196,98 @@ public sealed class EngineSecretTests : IDisposable
         var settings = WriteSettings("Database", "main");
         var output = await RunProgramAsync(settings);
         Assert.Contains("connection string is missing", output);
+    }
+
+    [Fact]
+    public async Task Secret_Unreachable_ShowsSqlErrorNumberAndText_NotPassword()
+    {
+        const string fakePassword = "P@ssw0rd!Secret-97";
+        const string fakeConnStr = $"Server=127.0.0.1,1;Database=NovaIvrLookup;User Id=sa;Password={fakePassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=2";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+
+        var settings = WriteSettings("Database", "main");
+        var output = await RunProgramAsync(settings);
+
+        Assert.Matches(new System.Text.RegularExpressions.Regex(@"SQL error -?\d+: \S"), output);
+        Assert.Contains("could not be reached or a command failed", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
+    }
+
+    [Fact]
+    public async Task Secret_Import_Unreachable_ShowsSqlErrorDetail_NotPassword()
+    {
+        const string fakePassword = "P@ssw0rd!Secret-96";
+        const string fakeConnStr = $"Server=127.0.0.1,1;Database=NovaIvrLookup;User Id=sa;Password={fakePassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=2";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+        var workflowPath = Path.Combine(_root, "workflow.json");
+        File.WriteAllText(workflowPath,
+            "{\"schemaVersion\":1,\"name\":\"ok\",\"startStepId\":\"end\",\"steps\":[{\"id\":\"end\",\"type\":\"HangUp\",\"settings\":{},\"next\":{}}]}");
+
+        var output = await RunMainAsync("--import-workflow", workflowPath, "--name", "main");
+
+        Assert.Contains("SQL error", output);
+        Assert.Matches(new System.Text.RegularExpressions.Regex(@"SQL error -?\d+: \S"), output);
+        Assert.Contains("127.0.0.1,1", output);
+        Assert.Contains("NovaIvrLookup", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
+    }
+
+    [Fact]
+    public async Task Secret_BlacklistAdd_Unreachable_ShowsSqlErrorDetail_NotPassword()
+    {
+        const string fakePassword = "P@ssw0rd!Secret-95";
+        const string fakeConnStr = $"Server=127.0.0.1,1;Database=NovaIvrLookup;User Id=sa;Password={fakePassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=2";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+
+        var output = await RunMainAsync("--blacklist-add", "1000", "--note", "test");
+
+        Assert.Contains("SQL error", output);
+        Assert.Matches(new System.Text.RegularExpressions.Regex(@"SQL error -?\d+: \S"), output);
+        Assert.Contains("127.0.0.1,1", output);
+        Assert.Contains("NovaIvrLookup", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
+    }
+
+    [Fact]
+    public async Task Secret_BlacklistList_MalformedConnectionString_NotLeaked()
+    {
+        const string fakePassword = "Secret-123";
+        const string fakeConnStr = "Password=Secret-123;;Server";
+        Environment.SetEnvironmentVariable("NOVAIVR_CONNECTION_STRING", fakeConnStr);
+
+        var output = await RunMainAsync("--blacklist-list");
+
+        Assert.Contains("connection string is not valid", output);
+        Assert.DoesNotContain(fakePassword, output);
+        Assert.DoesNotContain(fakeConnStr, output);
+        AssertSecretNotInLogs(fakePassword, fakeConnStr);
+    }
+
+    [Fact]
+    public void Secret_Redaction_FakePasswordInSqlErrorText_IsReplaced_NumberAndTextStay()
+    {
+        const string fakePassword = "P@ssw0rd!FakeSql-77";
+        const string fakeConnStr = $"Server=127.0.0.1,1;Database=NovaIvr;User Id=sa;Password={fakePassword};Encrypt=True;TrustServerCertificate=False";
+        var errorText = $"Login failed for user 'sa'. Attempt: {fakeConnStr}. Password was {fakePassword}.";
+
+        var error = IvrStore.CreateSqlErrorException(
+            "127.0.0.1,1", "NovaIvr", 18456, errorText, null, fakePassword, fakeConnStr);
+
+        Assert.Equal(18456, error.SqlErrorNumber);
+        Assert.Contains("18456", error.Message);
+        Assert.Contains("Login failed for user 'sa'.", error.Message);
+        Assert.Contains("***", error.Message);
+        Assert.DoesNotContain(fakePassword, error.Message);
+        Assert.DoesNotContain(fakeConnStr, error.Message);
+        Assert.NotNull(error.SqlErrorText);
+        Assert.Contains("Login failed for user 'sa'.", error.SqlErrorText!);
+        Assert.DoesNotContain(fakePassword, error.SqlErrorText!);
+        Assert.DoesNotContain(fakeConnStr, error.SqlErrorText!);
     }
 }

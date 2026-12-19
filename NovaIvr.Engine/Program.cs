@@ -17,6 +17,21 @@ public static class Program
             return await RunImportAsync(arguments).ConfigureAwait(false);
         }
 
+        if (arguments.Contains("--blacklist-add"))
+        {
+            return await RunBlacklistAddAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--blacklist-remove"))
+        {
+            return await RunBlacklistRemoveAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--blacklist-list"))
+        {
+            return await RunBlacklistListAsync(arguments).ConfigureAwait(false);
+        }
+
         if (arguments.Count > 1)
         {
             Console.Error.WriteLine("Usage: NovaIvr.Engine.exe [settings.json]");
@@ -41,7 +56,7 @@ public static class Program
             return 1;
         }
 
-        IWorkflowStore? store = null;
+        IvrStore? store = null;
         string? connectionString = null;
         var isDatabase = string.Equals(configuration.WorkflowSource, "Database", StringComparison.OrdinalIgnoreCase);
 
@@ -108,7 +123,12 @@ public static class Program
             return 1;
         }
 
-        server.CallHandler = new EngineCallHandler(startup.Workflow, EngineCallSettings.FromSipSettings(settings));
+        server.CallHandler = new EngineCallHandler(
+            startup.Workflow,
+            EngineCallSettings.FromSipSettings(settings),
+            store,
+            store,
+            startup.Published);
 
         PrintStartup(version, settingsPath, startup, settings, server, configuration, connectionString);
 
@@ -298,6 +318,164 @@ public static class Program
 
         Console.WriteLine($"Published workflow '{name!.Trim()}' version {result.Version.VersionNumber}.");
         return 0;
+    }
+
+    private static async Task<int> RunBlacklistAddAsync(List<string> arguments)
+    {
+        string? number = null;
+        string? note = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--blacklist-add" && i + 1 < arguments.Count)
+            {
+                number = arguments[i + 1];
+                i++;
+            }
+            else if (arguments[i] == "--note" && i + 1 < arguments.Count)
+            {
+                note = arguments[i + 1];
+                i++;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(number))
+        {
+            Console.Error.WriteLine("Usage: NovaIvr.Engine.exe --blacklist-add <number> [--note <text>]");
+            return 2;
+        }
+
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            await store.AddBlacklistAsync(number, note, Environment.UserName).ConfigureAwait(false);
+            Console.WriteLine($"Added {number.Trim()} to the blacklist.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunBlacklistRemoveAsync(List<string> arguments)
+    {
+        string? number = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--blacklist-remove" && i + 1 < arguments.Count)
+            {
+                number = arguments[i + 1];
+                i++;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(number))
+        {
+            Console.Error.WriteLine("Usage: NovaIvr.Engine.exe --blacklist-remove <number>");
+            return 2;
+        }
+
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            if (await store.RemoveBlacklistAsync(number).ConfigureAwait(false))
+            {
+                Console.WriteLine($"Removed {number.Trim()} from the blacklist.");
+                return 0;
+            }
+
+            Console.Error.WriteLine($"Error: The number '{number.Trim()}' is not in the blacklist.");
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunBlacklistListAsync(List<string> arguments)
+    {
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            var entries = await store.ListBlacklistAsync().ConfigureAwait(false);
+            if (entries.Count == 0)
+            {
+                Console.WriteLine("The blacklist is empty.");
+                return 0;
+            }
+
+            foreach (var entry in entries)
+            {
+                Console.WriteLine(
+                    $"{entry.Number}\t{entry.Note ?? ""}\t{entry.CreatedUtc:O}\t{entry.CreatedBy ?? ""}");
+            }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static IvrStore? OpenStore(out int exitCode)
+    {
+        exitCode = 0;
+        var connectionString = EngineConfiguration.ResolveConnectionString(AppContext.BaseDirectory);
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            Console.Error.WriteLine("Error: The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
+            exitCode = 1;
+            return null;
+        }
+
+        try
+        {
+            return new IvrStore(connectionString!);
+        }
+        catch (ArgumentException)
+        {
+            Console.Error.WriteLine("Error: The database connection string is not valid.");
+            exitCode = 1;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error: The database is not reachable: {ex.Message}");
+            exitCode = 1;
+            return null;
+        }
+    }
+
+    private static void WriteStoreError(Exception ex)
+    {
+        if (ex is IvrStoreException)
+        {
+            Console.Error.WriteLine($"Error: The database is not reachable: {ex.Message}");
+        }
+        else
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+        }
     }
 
     public static string GetVersion()

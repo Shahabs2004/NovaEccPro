@@ -61,6 +61,18 @@ internal sealed class EntryPointEntity
     public WorkflowEntity? Workflow { get; set; }
 }
 
+/// <summary>One blocked caller number. Numbers are stored trimmed, exactly as given.</summary>
+internal sealed class BlacklistEntity
+{
+    public string Number { get; set; } = "";
+
+    public string? Note { get; set; }
+
+    public DateTime CreatedUtc { get; set; }
+
+    public string? CreatedBy { get; set; }
+}
+
 /// <summary>One call, from its start to its end.</summary>
 internal sealed class CallEntity
 {

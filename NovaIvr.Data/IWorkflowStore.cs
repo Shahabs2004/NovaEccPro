@@ -18,4 +18,7 @@ public interface IWorkflowStore
 
     /// <summary>True when the database has the schema this engine build expects.</summary>
     Task<bool> HasExpectedSchemaAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>True when the trimmed number is in the blacklist. Null or empty is never blacklisted.</summary>
+    Task<bool> IsBlacklistedAsync(string? number, CancellationToken cancellationToken = default);
 }

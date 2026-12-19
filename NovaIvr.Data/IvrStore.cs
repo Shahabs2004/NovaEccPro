@@ -12,15 +12,18 @@ namespace NovaIvr.Data;
 /// Reads and writes the IVR database. Every method takes the connection string from the caller
 /// through the constructor. Drafts are stored as text; only publishing checks them.
 /// </summary>
-public sealed class IvrStore : IWorkflowStore
+public sealed class IvrStore : IWorkflowStore, ICallStore
 {
-    public const string ExpectedMigrationId = "20261209091847_InitialCreate";
+    public const string ExpectedMigrationId = "20261219074926_AddBlacklist";
     private const int PublishLockTimeoutMs = 60_000;
     private const int NameLength = 200;
+    private const int BlacklistNumberLength = 32;
 
     private readonly DbContextOptions<IvrDbContext> _options;
     private readonly string _server;
     private readonly string _database;
+    private readonly string? _password;
+    private readonly string _connectionString;
 
     public IvrStore(string connectionString)
     {
@@ -41,6 +44,8 @@ public sealed class IvrStore : IWorkflowStore
 
         _server = builder.DataSource;
         _database = builder.InitialCatalog;
+        _password = builder.Password;
+        _connectionString = connectionString;
 
         _options = new DbContextOptionsBuilder<IvrDbContext>()
             .UseSqlServer(connectionString)
@@ -187,6 +192,81 @@ public sealed class IvrStore : IWorkflowStore
             return true;
         }, cancellationToken);
     }
+
+    // ------------------------------------------------------------------ blacklist
+
+    /// <summary>True when the trimmed number is in the blacklist. Null or empty is never blacklisted.</summary>
+    public Task<bool> IsBlacklistedAsync(string? number, CancellationToken cancellationToken = default)
+    {
+        var clean = number?.Trim() ?? "";
+        if (clean.Length == 0)
+        {
+            return Task.FromResult(false);
+        }
+
+        return RunAsync(db => db.Blacklist.AnyAsync(b => b.Number == clean, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Adds one trimmed number to the blacklist. A duplicate is refused.</summary>
+    public Task AddBlacklistAsync(string number, string? note = null, string? user = null,
+        CancellationToken cancellationToken = default)
+    {
+        var clean = CleanBlacklistNumber(number);
+        return RunAsync(async db =>
+        {
+            if (await db.Blacklist.AnyAsync(b => b.Number == clean, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException($"The number '{clean}' is already in the blacklist.");
+            }
+
+            db.Blacklist.Add(new BlacklistEntity
+            {
+                Number = clean,
+                Note = note,
+                CreatedUtc = DateTime.UtcNow,
+                CreatedBy = user,
+            });
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <summary>Removes one trimmed number from the blacklist. Returns false when it is not there.</summary>
+    public Task<bool> RemoveBlacklistAsync(string number, CancellationToken cancellationToken = default)
+    {
+        var clean = number?.Trim() ?? "";
+        if (clean.Length == 0)
+        {
+            return Task.FromResult(false);
+        }
+
+        return RunAsync(async db =>
+        {
+            var existing = await db.Blacklist.FirstOrDefaultAsync(b => b.Number == clean, cancellationToken)
+                .ConfigureAwait(false);
+            if (existing == null)
+            {
+                return false;
+            }
+
+            db.Blacklist.Remove(existing);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <summary>The blacklist, ordered by number.</summary>
+    public Task<IReadOnlyList<BlacklistEntry>> ListBlacklistAsync(CancellationToken cancellationToken = default)
+        => RunAsync<IReadOnlyList<BlacklistEntry>>(async db =>
+        {
+            var rows = await db.Blacklist
+                .OrderBy(b => b.Number)
+                .Select(b => new BlacklistEntry(b.Number, b.Note, b.CreatedUtc, b.CreatedBy))
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            return rows;
+        }, cancellationToken);
 
     // ------------------------------------------------------------------ drafts
 
@@ -745,7 +825,44 @@ public sealed class IvrStore : IWorkflowStore
         return clean;
     }
 
+    private static string CleanBlacklistNumber(string? number)
+    {
+        var clean = number?.Trim() ?? "";
+        if (clean.Length == 0)
+        {
+            throw new ArgumentException("A blacklist entry needs a number.", nameof(number));
+        }
+
+        if (clean.Length > BlacklistNumberLength)
+        {
+            throw new ArgumentException($"A blacklist number is at most {BlacklistNumberLength} characters.", nameof(number));
+        }
+
+        return clean;
+    }
+
     // ------------------------------------------------------------------ database errors
+
+    /// <summary>
+    /// Builds the store error for a SQL Server failure. The SQL error number and text stay visible;
+    /// the connection string password and the whole connection string are replaced with "***".
+    /// </summary>
+    internal static IvrStoreException CreateSqlErrorException(
+        string server,
+        string database,
+        int sqlErrorNumber,
+        string sqlErrorText,
+        Exception? inner,
+        string? password,
+        string? connectionString,
+        string action = "a command failed")
+    {
+        var text = IvrErrorText.Redact(sqlErrorText, connectionString, password);
+        var message =
+            $"The IVR database on server '{server}', database '{database}' could not be reached or {action}. " +
+            $"SQL error {sqlErrorNumber}: {text}";
+        return new IvrStoreException(message, inner, sqlErrorNumber, text);
+    }
 
     private async Task<T> RunAsync<T>(Func<IvrDbContext, Task<T>> work, CancellationToken cancellationToken)
     {
@@ -756,9 +873,8 @@ public sealed class IvrStore : IWorkflowStore
         }
         catch (SqlException ex)
         {
-            throw new IvrStoreException(
-                $"The IVR database on server '{_server}', database '{_database}' could not be reached or a command failed.",
-                ex);
+            throw CreateSqlErrorException(
+                _server, _database, ex.Number, ex.Message, ex, _password, _connectionString);
         }
     }
 }
