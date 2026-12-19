@@ -16,6 +16,7 @@ internal sealed class EngineCallChannel : ICallChannel
     private readonly EngineCallSettings _settings;
     private readonly IWorkflowStore? _store;
     private readonly TimeProvider _time;
+    private readonly IRecordingActivityTracker? _activityTracker;
     private int _ignoredKeys;
     private int _recordingAttemptNumber = 1;
 
@@ -23,7 +24,8 @@ internal sealed class EngineCallChannel : ICallChannel
         ICallContext context,
         EngineCallSettings settings,
         IWorkflowStore? store = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        IRecordingActivityTracker? activityTracker = null)
     {
         _context = context;
         _media = context.Media;
@@ -31,6 +33,7 @@ internal sealed class EngineCallChannel : ICallChannel
         _settings = settings;
         _store = store;
         _time = time ?? TimeProvider.System;
+        _activityTracker = activityTracker;
     }
 
     public string CallId => _context.CallId ?? "";
@@ -128,7 +131,8 @@ internal sealed class EngineCallChannel : ICallChannel
             CallId,
             _settings.RecordingsFolder,
             _settings.MinFreeDiskMegabytes,
-            _media.Keys);
+            _media.Keys,
+            activityTracker: _activityTracker);
 
         var options = new VoiceRecordingOptions
         {

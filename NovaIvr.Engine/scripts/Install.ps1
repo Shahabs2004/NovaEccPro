@@ -69,6 +69,21 @@ if ($PSCmdlet.ShouldProcess("NovaIvrEngine", "Create event log source")) {
     }
 }
 
+# Refuse to install over a running service before touching any files.
+$existingServiceEarly = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if ($existingServiceEarly) {
+    $earlyStatus = $existingServiceEarly.Status.ToString()
+    if (Test-ServiceBlocksInstall -Status $earlyStatus) {
+        $blockMessage = "The service is running. Use Upgrade.ps1 to update an installed engine, or stop the service first."
+        if ($WhatIfPreference) {
+            Write-Host "NOTE: $blockMessage"
+        } else {
+            Write-Fail $blockMessage
+            exit 1
+        }
+    }
+}
+
 # Copy files (preserve items)
 if ($PSCmdlet.ShouldProcess($InstallPath, "Copy engine files")) {
     if (-not (Test-Path $InstallPath)) {

@@ -16,6 +16,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
     private readonly int _minFreeDiskMegabytes;
     private readonly Func<string, long> _freeSpace;
     private readonly Func<string, WavFileWriter> _writerFactory;
+    private readonly IRecordingActivityTracker? _activityTracker;
 
     private const int SampleRate = 8000;
     private const int FrameSamples = 160;
@@ -32,7 +33,8 @@ public sealed class VoiceRecorder : IVoiceRecorder
         int minFreeDiskMegabytes,
         IKeyInput? keys = null,
         Func<string, long>? freeSpaceProvider = null,
-        Func<string, WavFileWriter>? writerFactory = null)
+        Func<string, WavFileWriter>? writerFactory = null,
+        IRecordingActivityTracker? activityTracker = null)
     {
         _player = player;
         _audio = audio;
@@ -44,6 +46,7 @@ public sealed class VoiceRecorder : IVoiceRecorder
         _minFreeDiskMegabytes = minFreeDiskMegabytes;
         _keys = keys;
         _writerFactory = writerFactory ?? (path => new WavFileWriter(path));
+        _activityTracker = activityTracker;
         _freeSpace = freeSpaceProvider ?? (path =>
         {
             try
@@ -214,7 +217,18 @@ public sealed class VoiceRecorder : IVoiceRecorder
 
             _log.Info($"[{_callId}] attempt {attempt} started.");
 
-            var attemptResult = await RecordOneAttemptAsync(attempt, options, folderPath, attemptFile, cancellationToken);
+            _activityTracker?.Register(attemptFile);
+            _activityTracker?.Register(attemptFile + ".part");
+            VoiceRecordingAttemptResult attemptResult;
+            try
+            {
+                attemptResult = await RecordOneAttemptAsync(attempt, options, folderPath, attemptFile, cancellationToken);
+            }
+            finally
+            {
+                _activityTracker?.Unregister(attemptFile);
+                _activityTracker?.Unregister(attemptFile + ".part");
+            }
 
             result.Attempts.Add(attemptResult);
             _log.Info(
