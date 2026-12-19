@@ -125,6 +125,17 @@ if ($null -ne $ServiceAccountPassword) {
 $existingService = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 
 if ($existingService) {
+    $serviceStatus = $existingService.Status.ToString()
+    if (Test-ServiceBlocksInstall -Status $serviceStatus) {
+        $blockMessage = "The service is running. Use Upgrade.ps1 to update an installed engine, or stop the service first."
+        if ($WhatIfPreference) {
+            Write-Host "NOTE: $blockMessage"
+        } else {
+            Write-Fail $blockMessage
+            exit 1
+        }
+    }
+
     # Determine current state
     $qc = & sc.exe qc $serviceName 2>&1
     $currentBin = ($qc | Where-Object { $_ -match 'BINARY_PATH_NAME' } | Select-Object -First 1)

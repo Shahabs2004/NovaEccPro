@@ -216,30 +216,21 @@ if ($applyFailed) {
 # Key comparison for appsettings.json
 $packageSettingsPath = Join-Path $sourceRoot "appsettings.json"
 $ownerSettingsPath = Join-Path $InstallPath "appsettings.json"
-if (Test-Path $packageSettingsPath -and Test-Path $ownerSettingsPath) {
+if ((Test-Path $packageSettingsPath) -and (Test-Path $ownerSettingsPath)) {
     try {
-        $pkg = Get-Content -Path $packageSettingsPath -Raw | ConvertFrom-Json
-        $own = Get-Content -Path $ownerSettingsPath -Raw | ConvertFrom-Json
-
-        $pkgProps = $pkg.PSObject.Properties.Name
-        $ownProps = $own.PSObject.Properties.Name
+        $result = Compare-AppSettingsKeys -PackageFile $packageSettingsPath -OwnerFile $ownerSettingsPath
 
         Write-Host "Keys in package but missing in owner's appsettings.json:"
-        foreach ($k in $pkgProps) {
-            if ($ownProps -notcontains $k) {
-                $defaultVal = $pkg.$k
-                Write-Host "  $k = $defaultVal"
-            }
+        foreach ($entry in $result.MissingInOwner) {
+            Write-Host "  $entry"
         }
 
         Write-Host "Keys in owner's appsettings.json not in package:"
-        foreach ($k in $ownProps) {
-            if ($pkgProps -notcontains $k) {
-                Write-Host "  $k"
-            }
+        foreach ($entry in $result.ExtraInOwner) {
+            Write-Host "  $entry"
         }
     } catch {
-        Write-Host "Could not compare appsettings keys: $($_.Exception.Message)"
+        Write-Host "WARNING: Could not compare appsettings keys: $($_.Exception.Message)"
     }
 }
 

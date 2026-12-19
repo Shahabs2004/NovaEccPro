@@ -80,6 +80,23 @@ jobs:
           }
           if ($failed -gt 0) { exit 1 }
 
+      - name: Lint PowerShell Test-Path boolean bug
+        shell: pwsh
+        run: |
+          $pattern = 'Test-Path\s+[^()|;]*\s-(and|or)\s'
+          $bad = Get-ChildItem -Path 'NovaIvr.Engine/scripts' -Recurse -Filter '*.ps1' | Select-String -Pattern $pattern
+          if ($bad) {
+            foreach ($m in $bad) {
+              Write-Host "::error file=$($m.Path),line=$($m.LineNumber)::$($m.Line.Trim())"
+            }
+            exit 1
+          }
+
+      - name: Test NovaIvr common PowerShell helpers
+        shell: pwsh
+        run: |
+          & 'NovaIvr.Engine/scripts/tests/Test-NovaIvrCommon.ps1'
+
       - name: Test NOVA IVR data
         run: |
           # The SQL tests skip themselves when the database is missing, so a skip counts as a failure here.

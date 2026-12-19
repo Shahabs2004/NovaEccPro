@@ -1,0 +1,115 @@
+# Plain PowerShell tests for NovaIvrCommon.ps1. No Pester dependency.
+# Exit code 0 on success, 1 on any failure.
+
+$ErrorActionPreference = 'Stop'
+
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $scriptDir '..\NovaIvrCommon.ps1')
+
+$failures = 0
+function Fail([string]$msg) { Write-Host "FAIL: $msg" -ForegroundColor Red; $script:failures++ }
+function Pass([string]$msg) { Write-Host "PASS: $msg" -ForegroundColor Green }
+
+function Assert-Equal($actual, $expected, [string]$label) {
+    if ($actual -ne $expected) { Fail "$label (expected '$expected', got '$actual')" } else { Pass $label }
+}
+
+function Assert-True($value, [string]$label) {
+    if (-not $value) { Fail $label } else { Pass $label }
+}
+
+function Assert-False($value, [string]$label) {
+    if ($value) { Fail $label } else { Pass $label }
+}
+
+# --- Compare-AppSettingsKeys ---
+$tmp = Join-Path $env:TEMP 'novaivr-test-cmp'
+if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+New-Item -ItemType Directory -Path $tmp | Out-Null
+
+$pkgPath = Join-Path $tmp 'pkg.json'
+$ownPath = Join-Path $tmp 'own.json'
+
+# new key in package reported with default
+Set-Content -Path $pkgPath -Value '{"a":1,"b":2}'
+Set-Content -Path $ownPath -Value '{"a":1}'
+$r = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath
+if ($r.MissingInOwner -contains 'b = 2') { Pass 'Compare: new key reported with default' } else { Fail "Compare: new key missing ($($r.MissingInOwner -join ','))" }
+if ($r.ExtraInOwner.Count -eq 0) { Pass 'Compare: no extra keys' } else { Fail 'Compare: unexpected extra' }
+
+# extra owner key reported
+Set-Content -Path $pkgPath -Value '{"a":1}'
+Set-Content -Path $ownPath -Value '{"a":1,"c":3}'
+$r = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath
+if ($r.ExtraInOwner -contains 'c') { Pass 'Compare: extra owner key reported' } else { Fail 'Compare: extra not reported' }
+if ($r.MissingInOwner.Count -eq 0) { Pass 'Compare: no missing' } else { Fail 'Compare: unexpected missing' }
+
+# identical files report nothing
+Set-Content -Path $pkgPath -Value '{"a":1,"b":2}'
+Set-Content -Path $ownPath -Value '{"a":1,"b":2}'
+$r = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath
+if ($r.MissingInOwner.Count -eq 0 -and $r.ExtraInOwner.Count -eq 0) { Pass 'Compare: identical reports nothing' } else { Fail 'Compare: identical reported entries' }
+
+# secret-looking key prints no value
+Set-Content -Path $pkgPath -Value '{"dbPassword":"secret123"}'
+Set-Content -Path $ownPath -Value '{}'
+$r = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath
+$entry = $r.MissingInOwner | Where-Object { $_ -eq 'dbPassword' }
+if ($entry) { Pass 'Compare: secret key name only' } else { Fail "Compare: secret entry wrong ($($r.MissingInOwner -join ','))" }
+$joined = ($r.MissingInOwner -join ' ')
+if ($joined -notmatch 'secret123') { Pass 'Compare: secret value not printed' } else { Fail 'Compare: secret value leaked' }
+
+# invalid JSON in owner does not throw out of caller path
+Set-Content -Path $pkgPath -Value '{"a":1}'
+Set-Content -Path $ownPath -Value '{bad json'
+$threw = $false
+try { $r = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath } catch { $threw = $true }
+if ($threw) { Pass 'Compare: invalid owner JSON throws (caller catches)' } else { Fail 'Compare: invalid owner JSON did not throw' }
+
+# --- Test-IsPreservedItem ---
+Assert-True  (Test-IsPreservedItem 'appsettings.json') 'Preserved: appsettings.json'
+Assert-True  (Test-IsPreservedItem 'appsettings.local.json') 'Preserved: appsettings.local.json'
+Assert-True  (Test-IsPreservedItem 'Recordings\x.wav') 'Preserved: Recordings\x.wav'
+Assert-True  (Test-IsPreservedItem 'logs\a.log') 'Preserved: logs\a.log'
+Assert-True  (Test-IsPreservedItem 'Audio\a.wav') 'Preserved: Audio\a.wav'
+Assert-True  (Test-IsPreservedItem 'keep\x') 'Preserved: keep\x'
+Assert-False (Test-IsPreservedItem 'NovaIvr.Engine.dll') 'Not preserved: NovaIvr.Engine.dll'
+Assert-False (Test-IsPreservedItem 'appsettings.Development.json') 'Not preserved: appsettings.Development.json (current design)'
+
+# --- Test-IsOwnerFile and Get-EngineSettings ---
+$pkgFiles = @('NovaIvr.Engine.dll','appsettings.json')
+Assert-True  (Test-IsOwnerFile 'mysettings.json' $pkgFiles) 'OwnerFile: json not in package'
+Assert-False (Test-IsOwnerFile 'appsettings.json' $pkgFiles) 'OwnerFile: package file excluded'
+Assert-False (Test-IsOwnerFile 'NovaIvr.Engine.deps.json' $pkgFiles) 'OwnerFile: deps.json excluded'
+Assert-False (Test-IsOwnerFile 'sub\x.json' $pkgFiles) 'OwnerFile: nested excluded'
+
+$settingsFolder = Join-Path $tmp 'settings'
+New-Item -ItemType Directory -Path $settingsFolder | Out-Null
+Set-Content -Path (Join-Path $settingsFolder 'appsettings.json') -Value '{"sipPort":5070,"rtpPortStart":21000,"rtpPortEnd":21100,"allowedPeers":["10.0.0.0/24"]}'
+$cfg = Get-EngineSettings -Folder $settingsFolder
+Assert-Equal $cfg.SipPort 5070 'Settings: sipPort'
+Assert-Equal $cfg.RtpPortStart 21000 'Settings: rtpPortStart'
+Assert-Equal $cfg.RtpPortEnd 21100 'Settings: rtpPortEnd'
+if ($cfg.Peers -contains '10.0.0.0/24') { Pass 'Settings: peers' } else { Fail 'Settings: peers' }
+
+$emptyFolder = Join-Path $tmp 'empty'
+New-Item -ItemType Directory -Path $emptyFolder | Out-Null
+$def = Get-EngineSettings -Folder $emptyFolder
+Assert-Equal $def.SipPort 5060 'Settings default: sipPort'
+Assert-Equal $def.RtpPortStart 20000 'Settings default: rtpPortStart'
+Assert-Equal $def.RtpPortEnd 20100 'Settings default: rtpPortEnd'
+
+$brokenFolder = Join-Path $tmp 'broken'
+New-Item -ItemType Directory -Path $brokenFolder | Out-Null
+Set-Content -Path (Join-Path $brokenFolder 'appsettings.json') -Value '{bad json'
+$brk = Get-EngineSettings -Folder $brokenFolder
+Assert-Equal $brk.SipPort 5060 'Settings broken JSON: default sipPort'
+
+# --- Test-ServiceBlocksInstall ---
+Assert-False (Test-ServiceBlocksInstall 'Stopped') 'BlocksInstall: Stopped does not block'
+Assert-True  (Test-ServiceBlocksInstall 'Running') 'BlocksInstall: Running blocks'
+Assert-True  (Test-ServiceBlocksInstall 'StartPending') 'BlocksInstall: StartPending blocks'
+Assert-False (Test-ServiceBlocksInstall '') 'BlocksInstall: empty (not exists) does not block'
+
+Write-Host ''
+if ($failures -eq 0) { Write-Host 'ALL CHECKS PASSED' -ForegroundColor Green; exit 0 } else { Write-Host "$failures CHECK(S) FAILED" -ForegroundColor Red; exit 1 }

@@ -156,3 +156,60 @@ function Get-AdminPrincipal
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     return New-Object System.Security.Principal.WindowsPrincipal($identity)
 }
+
+function Compare-AppSettingsKeys
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$PackageFile,
+        [Parameter(Mandatory = $true)][string]$OwnerFile
+    )
+
+    $package = Get-Content -Path $PackageFile -Raw | ConvertFrom-Json
+    $owner = Get-Content -Path $OwnerFile -Raw | ConvertFrom-Json
+
+    $packageNames = @($package.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $ownerNames = @($owner.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+
+    $missing = @()
+    foreach ($name in $packageNames)
+    {
+        if ($ownerNames -notcontains $name)
+        {
+            $isSecret = $name -match 'connection|password|secret|key'
+            if ($isSecret)
+            {
+                $missing += $name
+            }
+            else
+            {
+                $missing += "$name = $($package.$name)"
+            }
+        }
+    }
+
+    $extra = @()
+    foreach ($name in $ownerNames)
+    {
+        if ($packageNames -notcontains $name)
+        {
+            $extra += $name
+        }
+    }
+
+    return [PSCustomObject]@{
+        MissingInOwner = $missing
+        ExtraInOwner   = $extra
+    }
+}
+
+function Test-ServiceBlocksInstall
+{
+    param([string]$Status)
+
+    if ([string]::IsNullOrWhiteSpace($Status))
+    {
+        return $false
+    }
+
+    return ($Status -ne 'Stopped')
+}
