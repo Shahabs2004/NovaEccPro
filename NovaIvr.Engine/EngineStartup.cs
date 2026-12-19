@@ -93,6 +93,11 @@ public static class EngineStartup
             errors.Add("workflowReloadSeconds must be 0 or between 5 and 3600.");
         }
 
+        if (configuration.ServiceStopWaitSeconds < 0 || configuration.ServiceStopWaitSeconds > 300)
+        {
+            errors.Add("serviceStopWaitSeconds must be between 0 and 300.");
+        }
+
         if (configuration.HasWorkflowReloadSeconds
             && configuration.WorkflowReloadSeconds != 30
             && (configuration.WorkflowReloadSeconds == 0
@@ -189,6 +194,11 @@ public static class EngineStartup
             && (configuration.WorkflowReloadSeconds < 5 || configuration.WorkflowReloadSeconds > 3600))
         {
             errors.Add("workflowReloadSeconds must be 0 or between 5 and 3600.");
+        }
+
+        if (configuration.ServiceStopWaitSeconds < 0 || configuration.ServiceStopWaitSeconds > 300)
+        {
+            errors.Add("serviceStopWaitSeconds must be between 0 and 300.");
         }
 
         if (store == null)
