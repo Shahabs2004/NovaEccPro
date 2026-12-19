@@ -21,6 +21,8 @@ public sealed class EngineWorkflowReloader
     private bool _dbFailing;
     private bool _missingLogged;
     private int? _lastInvalidVersion;
+    private bool _unexpectedFailing;
+    private string? _lastUnexpectedMessage;
 
     public EngineWorkflowReloader(
         string workflowName,
@@ -48,34 +50,53 @@ public sealed class EngineWorkflowReloader
             return;
         }
 
-        try
+        while (!stoppingToken.IsCancellationRequested)
         {
-            while (!stoppingToken.IsCancellationRequested)
+            try
             {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(_intervalSeconds), _time, stoppingToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-
+                await Task.Delay(TimeSpan.FromSeconds(_intervalSeconds), _time, stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
                 if (stoppingToken.IsCancellationRequested)
                 {
                     break;
                 }
 
-                await PollOnceAsync(stoppingToken).ConfigureAwait(false);
+                throw;
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected on shutdown.
-        }
-        catch (Exception ex)
-        {
-            _log?.Error($"workflow '{_name}' reload loop failed: {ex.GetType().Name}: {ex.Message}");
+
+            if (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try
+            {
+                await PollOnceAsync(stoppingToken).ConfigureAwait(false);
+
+                if (_unexpectedFailing)
+                {
+                    _unexpectedFailing = false;
+                    _lastUnexpectedMessage = null;
+                    _log?.Info($"workflow '{_name}' reload recovered.");
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                var message = $"{ex.GetType().Name}: {ex.Message}";
+                if (!_unexpectedFailing || !string.Equals(_lastUnexpectedMessage, message, StringComparison.Ordinal))
+                {
+                    _log?.Error($"workflow '{_name}' reload poll failed: {message}");
+                }
+
+                _unexpectedFailing = true;
+                _lastUnexpectedMessage = message;
+            }
         }
     }
 
@@ -87,7 +108,7 @@ public sealed class EngineWorkflowReloader
         {
             latest = await _store.GetPublishedVersionNumberAsync(_name, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsDatabaseException(ex))
         {
             HandleDbFailure(ex);
             return;
@@ -123,7 +144,7 @@ public sealed class EngineWorkflowReloader
         {
             published = await _store.GetPublishedByNameAsync(_name, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsDatabaseException(ex))
         {
             HandleDbFailure(ex);
             return;
@@ -177,4 +198,7 @@ public sealed class EngineWorkflowReloader
         _dbFailing = true;
         _log?.Error($"workflow '{_name}' database failed: {ex.Message}");
     }
+
+    private static bool IsDatabaseException(Exception ex) =>
+        ex is IvrStoreException or System.Data.Common.DbException;
 }
