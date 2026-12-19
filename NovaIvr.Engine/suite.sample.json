@@ -1,0 +1,6 @@
+{
+  "sqlServer": "SQLSERVER01",
+  "ivrDatabase": "NovaIvr",
+  "encrypt": true,
+  "trustServerCertificate": false
+}

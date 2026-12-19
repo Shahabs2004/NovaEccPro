@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using NovaIvr.Data;
 using NovaIvr.Telephony;
+using NovaSuite;
 using NovaIvr.Workflow;
 
 namespace NovaIvr.Engine;
@@ -67,6 +68,11 @@ public static class Program
         if (arguments.Contains("--route-disable"))
         {
             return await RunRouteDisableAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--suite-show"))
+        {
+            return RunSuiteShow(arguments);
         }
 
         if (arguments.Count > 1)
@@ -199,10 +205,27 @@ public static class Program
             return 2;
         }
 
-        var connectionString = EngineConfiguration.ResolveConnectionString(AppContext.BaseDirectory);
+        var importResolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
+        if (importResolution.SecretKeysIgnored.Count > 0)
+        {
+            Console.Error.WriteLine($"Warning: suite.json must not contain secrets; the key was ignored: {string.Join(", ", importResolution.SecretKeysIgnored)}");
+        }
+        if (!importResolution.SuiteValid && !string.IsNullOrWhiteSpace(importResolution.SuiteError))
+        {
+            if (string.IsNullOrWhiteSpace(importResolution.ConnectionString))
+            {
+                Console.Error.WriteLine($"Error: The suite settings file '{importResolution.SuitePath}' is invalid: {importResolution.SuiteError}");
+                return 1;
+            }
+            else
+            {
+                Console.Error.WriteLine($"Warning: The suite settings file '{importResolution.SuitePath}' is invalid: {importResolution.SuiteError}");
+            }
+        }
+        var connectionString = importResolution.ConnectionString;
         if (string.IsNullOrWhiteSpace(connectionString))
         {
-            Console.Error.WriteLine("Error: The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
+            Console.Error.WriteLine("Error: The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable, create appsettings.local.json next to the program, or configure suite.json.");
             return 1;
         }
 
@@ -747,13 +770,60 @@ public static class Program
         }
     }
 
+    private static int RunSuiteShow(List<string> arguments)
+    {
+        var suiteResult = SuiteSettingsReader.Load();
+        var resolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
+
+        Console.WriteLine($"Suite folder: {SuiteSettingsReader.GetSuiteDirectory()}");
+        Console.WriteLine($"suite.json: {(suiteResult.FileExists ? "present" : "missing")}");
+
+        var settings = suiteResult.Settings ?? new SuiteSettings();
+        Console.WriteLine($"sqlServer: {settings.SqlServer ?? "(not set)"}");
+        Console.WriteLine($"ivrDatabase: {settings.IvrDatabase}");
+        Console.WriteLine($"encrypt: {settings.Encrypt}");
+        Console.WriteLine($"trustServerCertificate: {settings.TrustServerCertificate}");
+        Console.WriteLine($"connection source: {resolution.Source}");
+
+        if (suiteResult.SecretKeysIgnored.Count > 0)
+        {
+            Console.WriteLine($"Warning: suite.json must not contain secrets; the key was ignored: {string.Join(", ", suiteResult.SecretKeysIgnored)}");
+        }
+
+        if (!suiteResult.IsValid)
+        {
+            Console.Error.WriteLine($"Error: The suite settings file '{suiteResult.Path}' is invalid: {suiteResult.Error}");
+            return 1;
+        }
+
+        return 0;
+    }
+
     private static IvrStore? OpenStore(out int exitCode)
     {
         exitCode = 0;
-        var connectionString = EngineConfiguration.ResolveConnectionString(AppContext.BaseDirectory);
+        var resolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
+        if (resolution.SecretKeysIgnored.Count > 0)
+        {
+            Console.Error.WriteLine($"Warning: suite.json must not contain secrets; the key was ignored: {string.Join(", ", resolution.SecretKeysIgnored)}");
+        }
+        if (!resolution.SuiteValid && !string.IsNullOrWhiteSpace(resolution.SuiteError))
+        {
+            if (string.IsNullOrWhiteSpace(resolution.ConnectionString))
+            {
+                Console.Error.WriteLine($"Error: The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
+                exitCode = 1;
+                return null;
+            }
+            else
+            {
+                Console.Error.WriteLine($"Warning: The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
+            }
+        }
+        var connectionString = resolution.ConnectionString;
         if (string.IsNullOrWhiteSpace(connectionString))
         {
-            Console.Error.WriteLine("Error: The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
+            Console.Error.WriteLine("Error: The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable, create appsettings.local.json next to the program, or configure suite.json.");
             exitCode = 1;
             return null;
         }
@@ -898,7 +968,8 @@ public static class Program
         SipTestSettings settings,
         SipTestServer server,
         EngineConfiguration configuration,
-        string? connectionString)
+        string? connectionString,
+        string? connectionSource = null)
     {
         var workflow = startup.Workflow!;
         var audioFolder = server.Prompts.Folder;
@@ -932,6 +1003,10 @@ public static class Program
                 catch
                 {
                 }
+            }
+            if (!string.IsNullOrWhiteSpace(connectionSource))
+            {
+                Console.WriteLine($"connection: {connectionSource}");
             }
         }
                 else

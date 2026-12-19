@@ -53,15 +53,34 @@ public sealed class EngineRuntime
 
         IvrStore? store = null;
         string? connectionString = null;
+        string connectionSource = "none";
         var isDatabase = string.Equals(configuration.WorkflowSource, "Database", StringComparison.OrdinalIgnoreCase);
 
         if (isDatabase)
         {
-            connectionString = EngineConfiguration.ResolveConnectionString(AppContext.BaseDirectory);
+            var resolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
+            connectionSource = resolution.Source;
+            if (resolution.SecretKeysIgnored.Count > 0)
+            {
+                Console.WriteLine($"Warning: suite.json must not contain secrets; the key was ignored: {string.Join(", ", resolution.SecretKeysIgnored)}");
+            }
+            if (!resolution.SuiteValid && !string.IsNullOrWhiteSpace(resolution.SuiteError))
+            {
+                if (string.IsNullOrWhiteSpace(resolution.ConnectionString))
+                {
+                    throw new InvalidOperationException(
+                        $"The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
+                }
+                else
+                {
+                    Console.WriteLine($"Warning: The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
+                }
+            }
+            connectionString = resolution.ConnectionString;
             if (string.IsNullOrWhiteSpace(connectionString))
             {
                 throw new InvalidOperationException(
-                    "The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
+                    "The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable, create appsettings.local.json next to the program, or configure suite.json.");
             }
 
             try
@@ -160,7 +179,7 @@ public sealed class EngineRuntime
 
         if (!isService)
         {
-            Program.PrintStartup(version, settingsPath, startup, settings, server, configuration, connectionString);
+            Program.PrintStartup(version, settingsPath, startup, settings, server, configuration, connectionString, connectionSource);
         }
         else
         {

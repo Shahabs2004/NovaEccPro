@@ -138,9 +138,36 @@ In Database mode the connection string is resolved in this order:
 1. The `NOVAIVR_CONNECTION_STRING` environment variable.
 2. An optional `appsettings.local.json` file next to the program (gitignored). Its format is
    `{ "connectionString": "..." }`.
+3. A shared `suite.json` file (non-secret settings). Its location is `%ProgramData%\NovaSuite\suite.json`
+   by default, or the folder named by the `NOVASUITE_DIR` environment variable. Its format is
+   `{ "sqlServer": "...", "ivrDatabase": "NovaIvr", "encrypt": true, "trustServerCertificate": false }`.
+   The engine builds `Server=<sqlServer>;Database=<ivrDatabase>;Integrated Security=True;Encrypt=<encrypt>;TrustServerCertificate=<trustServerCertificate>`.
 
 The connection string is never stored in `appsettings.json`, never logged and never printed.
-Only the server and database name are shown at startup.
+Only the server and database name are shown at startup. The startup banner prints the source as
+`connection: environment variable`, `connection: appsettings.local.json` or
+`connection: suite.json (<path>)`.
+
+`suite.json` holds non-secret values only. It is readable by every local user, so it must never
+contain a password, user secret or full connection string. The reader ignores any key whose name
+looks like a secret (`password`, `pwd`, `secret`, `connectionString`) and prints one warning:
+`suite.json must not contain secrets; the key was ignored`. The engine never writes `suite.json`.
+A dedicated read-only SQL account and a proper certificate (so `trustServerCertificate` can be
+`false`) come in a later step; the sample defaults `trustServerCertificate` to `false`.
+
+### Suite settings command
+
+```
+NovaIvr.Engine.exe --suite-show
+```
+
+Prints the suite folder, whether `suite.json` exists, the effective values and the connection
+source that would be used. It never prints the full connection string, never needs SQL and does
+not open the SIP port. Exit code 0 on success, nonzero when `suite.json` is invalid.
+
+The package ships `suite.sample.json` (all values obviously fake) in its root as a template.
+Copy it to the suite folder as `suite.json` and edit it. Install and upgrade never create,
+copy over or delete the real `suite.json`.
 
 Startup order in Database mode: configuration, then database load and validation, then port bind.
 The connection timeout is short (about 15 seconds) so the engine never hangs at startup.
