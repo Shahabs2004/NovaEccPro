@@ -139,4 +139,59 @@ public sealed class WorkflowStoreTests : IvrSqlTestBase
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => Store.SetEntryPointAsync("1001", 9999));
     }
+
+    [SqlFact]
+    public async Task EntryPointsCanBeListedWithEnabledFlag()
+    {
+        var workflowId = await Store.CreateWorkflowAsync("Entry flow");
+        await Store.SaveDraftAsync(workflowId, TestFlows.Valid);
+        await Store.PublishAsync(workflowId);
+
+        await Store.SetEntryPointAsync(" 1000 ", workflowId);
+
+        var list = await Store.ListEntryPointsAsync();
+        Assert.Single(list);
+        Assert.Equal("1000", list[0].CalledNumber);
+        Assert.Equal(workflowId, list[0].WorkflowId);
+        Assert.Equal("Entry flow", list[0].WorkflowName);
+        Assert.True(list[0].Enabled);
+    }
+
+    [SqlFact]
+    public async Task EntryPointsCanBeEnabledAndDisabled()
+    {
+        var workflowId = await Store.CreateWorkflowAsync("Entry flow");
+        await Store.SaveDraftAsync(workflowId, TestFlows.Valid);
+        await Store.PublishAsync(workflowId);
+
+        await Store.SetEntryPointAsync("1000", workflowId);
+        Assert.True(await Store.SetEntryPointEnabledAsync("1000", false));
+
+        var disabled = await Store.ListEntryPointsAsync();
+        Assert.False(disabled[0].Enabled);
+
+        Assert.True(await Store.SetEntryPointEnabledAsync("1000", true));
+        var enabled = await Store.ListEntryPointsAsync();
+        Assert.True(enabled[0].Enabled);
+
+        Assert.False(await Store.SetEntryPointEnabledAsync("9999", true));
+    }
+
+    [SqlFact]
+    public async Task DisabledEntryPointsAreIgnoredByResolveForCall()
+    {
+        var entry = await Store.CreateWorkflowAsync("Entry flow");
+        var fallback = await Store.CreateWorkflowAsync("Fallback flow");
+
+        await Store.SaveDraftAsync(entry, TestFlows.Valid);
+        await Store.PublishAsync(entry);
+        await Store.SaveDraftAsync(fallback, TestFlows.ValidSecondVersion);
+        await Store.PublishAsync(fallback);
+
+        await Store.SetEntryPointAsync("1000", entry);
+        await Store.SetEntryPointEnabledAsync("1000", false);
+        await Store.SetDefaultWorkflowAsync(fallback);
+
+        Assert.Equal(fallback, (await Store.ResolveForCallAsync("1000"))!.WorkflowId);
+    }
 }

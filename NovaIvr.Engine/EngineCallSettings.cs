@@ -17,6 +17,8 @@ public sealed record EngineCallSettings
 
     public int MinFreeDiskMegabytes { get; init; } = 200;
 
+    public string UnknownNumberBehavior { get; init; } = "Default";
+
     public static EngineCallSettings FromSipSettings(SipTestSettings settings)
         => new()
         {

@@ -238,3 +238,24 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261219185858_AddEntryPointEnabled'
+)
+BEGIN
+    ALTER TABLE [EntryPoint] ADD [Enabled] bit NOT NULL CONSTRAINT [DF_EntryPoint_Enabled] DEFAULT ((1));
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261219185858_AddEntryPointEnabled'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261219185858_AddEntryPointEnabled', N'10.0.16');
+END;
+
+COMMIT;
+GO
+

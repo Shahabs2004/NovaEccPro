@@ -259,6 +259,13 @@ public sealed class SipTestServer : IIvrSipEndpoint
             return;
         }
 
+        if (CallHandler is IRejectsCalledNumbers rejector && rejector.RejectsCalledNumber(called))
+        {
+            _log.Warn($"[{callId}] INVITE to '{called}' is rejected: the called number is not a configured route. Sent 404 Not Found.");
+            await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.NotFound);
+            return;
+        }
+
         CallSession? session = null;
         var overLimit = false;
         lock (_sync)

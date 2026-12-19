@@ -109,6 +109,12 @@ public static class EngineStartup
             errors.Add("recordingCleanupIntervalMinutes must be between 5 and 1440.");
         }
 
+        if (!string.Equals(configuration.UnknownNumberBehavior, "Default", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(configuration.UnknownNumberBehavior, "Reject", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("unknownNumberBehavior must be 'Default' or 'Reject'.");
+        }
+
         if (configuration.HasWorkflowReloadSeconds
             && configuration.WorkflowReloadSeconds != 30
             && (configuration.WorkflowReloadSeconds == 0
@@ -223,6 +229,12 @@ public static class EngineStartup
             errors.Add("recordingCleanupIntervalMinutes must be between 5 and 1440.");
         }
 
+        if (!string.Equals(configuration.UnknownNumberBehavior, "Default", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(configuration.UnknownNumberBehavior, "Reject", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("unknownNumberBehavior must be 'Default' or 'Reject'.");
+        }
+
         if (store == null)
         {
             errors.Add("The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
@@ -272,6 +284,60 @@ public static class EngineStartup
             {
                 errors.Add($"Workflow '{workflowName}' has no published version.");
             }
+        }
+
+        // Routing entry points: warn about broken ones; fail only when no usable route exists
+        // and the configured behavior is Reject.
+        var entryPoints = new List<EntryPoint>();
+        if (schemaOk)
+        {
+            try
+            {
+                entryPoints = (await store.ListEntryPointsAsync(cancellationToken).ConfigureAwait(false)).ToList();
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"The database is not reachable: {ex.Message}");
+            }
+        }
+
+        bool anyUsableRoute = published != null;
+        if (schemaOk && errors.Count == 0)
+        {
+            foreach (var ep in entryPoints.Where(e => e.Enabled))
+            {
+                PublishedWorkflow? epPublished = null;
+                bool existsWorkflow = false;
+                try
+                {
+                    existsWorkflow = await store.WorkflowExistsByNameAsync(ep.WorkflowName, cancellationToken).ConfigureAwait(false);
+                    if (existsWorkflow)
+                    {
+                        epPublished = await store.GetPublishedByNameAsync(ep.WorkflowName, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"The database is not reachable: {ex.Message}");
+                    break;
+                }
+
+                if (!existsWorkflow || epPublished == null)
+                {
+                    warnings.Add($"Entry point '{ep.CalledNumber}' references workflow '{ep.WorkflowName}' which has no published version.");
+                }
+                else
+                {
+                    anyUsableRoute = true;
+                }
+            }
+        }
+
+        if (schemaOk && errors.Count == 0
+            && !anyUsableRoute
+            && string.Equals(configuration.UnknownNumberBehavior, "Reject", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("No usable route exists for the configured entry points.");
         }
 
         WorkflowDefinition? workflow = null;

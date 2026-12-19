@@ -120,9 +120,40 @@ public sealed class EngineRuntime
 
         var initialSnapshot = new EngineWorkflowSnapshot(startup.Workflow!, startup.Published);
         var workflowHolder = new EngineWorkflowHolder(initialSnapshot);
+        var callSettings = EngineCallSettings.FromSipSettings(settings) with
+        {
+            UnknownNumberBehavior = configuration.UnknownNumberBehavior,
+        };
+
+        EngineWorkflowReloader? reloader = null;
+        if (isDatabase && store != null)
+        {
+            reloader = new EngineWorkflowReloader(
+                configuration.WorkflowName,
+                configuration,
+                store,
+                workflowHolder,
+                server.Log,
+                TimeProvider.System,
+                configuration.WorkflowReloadSeconds);
+
+            try
+            {
+                var loaded = await reloader.LoadAsync(CancellationToken.None).ConfigureAwait(false);
+                if (loaded != null)
+                {
+                    workflowHolder.Swap(loaded);
+                }
+            }
+            catch (Exception ex)
+            {
+                server.Log.Error($"workflow '{configuration.WorkflowName}' initial load failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
         server.CallHandler = new EngineCallHandler(
             workflowHolder,
-            EngineCallSettings.FromSipSettings(settings),
+            callSettings,
             store,
             store,
             SharedTracker);
@@ -157,16 +188,8 @@ public sealed class EngineRuntime
 
         Task? reloadTask = null;
         var shutdownCts = runtime.ShutdownCts;
-        if (isDatabase && configuration.WorkflowReloadSeconds != 0 && store != null)
+        if (isDatabase && configuration.WorkflowReloadSeconds != 0 && store != null && reloader != null)
         {
-            var reloader = new EngineWorkflowReloader(
-                configuration.WorkflowName,
-                configuration,
-                store,
-                workflowHolder,
-                server.Log,
-                TimeProvider.System,
-                configuration.WorkflowReloadSeconds);
             reloadTask = Task.Run(() => reloader.RunAsync(shutdownCts.Token), shutdownCts.Token);
         }
 

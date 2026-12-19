@@ -145,6 +145,11 @@ internal sealed class FakeCallStore : ICallStore, IWorkflowStore
     public Task<bool> HasExpectedSchemaAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(true);
 
+    public IReadOnlyList<EntryPoint> EntryPoints { get; set; } = Array.Empty<EntryPoint>();
+
+    public Task<IReadOnlyList<EntryPoint>> ListEntryPointsAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(EntryPoints);
+
     public Task<int?> GetPublishedVersionNumberAsync(string name, CancellationToken cancellationToken = default)
         => Task.FromResult<int?>(null);
 

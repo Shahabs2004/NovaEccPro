@@ -25,4 +25,7 @@ public interface IWorkflowStore
 
     /// <summary>True when the trimmed number is in the blacklist. Null or empty is never blacklisted.</summary>
     Task<bool> IsBlacklistedAsync(string? number, CancellationToken cancellationToken = default);
+
+    /// <summary>The entry points, ordered by called number, with their workflow names and enabled flags.</summary>
+    Task<IReadOnlyList<EntryPoint>> ListEntryPointsAsync(CancellationToken cancellationToken = default);
 }

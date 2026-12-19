@@ -44,6 +44,31 @@ public static class Program
             return await RunBlacklistListAsync(arguments).ConfigureAwait(false);
         }
 
+        if (arguments.Contains("--route-list"))
+        {
+            return await RunRouteListAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--route-add"))
+        {
+            return await RunRouteAddAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--route-remove"))
+        {
+            return await RunRouteRemoveAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--route-enable"))
+        {
+            return await RunRouteEnableAsync(arguments).ConfigureAwait(false);
+        }
+
+        if (arguments.Contains("--route-disable"))
+        {
+            return await RunRouteDisableAsync(arguments).ConfigureAwait(false);
+        }
+
         if (arguments.Count > 1)
         {
             Console.Error.WriteLine("Usage: NovaIvr.Engine.exe [settings.json]");
@@ -455,6 +480,264 @@ public static class Program
                     $"{entry.Number}\t{entry.Note ?? ""}\t{entry.CreatedUtc:O}\t{entry.CreatedBy ?? ""}");
             }
 
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunRouteListAsync(List<string> arguments)
+    {
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        try
+        {
+            var entries = await store.ListEntryPointsAsync().ConfigureAwait(false);
+            if (entries.Count == 0)
+            {
+                Console.WriteLine("The route table is empty.");
+                return 0;
+            }
+
+            foreach (var entry in entries)
+            {
+                Console.WriteLine($"{entry.CalledNumber}\t{entry.WorkflowName}\t{(entry.Enabled ? "enabled" : "disabled")}");
+            }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunRouteAddAsync(List<string> arguments)
+    {
+        string? number = null;
+        string? workflowName = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--route-add" && i + 1 < arguments.Count)
+            {
+                number = arguments[i + 1];
+                if (i + 2 < arguments.Count)
+                {
+                    workflowName = arguments[i + 2];
+                }
+                i += 2;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(number) || string.IsNullOrWhiteSpace(workflowName))
+        {
+            Console.Error.WriteLine("Usage: NovaIvr.Engine.exe --route-add <number> <workflowName>");
+            return 2;
+        }
+
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        int workflowId;
+        try
+        {
+            var workflows = await store.ListWorkflowsAsync().ConfigureAwait(false);
+            var existing = workflows.FirstOrDefault(w => string.Equals(w.Name, workflowName!.Trim(), StringComparison.Ordinal));
+            if (existing == null)
+            {
+                Console.Error.WriteLine($"Error: Workflow '{workflowName!.Trim()}' was not found.");
+                return 1;
+            }
+
+            workflowId = existing.Id;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        try
+        {
+            await store.SetEntryPointAsync(number!, workflowId).ConfigureAwait(false);
+            Console.WriteLine($"Routed {number!.Trim()} to {workflowName!.Trim()}.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunRouteRemoveAsync(List<string> arguments)
+    {
+        string? number = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--route-remove" && i + 1 < arguments.Count)
+            {
+                number = arguments[i + 1];
+                i++;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(number))
+        {
+            Console.Error.WriteLine("Usage: NovaIvr.Engine.exe --route-remove <number>");
+            return 2;
+        }
+
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        try
+        {
+            if (await store.RemoveEntryPointAsync(number!).ConfigureAwait(false))
+            {
+                Console.WriteLine($"Removed route for {number!.Trim()}.");
+                return 0;
+            }
+
+            Console.Error.WriteLine($"Error: The number '{number!.Trim()}' is not routed.");
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunRouteEnableAsync(List<string> arguments)
+    {
+        string? number = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--route-enable" && i + 1 < arguments.Count)
+            {
+                number = arguments[i + 1];
+                i++;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(number))
+        {
+            Console.Error.WriteLine("Usage: NovaIvr.Engine.exe --route-enable <number>");
+            return 2;
+        }
+
+        return await SetRouteEnabledAsync(number!, true).ConfigureAwait(false);
+    }
+
+    private static async Task<int> RunRouteDisableAsync(List<string> arguments)
+    {
+        string? number = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--route-disable" && i + 1 < arguments.Count)
+            {
+                number = arguments[i + 1];
+                i++;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(number))
+        {
+            Console.Error.WriteLine("Usage: NovaIvr.Engine.exe --route-disable <number>");
+            return 2;
+        }
+
+        return await SetRouteEnabledAsync(number!, false).ConfigureAwait(false);
+    }
+
+    private static async Task<int> SetRouteEnabledAsync(string number, bool enabled)
+    {
+        var store = OpenStore(out var exitCode);
+        if (store == null)
+        {
+            return exitCode;
+        }
+
+        try
+        {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        try
+        {
+            if (!await store.SetEntryPointEnabledAsync(number, enabled).ConfigureAwait(false))
+            {
+                Console.Error.WriteLine($"Error: The number '{number.Trim()}' is not routed.");
+                return 1;
+            }
+
+            Console.WriteLine($"{(enabled ? "Enabled" : "Disabled")} route for {number.Trim()}.");
             return 0;
         }
         catch (Exception ex)

@@ -14,6 +14,9 @@ public enum CallStatus
 /// <summary>One blocked caller number.</summary>
 public sealed record BlacklistEntry(string Number, string? Note, DateTime CreatedUtc, string? CreatedBy);
 
+/// <summary>One entry point: a called number and the workflow it starts.</summary>
+public sealed record EntryPoint(string CalledNumber, int WorkflowId, string WorkflowName, bool Enabled);
+
 /// <summary>One variable of one call. The value is stored exactly as the workflow gave it.</summary>
 public sealed record CallVariable(string Name, string Type, string Value);
 

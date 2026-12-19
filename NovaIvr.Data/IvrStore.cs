@@ -14,7 +14,7 @@ namespace NovaIvr.Data;
 /// </summary>
 public sealed class IvrStore : IWorkflowStore, ICallStore
 {
-    public const string ExpectedMigrationId = "20261219074926_AddBlacklist";
+    public const string ExpectedMigrationId = "20261219185858_AddEntryPointEnabled";
     private const int PublishLockTimeoutMs = 60_000;
     private const int NameLength = 200;
     private const int BlacklistNumberLength = 32;
@@ -148,7 +148,7 @@ public sealed class IvrStore : IWorkflowStore, ICallStore
 
     // ------------------------------------------------------------------ entry points
 
-    public Task SetEntryPointAsync(string calledNumber, int workflowId, CancellationToken cancellationToken = default)
+    public Task SetEntryPointAsync(string calledNumber, int workflowId, bool enabled = true, CancellationToken cancellationToken = default)
     {
         var number = CleanNumber(calledNumber);
         return RunAsync(async db =>
@@ -163,17 +163,49 @@ public sealed class IvrStore : IWorkflowStore, ICallStore
 
             if (existing == null)
             {
-                db.EntryPoints.Add(new EntryPointEntity { CalledNumber = number, WorkflowId = workflowId });
+                db.EntryPoints.Add(new EntryPointEntity { CalledNumber = number, WorkflowId = workflowId, Enabled = enabled });
             }
             else
             {
                 existing.WorkflowId = workflowId;
+                existing.Enabled = enabled;
             }
 
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }, cancellationToken);
     }
+
+    public Task<bool> SetEntryPointEnabledAsync(string calledNumber, bool enabled, CancellationToken cancellationToken = default)
+    {
+        var number = CleanNumber(calledNumber);
+        return RunAsync(async db =>
+        {
+            var existing = await db.EntryPoints.FirstOrDefaultAsync(e => e.CalledNumber == number, cancellationToken)
+                .ConfigureAwait(false);
+            if (existing == null)
+            {
+                return false;
+            }
+
+            existing.Enabled = enabled;
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <summary>The entry points, ordered by called number, with their workflow names and enabled flags.</summary>
+    public Task<IReadOnlyList<EntryPoint>> ListEntryPointsAsync(CancellationToken cancellationToken = default)
+        => RunAsync<IReadOnlyList<EntryPoint>>(async db =>
+        {
+            var rows = await db.EntryPoints
+                .OrderBy(e => e.CalledNumber)
+                .Select(e => new { e.CalledNumber, e.WorkflowId, WorkflowName = e.Workflow!.Name, e.Enabled })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            return rows.Select(r => new EntryPoint(r.CalledNumber, r.WorkflowId, r.WorkflowName, r.Enabled)).ToList();
+        }, cancellationToken);
 
     public Task<bool> RemoveEntryPointAsync(string calledNumber, CancellationToken cancellationToken = default)
     {
@@ -521,7 +553,7 @@ public sealed class IvrStore : IWorkflowStore, ICallStore
             int? entry = number.Length == 0
                 ? null
                 : await db.EntryPoints
-                    .Where(e => e.CalledNumber == number)
+                    .Where(e => e.CalledNumber == number && e.Enabled)
                     .Select(e => (int?)e.WorkflowId)
                     .FirstOrDefaultAsync(cancellationToken)
                     .ConfigureAwait(false);
