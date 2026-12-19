@@ -98,6 +98,17 @@ public static class EngineStartup
             errors.Add("serviceStopWaitSeconds must be between 0 and 300.");
         }
 
+        if (configuration.RecordingRetentionDays != 0
+            && (configuration.RecordingRetentionDays < 1 || configuration.RecordingRetentionDays > 3650))
+        {
+            errors.Add("recordingRetentionDays must be 0 or between 1 and 3650.");
+        }
+
+        if (configuration.RecordingCleanupIntervalMinutes < 5 || configuration.RecordingCleanupIntervalMinutes > 1440)
+        {
+            errors.Add("recordingCleanupIntervalMinutes must be between 5 and 1440.");
+        }
+
         if (configuration.HasWorkflowReloadSeconds
             && configuration.WorkflowReloadSeconds != 30
             && (configuration.WorkflowReloadSeconds == 0
@@ -199,6 +210,17 @@ public static class EngineStartup
         if (configuration.ServiceStopWaitSeconds < 0 || configuration.ServiceStopWaitSeconds > 300)
         {
             errors.Add("serviceStopWaitSeconds must be between 0 and 300.");
+        }
+
+        if (configuration.RecordingRetentionDays != 0
+            && (configuration.RecordingRetentionDays < 1 || configuration.RecordingRetentionDays > 3650))
+        {
+            errors.Add("recordingRetentionDays must be 0 or between 1 and 3650.");
+        }
+
+        if (configuration.RecordingCleanupIntervalMinutes < 5 || configuration.RecordingCleanupIntervalMinutes > 1440)
+        {
+            errors.Add("recordingCleanupIntervalMinutes must be between 5 and 1440.");
         }
 
         if (store == null)

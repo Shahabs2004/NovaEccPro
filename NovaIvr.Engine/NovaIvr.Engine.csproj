@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaIvr.Engine</RootNamespace>
     <AssemblyName>NovaIvr.Engine</AssemblyName>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <Product>NOVA IVR Engine</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <CETCompat>false</CETCompat>

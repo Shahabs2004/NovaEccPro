@@ -297,3 +297,37 @@ drain for up to `serviceStopWaitSeconds` (default 30, range 0..300), then remain
 with BYE. Pressing Ctrl+C in console mode uses the same routine.
 
 `serviceStopWaitSeconds` is set in `appsettings.json`. A value of 0 means no wait.
+
+## Recordings retention
+
+The engine stores call recordings under its `Recordings` folder. By default nothing is ever
+deleted (`recordingRetentionDays` = 0). Set `recordingRetentionDays` to a number of days to
+enable automatic cleanup of old recordings.
+
+Settings (in `appsettings.json`):
+- `recordingRetentionDays`: integer, default 0 (keep forever). Valid: 0 or 1..3650.
+- `recordingCleanupIntervalMinutes`: integer, default 60. Valid: 5..1440.
+
+Behaviour:
+- A background pass runs at startup and then every interval, only when retention is on.
+- Only `.wav` and `.part` files older than the retention period are deleted.
+- Empty call folders that became empty during the pass are removed in the same pass.
+- Empty folders older than the retention period (and at least 24 h) are also removed.
+- The `Recordings` root is never deleted. Non-empty folders are never deleted.
+- Files modified in the last 24 h are never deleted, even with retention 1 day.
+- Running calls are protected by the active-recording tracker and by the 24 h margin.
+- Reparse points (symlinks/junctions) are never followed and nothing is deleted through them.
+- Deletion errors (locked files, access denied) are counted and skipped, never fatal.
+
+CLI command:
+```
+NovaIvr.Engine.exe --cleanup-recordings [--dry-run] [settings.json]
+```
+Runs one pass and exits (exit code 0 on success, nonzero on error). `--dry-run` deletes
+nothing and prints counts and total size only. If retention is 0 it prints
+"Retention is off (recordingRetentionDays = 0). Nothing to do." and exits 0.
+The command does not need the SQL connection and does not open the SIP port.
+Running calls are protected by the 24 hour margin only (the CLI cannot see active calls).
+
+Recommendation: run `--cleanup-recordings --dry-run` first and review the counts before
+enabling automatic cleanup.

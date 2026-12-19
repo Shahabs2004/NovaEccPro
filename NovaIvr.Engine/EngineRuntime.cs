@@ -19,6 +19,8 @@ public sealed class EngineRuntime
     public bool IsService { get; }
     public string Version { get; }
 
+    public static RecordingActivityTracker SharedTracker { get; } = new();
+
     public int CallsRunningAtStop { get; private set; }
     public int CallsEndedByStop { get; private set; }
 
@@ -122,7 +124,8 @@ public sealed class EngineRuntime
             workflowHolder,
             EngineCallSettings.FromSipSettings(settings),
             store,
-            store);
+            store,
+            SharedTracker);
 
         if (!isService)
         {

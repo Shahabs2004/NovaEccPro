@@ -19,6 +19,11 @@ public static class Program
 
         var arguments = new List<string>(args);
 
+        if (arguments.Contains("--cleanup-recordings"))
+        {
+            return await RunCleanupRecordingsAsync(arguments).ConfigureAwait(false);
+        }
+
         if (arguments.Contains("--import-workflow"))
         {
             return await RunImportAsync(arguments).ConfigureAwait(false);
@@ -63,6 +68,16 @@ public static class Program
         }
 
         using var serverToDispose = runtime!.Server;
+
+        Task? retentionTask = null;
+        if (runtime.Configuration.RecordingRetentionDays > 0)
+        {
+            var retentionService = new RecordingRetentionBackgroundService(
+                runtime.Configuration,
+                EngineRuntime.SharedTracker,
+                runtime.Server.Log);
+            retentionTask = Task.Run(() => retentionService.RunAsync(runtime.ShutdownCts.Token), runtime.ShutdownCts.Token);
+        }
         var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var shutdownCts = runtime.ShutdownCts;
         Console.CancelKeyPress += (_, eventArgs) =>
@@ -114,6 +129,11 @@ public static class Program
                 o.ShutdownTimeout = TimeSpan.FromSeconds(configuration.ServiceStopWaitSeconds + 15));
             services.AddSingleton(new EngineServiceContext(settingsPath));
             services.AddHostedService<EngineHostedService>();
+            if (configuration.RecordingRetentionDays > 0)
+            {
+                services.AddHostedService(sp =>
+                    new RecordingRetentionBackgroundService(configuration, EngineRuntime.SharedTracker, null));
+            }
         });
 
         try
@@ -485,6 +505,96 @@ public static class Program
         }
     }
 
+    private static async Task<int> RunCleanupRecordingsAsync(List<string> arguments)
+    {
+        var dryRun = arguments.Contains("--dry-run");
+
+        string? settingsPath = null;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] == "--cleanup-recordings" || arguments[i] == "--dry-run")
+            {
+                continue;
+            }
+
+            if (!arguments[i].StartsWith("--", StringComparison.Ordinal))
+            {
+                settingsPath = arguments[i];
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(settingsPath))
+        {
+            settingsPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        }
+
+        EngineConfiguration configuration;
+        try
+        {
+            configuration = EngineConfiguration.Load(settingsPath!);
+            configuration.Sip.Validate();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            return 1;
+        }
+
+        if (configuration.RecordingRetentionDays != 0
+            && (configuration.RecordingRetentionDays < 1 || configuration.RecordingRetentionDays > 3650))
+        {
+            Console.Error.WriteLine("Error: recordingRetentionDays must be 0 or between 1 and 3650.");
+            return 1;
+        }
+
+        if (configuration.RecordingCleanupIntervalMinutes < 5 || configuration.RecordingCleanupIntervalMinutes > 1440)
+        {
+            Console.Error.WriteLine("Error: recordingCleanupIntervalMinutes must be between 5 and 1440.");
+            return 1;
+        }
+
+        if (configuration.RecordingRetentionDays == 0)
+        {
+            Console.WriteLine("Retention is off (recordingRetentionDays = 0). Nothing to do.");
+            return 0;
+        }
+
+        var root = RecordingCleanup.ResolveRecordingsRoot(configuration.Sip.RecordingsFolder);
+        Console.WriteLine("Running calls are protected by the 24 hour margin only.");
+
+        try
+        {
+            var result = await RecordingCleanup.RunPassAsync(
+                root,
+                EngineRuntime.SharedTracker,
+                configuration.RecordingRetentionDays,
+                DateTimeOffset.UtcNow,
+                dryRun,
+                CancellationToken.None).ConfigureAwait(false);
+
+            if (dryRun)
+            {
+                Console.WriteLine(
+                    $"Dry run: {result.FilesDeleted} file(s) would be deleted ({result.TotalSizeBytes} bytes), " +
+                    $"{result.FoldersRemoved} folder(s) would be removed; errors {result.Errors}; skipped active {result.SkippedActive}.");
+            }
+            else
+            {
+                Console.WriteLine(
+                    $"Deleted {result.FilesDeleted} file(s), removed {result.FoldersRemoved} folder(s), " +
+                    $"freed {result.BytesFreed} bytes; errors {result.Errors}; skipped active {result.SkippedActive}.");
+            }
+
+            return result.Errors > 0 ? 1 : 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            return 1;
+        }
+    }
+
     public static string GetVersion()
     {
         var assembly = Assembly.GetExecutingAssembly();
@@ -560,6 +670,14 @@ public static class Program
         Console.WriteLine($"  accepted numbers: {string.Join(", ", settings.AcceptedNumbers)} (other numbers get 404)");
         Console.WriteLine($"  audio folder: {audioFolder} (shared with the SIP test program for now)");
         Console.WriteLine($"  recordings folder: {recordingsFolder}");
+        if (configuration.RecordingRetentionDays <= 0)
+        {
+            Console.WriteLine("  recording retention: keep forever");
+        }
+        else
+        {
+            Console.WriteLine($"  recording retention: {configuration.RecordingRetentionDays} days");
+        }
         Console.WriteLine($"  key values in the log: {settings.LogKeyValues}");
         Console.WriteLine($"  hang up delay: {settings.HangUpDelayMilliseconds} ms");
         Console.WriteLine($"  max call length: {settings.MaxCallSeconds} s");

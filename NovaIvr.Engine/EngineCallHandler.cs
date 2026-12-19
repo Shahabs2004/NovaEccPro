@@ -15,18 +15,21 @@ public sealed class EngineCallHandler : ICallHandler
     private readonly EngineCallSettings _settings;
     private readonly IWorkflowStore? _workflowStore;
     private readonly ICallStore? _callStore;
+    private readonly IRecordingActivityTracker? _activityTracker;
     private readonly WorkflowInterpreter _interpreter = new();
 
     public EngineCallHandler(
         EngineWorkflowHolder workflowSource,
         EngineCallSettings settings,
         IWorkflowStore? workflowStore = null,
-        ICallStore? callStore = null)
+        ICallStore? callStore = null,
+        IRecordingActivityTracker? activityTracker = null)
     {
         _workflowSource = workflowSource ?? throw new ArgumentNullException(nameof(workflowSource));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _workflowStore = workflowStore;
         _callStore = callStore;
+        _activityTracker = activityTracker;
     }
 
     public EngineCallHandler(
@@ -45,7 +48,7 @@ public sealed class EngineCallHandler : ICallHandler
         var workflow = snapshot.Workflow;
         var published = snapshot.Published;
 
-        var channel = new EngineCallChannel(call, _settings, _workflowStore);
+        var channel = new EngineCallChannel(call, _settings, _workflowStore, activityTracker: _activityTracker);
         var recorder = _callStore == null
             ? null
             : new EngineCallRecorder(

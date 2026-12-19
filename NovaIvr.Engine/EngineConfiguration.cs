@@ -25,6 +25,7 @@ public sealed class EngineConfiguration
         "maxCallSeconds", "maxConcurrentCalls", "logLevel",
         "workflowSource", "workflowName", "workflowReloadSeconds",
         "serviceStopWaitSeconds",
+        "recordingRetentionDays", "recordingCleanupIntervalMinutes",
     };
 
     public const string DefaultWorkflowSource = "File";
@@ -44,6 +45,14 @@ public sealed class EngineConfiguration
     public int ServiceStopWaitSeconds { get; init; } = 30;
 
     public bool HasServiceStopWaitSeconds { get; init; }
+
+    public int RecordingRetentionDays { get; init; } = 0;
+
+    public bool HasRecordingRetentionDays { get; init; }
+
+    public int RecordingCleanupIntervalMinutes { get; init; } = 60;
+
+    public bool HasRecordingCleanupIntervalMinutes { get; init; }
 
     public string SettingsPath { get; init; } = "";
 
@@ -68,6 +77,10 @@ public sealed class EngineConfiguration
         var hasWorkflowReloadSeconds = false;
         int? serviceStopWaitSeconds = null;
         var hasServiceStopWaitSeconds = false;
+        int? recordingRetentionDays = null;
+        var hasRecordingRetentionDays = false;
+        int? recordingCleanupIntervalMinutes = null;
+        var hasRecordingCleanupIntervalMinutes = false;
         var unusedSettingKeys = new List<string>();
         try
         {
@@ -123,6 +136,30 @@ public sealed class EngineConfiguration
                             serviceStopWaitSeconds = int.MinValue;
                         }
                     }
+                    else if (string.Equals(property.Name, "recordingRetentionDays", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasRecordingRetentionDays = true;
+                        if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var parsed))
+                        {
+                            recordingRetentionDays = parsed;
+                        }
+                        else
+                        {
+                            recordingRetentionDays = int.MinValue;
+                        }
+                    }
+                    else if (string.Equals(property.Name, "recordingCleanupIntervalMinutes", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasRecordingCleanupIntervalMinutes = true;
+                        if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var parsed))
+                        {
+                            recordingCleanupIntervalMinutes = parsed;
+                        }
+                        else
+                        {
+                            recordingCleanupIntervalMinutes = int.MinValue;
+                        }
+                    }
                     else if (string.Equals(property.Name, "audioFolder", StringComparison.OrdinalIgnoreCase))
                     {
                         hasAudioFolder = true;
@@ -157,6 +194,8 @@ public sealed class EngineConfiguration
 
         var resolvedReload = workflowReloadSeconds ?? 30;
         var resolvedStopWait = serviceStopWaitSeconds ?? 30;
+        var resolvedRetention = recordingRetentionDays ?? 0;
+        var resolvedInterval = recordingCleanupIntervalMinutes ?? 60;
 
         return new EngineConfiguration
         {
@@ -168,6 +207,10 @@ public sealed class EngineConfiguration
             HasWorkflowReloadSeconds = hasWorkflowReloadSeconds,
             ServiceStopWaitSeconds = resolvedStopWait,
             HasServiceStopWaitSeconds = hasServiceStopWaitSeconds,
+            RecordingRetentionDays = resolvedRetention,
+            HasRecordingRetentionDays = hasRecordingRetentionDays,
+            RecordingCleanupIntervalMinutes = resolvedInterval,
+            HasRecordingCleanupIntervalMinutes = hasRecordingCleanupIntervalMinutes,
             SettingsPath = path,
             UnusedSettingKeys = unusedSettingKeys,
         };
