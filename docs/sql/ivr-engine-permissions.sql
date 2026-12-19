@@ -25,7 +25,7 @@ GRANT SELECT, INSERT ON dbo.WorkflowVersion TO [DOMAIN\IvrAdmin];
 GRANT SELECT ON dbo.Blacklist TO [DOMAIN\IvrAdmin];
 GRANT INSERT ON dbo.Blacklist TO [DOMAIN\IvrAdmin];
 GRANT DELETE ON dbo.Blacklist TO [DOMAIN\IvrAdmin];
-GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.EntryPoint TO [DOMAIN\IvrAdmin];
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.EntryPoint TO [DOMAIN\IvrAdmin];
 GRANT SELECT ON dbo.__EFMigrationsHistory TO [DOMAIN\IvrAdmin];
 
 -- Note: sp_getapplock is a system stored procedure. Every database user can execute it, so no

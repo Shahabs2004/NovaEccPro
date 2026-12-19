@@ -99,7 +99,7 @@ public sealed class EngineCallHandler : ICallHandler, IRejectsCalledNumbers
         var recorder = _callStore == null
             ? null
             : new EngineCallRecorder(
-                _callStore, call.CallId, call.CallerId, call.CalledNumber, call.Log, published);
+                _callStore, call.CallId, call.CallerId, called, call.Log, published);
 
         // The start row is written in the background, so the first prompt never waits for SQL Server.
         recorder?.Start();
@@ -147,7 +147,7 @@ public sealed class EngineCallHandler : ICallHandler, IRejectsCalledNumbers
             {
                 SipCallId = call.CallId,
                 CallerNumber = call.CallerId,
-                CalledNumber = call.CalledNumber,
+                CalledNumber = call.CalledNumber?.Trim(),
                 StartUtc = DateTime.UtcNow,
                 AnswerUtc = null,
                 EndUtc = DateTime.UtcNow,
@@ -182,6 +182,20 @@ public sealed class EngineCallHandler : ICallHandler, IRejectsCalledNumbers
         }
 
         var called = calledNumber?.Trim() ?? "";
-        return !snapshot.Routes.ContainsKey(called);
+        if (!snapshot.Routes.TryGetValue(called, out var routeName))
+        {
+            return true;
+        }
+
+        // A route whose workflow has no usable published version is broken.
+        if (!snapshot.WorkflowsByName.ContainsKey(routeName)
+            || !snapshot.PublishedByName.ContainsKey(routeName))
+        {
+            // Reject only when there is no usable default workflow to fall back to.
+            return snapshot.Published == null
+                && string.Equals(behavior, "Reject", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
     }
 }

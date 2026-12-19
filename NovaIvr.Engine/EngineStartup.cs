@@ -229,6 +229,12 @@ public static class EngineStartup
             errors.Add("recordingCleanupIntervalMinutes must be between 5 and 1440.");
         }
 
+        if (!string.Equals(configuration.UnknownNumberBehavior, "Default", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(configuration.UnknownNumberBehavior, "Reject", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("unknownNumberBehavior must be 'Default' or 'Reject'.");
+        }
+
         if (store == null)
         {
             errors.Add("The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
