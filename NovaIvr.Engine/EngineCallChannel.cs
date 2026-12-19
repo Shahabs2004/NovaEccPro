@@ -1,3 +1,4 @@
+using NovaIvr.Data;
 using NovaIvr.Telephony;
 using NovaIvr.Workflow;
 
@@ -13,16 +14,22 @@ internal sealed class EngineCallChannel : ICallChannel
     private readonly ICallMedia _media;
     private readonly SipLog _log;
     private readonly EngineCallSettings _settings;
+    private readonly IWorkflowStore? _store;
     private readonly TimeProvider _time;
     private int _ignoredKeys;
     private int _recordingAttemptNumber = 1;
 
-    public EngineCallChannel(ICallContext context, EngineCallSettings settings, TimeProvider? time = null)
+    public EngineCallChannel(
+        ICallContext context,
+        EngineCallSettings settings,
+        IWorkflowStore? store = null,
+        TimeProvider? time = null)
     {
         _context = context;
         _media = context.Media;
         _log = context.Log;
         _settings = settings;
+        _store = store;
         _time = time ?? TimeProvider.System;
     }
 
@@ -153,7 +160,17 @@ internal sealed class EngineCallChannel : ICallChannel
 
             var result = await recorder.RecordAsync(options, cancellationToken).ConfigureAwait(false);
             _recordingAttemptNumber += Math.Max(1, result.AttemptsUsed);
-            return MapRecord(result);
+            var mapped = MapRecord(result);
+            if (mapped.Outcome == RecordOutcome.Recorded)
+            {
+                // The relative recording path is produced here: it is relative to the recordings
+                // folder, and empty when the file is outside that folder. The interpreter stores it
+                // in the workflow variable RecordingPath with no further step.
+                var relative = ToRelativeRecordingPath(_settings.RecordingsFolder, mapped.RecordingPath);
+                return RecordResult.Recorded(relative, mapped.DurationSeconds);
+            }
+
+            return mapped;
         }
         finally
         {
@@ -162,8 +179,43 @@ internal sealed class EngineCallChannel : ICallChannel
     }
 
     public Task<bool> IsBlacklistedAsync(string? callerId, CancellationToken cancellationToken)
-        => throw new InvalidOperationException(
-            "The engine has no database connection. The CheckBlacklist step is not available.");
+    {
+        if (_store == null)
+        {
+            throw new InvalidOperationException(
+                "The engine has no database connection. The CheckBlacklist step is not available.");
+        }
+
+        return _store.IsBlacklistedAsync(callerId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Converts a recording file path to a path relative to the recordings folder. Returns an
+    /// empty string when the file is outside the recordings folder.
+    /// </summary>
+    internal static string ToRelativeRecordingPath(string recordingsFolder, string recordingPath)
+    {
+        if (string.IsNullOrWhiteSpace(recordingPath))
+        {
+            return "";
+        }
+
+        var root = Path.IsPathRooted(recordingsFolder)
+            ? Path.GetFullPath(recordingsFolder)
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, recordingsFolder));
+        var full = Path.GetFullPath(recordingPath);
+        var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+
+        if (string.Equals(full, root, StringComparison.OrdinalIgnoreCase)
+            || !full.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        return Path.GetRelativePath(root, full);
+    }
 
     /// <summary>
     /// Maps a collection result to the interpreter contract:

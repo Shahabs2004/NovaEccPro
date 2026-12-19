@@ -27,4 +27,10 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
         if (ThrowOnAccess != null) throw ThrowOnAccess;
         return Task.FromResult(SchemaOk);
     }
+
+    public Task<bool> IsBlacklistedAsync(string? number, CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnAccess != null) throw ThrowOnAccess;
+        return Task.FromResult(false);
+    }
 }

@@ -11,6 +11,9 @@ public enum CallStatus
     Rejected,
 }
 
+/// <summary>One blocked caller number.</summary>
+public sealed record BlacklistEntry(string Number, string? Note, DateTime CreatedUtc, string? CreatedBy);
+
 /// <summary>One variable of one call. The value is stored exactly as the workflow gave it.</summary>
 public sealed record CallVariable(string Name, string Type, string Value);
 

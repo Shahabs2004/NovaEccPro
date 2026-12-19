@@ -25,7 +25,7 @@ public sealed class DatabaseTests : IvrSqlTestBase
         }
 
         Assert.Equal(
-            new[] { "Call", "CallEvent", "CallVariable", "EntryPoint", "Workflow", "WorkflowDraft", "WorkflowVersion" },
+            new[] { "Blacklist", "Call", "CallEvent", "CallVariable", "EntryPoint", "Workflow", "WorkflowDraft", "WorkflowVersion" },
             names.ToArray());
     }
 

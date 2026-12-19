@@ -33,8 +33,9 @@ exits with code 1. It never answers a call with an invalid workflow.
 1. The settings file is valid.
 2. The workflow file exists and can be read.
 3. `WorkflowValidator` finds no errors in the workflow. Warnings are printed.
-4. The workflow has no database steps. `SaveCallData` and `CheckBlacklist` are refused in this
-   version, because the engine has no database connection.
+4. In File mode the workflow has no database steps. `SaveCallData` and `CheckBlacklist` are
+   refused in File mode, because the engine has no database connection. In Database mode these
+   steps are accepted and use the database connection.
 5. The audio folder exists.
 6. Every prompt file name used in the workflow exists in the audio folder. All missing files are
    listed in one message.
@@ -68,6 +69,19 @@ Prompt files used by the sample: `greeting.wav`, `Code.wav`, `CodeRetry.wav`, `p
 - If a call handler throws, the server logs the exception type and message, ends the call with
   BYE, and keeps running for other calls.
 - Each call has its own media objects and variables. Concurrent calls are independent.
+- In Database mode the engine stores each answered call in SQL Server. The call row is written
+  in a background task started right after answer, so the first prompt never waits for the
+  database. At the end of the call (any result) the engine writes the end data: status, end
+  reason, step events and the variables named by `SaveCallData` steps. Each write has a short
+  3-second timeout. A database failure never ends the call or blocks the normal hang-up; the
+  engine logs one error line without caller or called numbers. Caller and called numbers are
+  stored only in the `Call` row, never in log lines added for call data.
+- The recording link is stored relative to `recordingsFolder`. `EngineCallChannel` converts the
+  full file path from `VoiceRecorder` to a path relative to `recordingsFolder` (and returns an
+  empty path when the file is outside that folder). The interpreter stores this value in the
+  workflow variable `RecordingPath` for a successful `RecordVoice` step. There is no
+  `RecordVoice` setting that names it; the variable name is fixed. `SaveCallData` stores it only
+  when its `variables` setting names `RecordingPath`. An outside path is never stored.
 
 ## Settings
 
@@ -128,7 +142,22 @@ Startup order in Database mode: configuration, then database load and validation
 The connection timeout is short (about 15 seconds) so the engine never hangs at startup.
 On failure the engine prints one clear error line and exits with code 1. The possible causes are:
 not reachable, workflow not found, no published version, invalid definition, missing name,
-missing connection string, or an old database schema.
+missing connection string, or an old database schema. A SQL Server failure shows the server
+name, the database name, the SQL error number and the redacted SQL error text; the connection
+string and its password never appear.
+
+In Database mode the workflow may contain `CheckBlacklist` and `SaveCallData` steps. The
+`WorkflowId` and `WorkflowVersion` of the published version loaded at startup are written to
+each call row. A blacklist lookup failure fails the run (fail closed) and the call still ends
+normally.
+
+### Upgrade order
+
+Engine 0.9.0 expects the `AddBlacklist` migration. Run `sql\ivr-schema.sql` in the NovaIvr
+database BEFORE you start engine 0.9.0. An old schema makes the engine refuse to start with this
+message:
+
+`The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\ivr-schema.sql and check the permissions script.`
 
 ## Importing a workflow (admin action)
 
@@ -141,25 +170,53 @@ The import refuses to run without a connection string and never prints it.
 By default the import saves the workflow as a draft. With `--publish` it also publishes it and
 prints the resulting version number. Importing the same name again creates a new version.
 
+## Blacklist commands (admin actions)
+
+```
+NovaIvr.Engine.exe --blacklist-add <number> [--note <text>]
+NovaIvr.Engine.exe --blacklist-remove <number>
+NovaIvr.Engine.exe --blacklist-list
+```
+
+These commands are ADMIN actions and use the same connection-string sources as the import.
+Run them with an admin connection string, never the runtime one. They never print or log the
+connection string or its password. Numbers are trimmed and compared by exact text; no phone
+number format is invented. The list prints one entry per line: number, note, created time
+(UTC) and created by.
+
 ## Database schema and permissions
 
 The schema is in `sql\ivr-schema.sql` (copy it to the server). The engine never creates or
 changes the schema at runtime. If the schema is missing or older than this engine build, the
 engine refuses to start and asks the DBA to run `sql\ivr-schema.sql`.
 
-Minimum rights are in `sql\ivr-engine-permissions.sql`. The runtime account gets SELECT only, on
-`Workflow`, `WorkflowVersion` and `__EFMigrationsHistory`.
+Minimum rights are in `sql\ivr-engine-permissions.sql`. The runtime engine account gets:
 
-Import/admin rights, derived from the code:
+- SELECT on `Workflow`, `WorkflowVersion`, `Blacklist` and `__EFMigrationsHistory`.
+- SELECT, INSERT and UPDATE on `Call`. SELECT is needed because `FinishCallAsync` reads the
+  call row before it updates it.
+- INSERT on `CallVariable` and `CallEvent`.
+
+The import/admin account gets the workflow import rights plus SELECT, INSERT and DELETE on
+`Blacklist`.
+
+Operation -> tables -> rights, derived from the code:
 
 | Operation | Tables | Rights |
 |---|---|---|
 | Startup schema check (`HasExpectedSchemaAsync`) | `__EFMigrationsHistory` | SELECT |
 | Startup load workflow (`GetPublishedByNameAsync`) | `Workflow`, `WorkflowVersion` | SELECT |
+| Engine: blacklist lookup (`IsBlacklistedAsync`) | `Blacklist` | SELECT |
+| Engine: call start (`StartCallAsync`) | `Call` | INSERT |
+| Engine: call finish (`FinishCallAsync`) | `Call`, `CallVariable`, `CallEvent` | SELECT + UPDATE (`Call`), INSERT (`CallVariable`, `CallEvent`) |
+| Engine: call save fallback (`SaveCallAsync`) | `Call`, `CallVariable`, `CallEvent` | SELECT + INSERT (`Call`), INSERT (`CallVariable`, `CallEvent`) |
 | Import: list and find workflow (`ListWorkflowsAsync`, `WorkflowExistsByNameAsync`) | `Workflow` | SELECT |
 | Import: create workflow (`CreateWorkflowAsync`) | `Workflow` | SELECT, INSERT |
 | Import: save draft (`SaveDraftAsync`) | `Workflow`, `WorkflowDraft` | SELECT, INSERT, UPDATE |
 | Import: publish (`PublishAsync`, `InsertVersionAsync`) | `WorkflowDraft`, `Workflow`, `WorkflowVersion` | SELECT (`WorkflowDraft`), SELECT + UPDATE (`Workflow`), SELECT + INSERT (`WorkflowVersion`) |
+| Admin: blacklist list (`ListBlacklistAsync`) | `Blacklist` | SELECT |
+| Admin: blacklist add (`AddBlacklistAsync`) | `Blacklist` | SELECT, INSERT |
+| Admin: blacklist remove (`RemoveBlacklistAsync`) | `Blacklist` | SELECT, DELETE |
 
 Notes, derived from the code:
 
@@ -171,6 +228,12 @@ Notes, derived from the code:
   permissions script does not grant EXECUTE on it.
 - The import command also runs the schema check, so the import account needs SELECT on
   `__EFMigrationsHistory`.
+- The engine account needs SELECT on `Call` in addition to INSERT and UPDATE, because
+  `FinishCallAsync` reads the row first and `SaveCallAsync` checks that the call does not exist.
+- The engine account has no DELETE right on `Call`; the call rows are kept.
+- The old schema message at startup is: `The database schema is missing or older than this
+  engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\ivr-schema.sql
+  and check the permissions script.` Run `sql\ivr-schema.sql` before starting engine 0.9.0.
 
 ## Logs
 

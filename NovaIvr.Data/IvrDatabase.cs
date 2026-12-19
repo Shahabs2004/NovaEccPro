@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace NovaIvr.Data;
@@ -13,6 +14,16 @@ public static class IvrDatabase
             throw new ArgumentException("A connection string is needed.", nameof(connectionString));
         }
 
+        SqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException("The connection string is not valid.", nameof(connectionString));
+        }
+
         var options = new DbContextOptionsBuilder<IvrDbContext>()
             .UseSqlServer(connectionString)
             .Options;
@@ -22,9 +33,17 @@ public static class IvrDatabase
             await using var db = new IvrDbContext(options);
             await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Microsoft.Data.SqlClient.SqlException ex)
+        catch (SqlException ex)
         {
-            throw new IvrStoreException("The IVR database could not be reached or migrated.", ex);
+            throw IvrStore.CreateSqlErrorException(
+                builder.DataSource,
+                builder.InitialCatalog,
+                ex.Number,
+                ex.Message,
+                ex,
+                builder.Password,
+                connectionString,
+                "migrated");
         }
     }
 }

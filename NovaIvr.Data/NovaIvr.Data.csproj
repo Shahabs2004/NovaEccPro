@@ -23,4 +23,8 @@
     <ProjectReference Include="..\NovaIvr.Workflow\NovaIvr.Workflow.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="NovaIvr.Engine.Tests" />
+  </ItemGroup>
+
 </Project>

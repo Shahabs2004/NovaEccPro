@@ -19,6 +19,8 @@ public sealed class IvrDbContext : DbContext
 
     internal DbSet<EntryPointEntity> EntryPoints => Set<EntryPointEntity>();
 
+    internal DbSet<BlacklistEntity> Blacklist => Set<BlacklistEntity>();
+
     internal DbSet<CallEntity> Calls => Set<CallEntity>();
 
     internal DbSet<CallVariableEntity> CallVariables => Set<CallVariableEntity>();
@@ -78,6 +80,16 @@ public sealed class IvrDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.WorkflowId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<BlacklistEntity>(entity =>
+        {
+            entity.ToTable("Blacklist");
+            entity.HasKey(b => b.Number);
+            entity.Property(b => b.Number).HasMaxLength(32);
+            entity.Property(b => b.Note).HasMaxLength(200);
+            entity.Property(b => b.CreatedUtc).HasColumnType("datetime2");
+            entity.Property(b => b.CreatedBy).HasMaxLength(100);
         });
 
         modelBuilder.Entity<CallEntity>(entity =>

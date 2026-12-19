@@ -80,13 +80,16 @@ public sealed class EngineDatabaseStartupTests
     }
 
     [Fact]
-    public async Task Db_DatabaseSteps_AreStillRefused()
+    public async Task Db_DatabaseSteps_AreAccepted()
     {
-        const string json = "{\"schemaVersion\":1,\"name\":\"db\",\"startStepId\":\"check\",\"steps\":[{\"id\":\"check\",\"type\":\"CheckBlacklist\",\"settings\":{},\"next\":{\"allowed\":\"end\",\"blocked\":\"end\"}},{\"id\":\"end\",\"type\":\"HangUp\",\"settings\":{},\"next\":{}}]}";
+        const string json = "{\"schemaVersion\":1,\"name\":\"db\",\"startStepId\":\"check\",\"steps\":[{\"id\":\"check\",\"type\":\"CheckBlacklist\",\"settings\":{},\"next\":{\"allowed\":\"save\",\"blocked\":\"end\"}},{\"id\":\"save\",\"type\":\"SaveCallData\",\"settings\":{\"variables\":[\"CallerID\"]},\"next\":{\"success\":\"end\"}},{\"id\":\"end\",\"type\":\"HangUp\",\"settings\":{},\"next\":{}}]}";
         var store = new FakeWorkflowStore { Exists = true, SchemaOk = true, Published = MakePublished(json) };
         var result = await EngineStartup.CheckAsync(DbConfig("main"), store);
-        Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Contains("database steps", StringComparison.Ordinal));
+        Assert.True(result.IsValid, string.Join(" | ", result.Errors));
+        Assert.NotNull(result.Workflow);
+        Assert.NotNull(result.Published);
+        Assert.Equal(1, result.Published!.WorkflowId);
+        Assert.Equal(1, result.Published.VersionNumber);
     }
 
     [Fact]

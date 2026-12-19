@@ -4,6 +4,9 @@ using NovaIvr.Workflow;
 
 namespace NovaIvr.Engine;
 
+/// <summary>The workflow identity of the published version loaded at startup.</summary>
+public sealed record EnginePublishedWorkflow(int WorkflowId, int VersionNumber);
+
 /// <summary>The result of the startup checks. A workflow with errors is never used.</summary>
 public sealed class EngineStartupResult
 {
@@ -11,12 +14,14 @@ public sealed class EngineStartupResult
         IReadOnlyList<string> errors,
         IReadOnlyList<string> warnings,
         WorkflowDefinition? workflow,
-        string workflowPath)
+        string workflowPath,
+        EnginePublishedWorkflow? published = null)
     {
         Errors = errors;
         Warnings = warnings;
         Workflow = workflow;
         WorkflowPath = workflowPath;
+        Published = published;
     }
 
     public IReadOnlyList<string> Errors { get; }
@@ -27,12 +32,16 @@ public sealed class EngineStartupResult
 
     public string WorkflowPath { get; }
 
+    /// <summary>The workflow id and version of the published workflow in Database mode.</summary>
+    public EnginePublishedWorkflow? Published { get; }
+
     public bool IsValid => Errors.Count == 0;
 }
 
 /// <summary>
 /// Checks the settings, the workflow and the prompt files before the SIP port is bound.
-/// The engine has no database connection, so database steps are refused here.
+/// In File mode the engine has no database connection, so database steps are refused here.
+/// In Database mode the database steps are part of the workflow and are accepted.
 /// </summary>
 public static class EngineStartup
 {
@@ -171,6 +180,7 @@ public static class EngineStartup
         bool schemaOk;
         bool exists;
         PublishedWorkflow? published;
+        EnginePublishedWorkflow? publishedRef = null;
         try
         {
             schemaOk = await store.HasExpectedSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -178,6 +188,10 @@ public static class EngineStartup
             {
                 exists = await store.WorkflowExistsByNameAsync(workflowName, cancellationToken).ConfigureAwait(false);
                 published = exists ? await store.GetPublishedByNameAsync(workflowName, cancellationToken).ConfigureAwait(false) : null;
+                if (published != null)
+                {
+                    publishedRef = new EnginePublishedWorkflow(published.WorkflowId, published.VersionNumber);
+                }
             }
             else
             {
@@ -238,18 +252,6 @@ public static class EngineStartup
                     warnings.Add($"Workflow validation warning: {issue}");
                 }
 
-                var databaseSteps = workflow.Steps
-                    .Where(step => string.Equals(step.Type, WorkflowStepTypes.SaveCallData, StringComparison.Ordinal)
-                                   || string.Equals(step.Type, WorkflowStepTypes.CheckBlacklist, StringComparison.Ordinal))
-                    .ToList();
-                if (databaseSteps.Count > 0)
-                {
-                    var detail = string.Join("; ", databaseSteps.Select(step => $"{step.Type} step '{step.Id}'"));
-                    errors.Add(
-                        $"The engine cannot run the workflow because it has database steps: {detail}. " +
-                        "This version of the engine has no database connection. Remove the SaveCallData and CheckBlacklist steps from the workflow.");
-                }
-
                 var audioFolder = new PromptLibrary(configuration.Sip.AudioFolder, configuration.Sip.MaxPromptSeconds).Folder;
                 if (!Directory.Exists(audioFolder))
                 {
@@ -280,7 +282,7 @@ public static class EngineStartup
             workflow = null;
         }
 
-        return new EngineStartupResult(errors, warnings, workflow, workflowPath);
+        return new EngineStartupResult(errors, warnings, workflow, workflowPath, publishedRef);
     }
 
     /// <summary>Every literal prompt file name that the steps of the workflow use.</summary>
