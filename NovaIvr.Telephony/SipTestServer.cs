@@ -20,6 +20,7 @@ public sealed class SipTestServer : IIvrSipEndpoint
 
     private SIPTransport? _transport;
     private bool _stopped;
+    private bool _beginStopped;
 
     public SipTestServer(SipTestSettings settings, string? logDirectory, SipLogOptions? options = null)
     {
@@ -237,6 +238,19 @@ public sealed class SipTestServer : IIvrSipEndpoint
             return;
         }
 
+        bool beginStopped;
+        lock (_sync)
+        {
+            beginStopped = _beginStopped;
+        }
+
+        if (beginStopped)
+        {
+            _log.Info($"[{callId}] INVITE rejected: service is stopping. Sent 503 Service Unavailable.");
+            await SendSimpleResponseAsync(request, SIPResponseStatusCodesEnum.ServiceUnavailable);
+            return;
+        }
+
         var called = request.Header.To?.ToURI?.User ?? "";
         if (!_settings.IsAcceptedNumber(called))
         {
@@ -336,6 +350,14 @@ public sealed class SipTestServer : IIvrSipEndpoint
         }
 
         _log.Info($"[{session.CallId}] ready for the next call.");
+    }
+
+    public void BeginStop()
+    {
+        lock (_sync)
+        {
+            _beginStopped = true;
+        }
     }
 
     public async Task StopAsync()

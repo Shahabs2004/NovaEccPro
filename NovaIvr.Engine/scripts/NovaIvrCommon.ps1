@@ -1,0 +1,215 @@
+<#
+.SYNOPSIS
+Shared helpers for the NovaIvr.Engine install, upgrade and uninstall scripts.
+#>
+
+Set-StrictMode -Version Latest
+
+function Test-IsPreservedItem
+{
+    param([Parameter(Mandatory = $true)][string]$RelativePath)
+
+    $parts = $RelativePath -split '\\'
+    $first = $parts[0]
+
+    if ($parts.Count -eq 1 -and ($first -eq 'appsettings.json' -or $first -eq 'appsettings.local.json'))
+    {
+        return $true
+    }
+
+    if ($first -in @('Recordings', 'logs', 'Audio', 'keep'))
+    {
+        return $true
+    }
+
+    return $false
+}
+
+function Test-IsOwnerFile
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$RelativePath,
+        [Parameter(Mandatory = $true)][string[]]$PackageFiles
+    )
+
+    $parts = $RelativePath -split '\\'
+    if ($parts.Count -ne 1) { return $false }
+    if (-not $parts[0].EndsWith('.json', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($parts[0].EndsWith('.deps.json', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($parts[0].EndsWith('.runtimeconfig.json', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($PackageFiles -contains $RelativePath) { return $false }
+    return $true
+}
+
+function Get-EngineSettings
+{
+    param([Parameter(Mandatory = $true)][string]$Folder)
+
+    $path = Join-Path $Folder 'appsettings.json'
+    $sipPort = 5060
+    $rtpStart = 20000
+    $rtpEnd = 20100
+    $peers = @()
+
+    if (Test-Path $path)
+    {
+        try
+        {
+            $settings = Get-Content -Path $path -Raw | ConvertFrom-Json
+            if ($null -ne $settings.sipPort) { $sipPort = [int]$settings.sipPort }
+            if ($null -ne $settings.rtpPortStart) { $rtpStart = [int]$settings.rtpPortStart }
+            if ($null -ne $settings.rtpPortEnd) { $rtpEnd = [int]$settings.rtpPortEnd }
+            if ($null -ne $settings.allowedPeers) { $peers = @($settings.allowedPeers) }
+        }
+        catch
+        {
+            # Fall back to defaults; the caller reports the problem.
+        }
+    }
+
+    return @{
+        SipPort = $sipPort
+        RtpPortStart = $rtpStart
+        RtpPortEnd = $rtpEnd
+        Peers = $peers
+    }
+}
+
+function Resolve-ServiceAccountSid
+{
+    param([Parameter(Mandatory = $true)][string]$Account)
+
+    try
+    {
+        $nt = New-Object System.Security.Principal.NTAccount($Account)
+        $sid = $nt.Translate([System.Security.Principal.SecurityIdentifier])
+        return $sid.Value
+    }
+    catch
+    {
+        return $null
+    }
+}
+
+function Test-ServiceLogonRight
+{
+    param([Parameter(Mandatory = $true)][string]$Account)
+
+    $sid = Resolve-ServiceAccountSid -Account $Account
+    if ($null -eq $sid)
+    {
+        return 'Unknown'
+    }
+
+    $temp = Join-Path $env:TEMP ("novaivr-secedit-" + [Guid]::NewGuid().ToString('N') + ".cfg")
+    try
+    {
+        $null = & secedit /export /cfg $temp /areas USER_RIGHTS 2>&1
+        if (-not (Test-Path $temp))
+        {
+            return 'Unknown'
+        }
+
+        $line = Get-Content -Path $temp -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match 'SeServiceLogonRight' } |
+            Select-Object -First 1
+
+        if ($null -eq $line)
+        {
+            return 'Unknown'
+        }
+
+        # secedit lines look like: SeServiceLogonRight = *S-1-5-20,*S-1-5-19
+        $rightSide = ($line -split '=', 2)[1]
+        $granted = @()
+        foreach ($token in ($rightSide -split ','))
+        {
+            $token = $token.Trim()
+            if ($token.StartsWith('*'))
+            {
+                $granted += $token.TrimStart('*')
+            }
+        }
+
+        if ($granted -contains $sid)
+        {
+            return 'Granted'
+        }
+
+        return 'Missing'
+    }
+    catch
+    {
+        return 'Unknown'
+    }
+    finally
+    {
+        if (Test-Path $temp)
+        {
+            Remove-Item -Path $temp -Force -ErrorAction SilentlyContinue -WhatIf:$false
+        }
+    }
+}
+
+function Get-AdminPrincipal
+{
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    return New-Object System.Security.Principal.WindowsPrincipal($identity)
+}
+
+function Compare-AppSettingsKeys
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$PackageFile,
+        [Parameter(Mandatory = $true)][string]$OwnerFile
+    )
+
+    $package = Get-Content -Path $PackageFile -Raw | ConvertFrom-Json
+    $owner = Get-Content -Path $OwnerFile -Raw | ConvertFrom-Json
+
+    $packageNames = @($package.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $ownerNames = @($owner.PSObject.Properties | ForEach-Object { $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+
+    $missing = @()
+    foreach ($name in $packageNames)
+    {
+        if ($ownerNames -notcontains $name)
+        {
+            $isSecret = $name -match 'connection|password|secret|key'
+            if ($isSecret)
+            {
+                $missing += $name
+            }
+            else
+            {
+                $missing += "$name = $($package.$name)"
+            }
+        }
+    }
+
+    $extra = @()
+    foreach ($name in $ownerNames)
+    {
+        if ($packageNames -notcontains $name)
+        {
+            $extra += $name
+        }
+    }
+
+    return [PSCustomObject]@{
+        MissingInOwner = $missing
+        ExtraInOwner   = $extra
+    }
+}
+
+function Test-ServiceBlocksInstall
+{
+    param([string]$Status)
+
+    if ([string]::IsNullOrWhiteSpace($Status))
+    {
+        return $false
+    }
+
+    return ($Status -ne 'Stopped')
+}

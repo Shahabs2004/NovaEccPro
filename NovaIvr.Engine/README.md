@@ -277,3 +277,23 @@ Notes, derived from the code:
 
 The console and `logs\nova-ivr-engine-YYYYMMDD.log` next to the program. One file per day,
 14 days kept.
+
+## Windows service
+
+The engine can run as the Windows service `NovaIvrEngine`. The service is auto-detected:
+when the SCM starts the executable it runs as a service, otherwise it runs as a console program.
+
+Install, upgrade and uninstall scripts are in the `scripts` folder of the package:
+
+```
+powershell.exe -ExecutionPolicy Bypass -File scripts\Install.ps1
+powershell.exe -ExecutionPolicy Bypass -File scripts\Upgrade.ps1
+powershell.exe -ExecutionPolicy Bypass -File scripts\Uninstall.ps1
+```
+
+The service reports Running only after the startup checks pass. A slow database check requests
+extra start time from the SCM. On stop, new INVITEs get `503 Service Unavailable`, existing calls
+drain for up to `serviceStopWaitSeconds` (default 30, range 0..300), then remaining calls are ended
+with BYE. Pressing Ctrl+C in console mode uses the same routine.
+
+`serviceStopWaitSeconds` is set in `appsettings.json`. A value of 0 means no wait.

@@ -1,5 +1,7 @@
 using System.Reflection;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using NovaIvr.Data;
 using NovaIvr.Telephony;
 using NovaIvr.Workflow;
@@ -10,6 +12,11 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+        {
+            return await RunServiceHostAsync(args).ConfigureAwait(false);
+        }
+
         var arguments = new List<string>(args);
 
         if (arguments.Contains("--import-workflow"))
@@ -44,128 +51,20 @@ public static class Program
             ? arguments[0]
             : Path.Combine(AppContext.BaseDirectory, "appsettings.json");
 
-        EngineConfiguration configuration;
+        EngineRuntime? runtime = null;
         try
         {
-            configuration = EngineConfiguration.Load(settingsPath);
-            configuration.Sip.Validate();
+            runtime = await EngineRuntime.StartAsync(settingsPath, false, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (SipTestConfigurationException ex)
+        catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
             return 1;
         }
 
-        IvrStore? store = null;
-        string? connectionString = null;
-        var isDatabase = string.Equals(configuration.WorkflowSource, "Database", StringComparison.OrdinalIgnoreCase);
-
-        if (isDatabase)
-        {
-            connectionString = EngineConfiguration.ResolveConnectionString(AppContext.BaseDirectory);
-            if (string.IsNullOrWhiteSpace(connectionString))
-            {
-                Console.Error.WriteLine("Error: The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
-                return 1;
-            }
-
-            try
-            {
-                store = new IvrStore(connectionString!);
-            }
-            catch (ArgumentException)
-            {
-                Console.Error.WriteLine("Error: The database connection string is not valid.");
-                return 1;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"Error: The database is not reachable: {ex.Message}");
-                return 1;
-            }
-        }
-
-        var startup = await EngineStartup.CheckAsync(configuration, store, AppContext.BaseDirectory).ConfigureAwait(false);
-        foreach (var warning in startup.Warnings)
-        {
-            Console.WriteLine($"Warning: {warning}");
-        }
-
-        if (!startup.IsValid || startup.Workflow == null)
-        {
-            foreach (var error in startup.Errors)
-            {
-                Console.Error.WriteLine($"Error: {error}");
-            }
-
-            return 1;
-        }
-
-        var version = GetVersion();
-        var settings = configuration.Sip;
-        var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
-
-        var displayOptions = new SipLogOptions
-        {
-            FilePrefix = "nova-ivr-engine-",
-            StopMessage = "Stopping the engine.",
-            LogDemoPrompt = false,
-        };
-
-        SipTestServer server;
-        try
-        {
-            server = new SipTestServer(settings, logDirectory, displayOptions);
-        }
-        catch (SipTestConfigurationException ex)
-        {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            return 1;
-        }
-
-        var initialSnapshot = new EngineWorkflowSnapshot(startup.Workflow!, startup.Published);
-        var workflowHolder = new EngineWorkflowHolder(initialSnapshot);
-        server.CallHandler = new EngineCallHandler(
-            workflowHolder,
-            EngineCallSettings.FromSipSettings(settings),
-            store,
-            store);
-
-        PrintStartup(version, settingsPath, startup, settings, server, configuration, connectionString);
-
-        try
-        {
-            server.Start();
-        }
-        catch (SipTestConfigurationException ex)
-        {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            server.Log.Error(ex.Message);
-            server.Dispose();
-            return 1;
-        }
-
-        Task? reloadTask = null;
-        var shutdownCts = new CancellationTokenSource();
-        if (isDatabase && configuration.WorkflowReloadSeconds != 0 && store != null)
-        {
-            var reloader = new EngineWorkflowReloader(
-                configuration.WorkflowName,
-                configuration,
-                store,
-                workflowHolder,
-                server.Log,
-                TimeProvider.System,
-                configuration.WorkflowReloadSeconds);
-            reloadTask = Task.Run(() => reloader.RunAsync(shutdownCts.Token), shutdownCts.Token);
-        }
-
-        Console.WriteLine("Press Ctrl+C to stop.");
-        Console.WriteLine("This program never places a call and never transfers. It waits for CUCM to call it.");
-        Console.WriteLine("The SIP test program and this engine both listen on UDP 5060 by default. Run only one at a time.");
-
-        using var serverToDispose = server;
+        using var serverToDispose = runtime!.Server;
         var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shutdownCts = runtime.ShutdownCts;
         Console.CancelKeyPress += (_, eventArgs) =>
         {
             eventArgs.Cancel = true;
@@ -179,25 +78,54 @@ public static class Program
             stop.TrySetResult(true);
         };
 
-        await stop.Task;
-        shutdownCts.Cancel();
-        if (reloadTask != null)
+        try
         {
-            try
-            {
-                await reloadTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                server.Log.Error($"workflow reload stopped with an error: {ex.GetType().Name}: {ex.Message}");
-            }
+            await stop.Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
         }
 
-        await server.StopAsync();
+        await runtime.StopAsync().ConfigureAwait(false);
         return 0;
+    }
+
+    private static async Task<int> RunServiceHostAsync(string[] args)
+    {
+        var settingsPath = args.Length == 1 ? args[0] : Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+
+        EngineConfiguration configuration;
+        try
+        {
+            configuration = EngineConfiguration.Load(settingsPath);
+            configuration.Sip.Validate();
+        }
+        catch (Exception ex)
+        {
+            EngineEventLog.WriteError($"NovaIvr.Engine failed to start: {ex.Message}");
+            return 1;
+        }
+
+        var builder = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args);
+        builder.UseWindowsService(options => options.ServiceName = "NovaIvrEngine");
+        builder.ConfigureServices(services =>
+        {
+            services.Configure<Microsoft.Extensions.Hosting.HostOptions>(o =>
+                o.ShutdownTimeout = TimeSpan.FromSeconds(configuration.ServiceStopWaitSeconds + 15));
+            services.AddSingleton(new EngineServiceContext(settingsPath));
+            services.AddHostedService<EngineHostedService>();
+        });
+
+        try
+        {
+            await builder.Build().RunAsync().ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            EngineEventLog.WriteError($"NovaIvr.Engine failed to start: {ex.Message}");
+            return 1;
+        }
     }
 
     private static async Task<int> RunImportAsync(List<string> arguments)
@@ -570,7 +498,7 @@ public static class Program
         return assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     }
 
-    private static void PrintStartup(
+    public static void PrintStartup(
         string version,
         string settingsPath,
         EngineStartupResult startup,

@@ -24,6 +24,7 @@ public sealed class EngineConfiguration
         "recordSilenceThresholdDb", "minFreeDiskMegabytes", "hangUpDelayMilliseconds",
         "maxCallSeconds", "maxConcurrentCalls", "logLevel",
         "workflowSource", "workflowName", "workflowReloadSeconds",
+        "serviceStopWaitSeconds",
     };
 
     public const string DefaultWorkflowSource = "File";
@@ -40,12 +41,23 @@ public sealed class EngineConfiguration
 
     public bool HasWorkflowReloadSeconds { get; init; }
 
+    public int ServiceStopWaitSeconds { get; init; } = 30;
+
+    public bool HasServiceStopWaitSeconds { get; init; }
+
     public string SettingsPath { get; init; } = "";
 
     public IReadOnlyList<string> UnusedSettingKeys { get; init; } = Array.Empty<string>();
 
     public static EngineConfiguration Load(string path)
     {
+        if (!Path.IsPathRooted(path))
+        {
+            path = Path.Combine(AppContext.BaseDirectory, path);
+        }
+
+        path = Path.GetFullPath(path);
+
         var sip = SipTestSettings.Load(path);
 
         string? workflowFile = null;
@@ -54,6 +66,8 @@ public sealed class EngineConfiguration
         var hasAudioFolder = false;
         int? workflowReloadSeconds = null;
         var hasWorkflowReloadSeconds = false;
+        int? serviceStopWaitSeconds = null;
+        var hasServiceStopWaitSeconds = false;
         var unusedSettingKeys = new List<string>();
         try
         {
@@ -97,6 +111,18 @@ public sealed class EngineConfiguration
                             workflowReloadSeconds = int.MinValue;
                         }
                     }
+                    else if (string.Equals(property.Name, "serviceStopWaitSeconds", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasServiceStopWaitSeconds = true;
+                        if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var parsed))
+                        {
+                            serviceStopWaitSeconds = parsed;
+                        }
+                        else
+                        {
+                            serviceStopWaitSeconds = int.MinValue;
+                        }
+                    }
                     else if (string.Equals(property.Name, "audioFolder", StringComparison.OrdinalIgnoreCase))
                     {
                         hasAudioFolder = true;
@@ -130,6 +156,7 @@ public sealed class EngineConfiguration
         }
 
         var resolvedReload = workflowReloadSeconds ?? 30;
+        var resolvedStopWait = serviceStopWaitSeconds ?? 30;
 
         return new EngineConfiguration
         {
@@ -139,6 +166,8 @@ public sealed class EngineConfiguration
             WorkflowName = workflowName ?? "",
             WorkflowReloadSeconds = resolvedReload,
             HasWorkflowReloadSeconds = hasWorkflowReloadSeconds,
+            ServiceStopWaitSeconds = resolvedStopWait,
+            HasServiceStopWaitSeconds = hasServiceStopWaitSeconds,
             SettingsPath = path,
             UnusedSettingKeys = unusedSettingKeys,
         };

@@ -21,6 +21,9 @@ public interface IIvrSipEndpoint : IDisposable
     /// <summary>Binds the SIP port and starts to listen. Throws <see cref="SipTestConfigurationException"/> when the port cannot be bound.</summary>
     void Start();
 
+    /// <summary>Stops accepting new calls. Existing calls keep running. OPTIONS keep being answered.</summary>
+    void BeginStop();
+
     /// <summary>Stops listening and ends the active calls.</summary>
     Task StopAsync();
 }
