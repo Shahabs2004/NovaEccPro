@@ -145,6 +145,9 @@ internal sealed class FakeCallStore : ICallStore, IWorkflowStore
     public Task<bool> HasExpectedSchemaAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(true);
 
+    public Task<int?> GetPublishedVersionNumberAsync(string name, CancellationToken cancellationToken = default)
+        => Task.FromResult<int?>(null);
+
     private static CallData Clone(CallData call)
         => new()
         {

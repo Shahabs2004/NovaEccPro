@@ -120,6 +120,9 @@ the workflow JSON file, not to these settings.
 | `maxCallSeconds` | `300` | Maximum length of one call. |
 | `maxConcurrentCalls` | `30` | Maximum number of calls at the same time. |
 | `logLevel` | `Information` | Log level: Debug, Information, Warning or Error. |
+| `workflowSource` | `File` | `File` or `Database`. |
+| `workflowName` | empty | Required name of the workflow in Database mode. |
+| `workflowReloadSeconds` | `30` | Poll interval for a new published version in Database mode. `0` turns it off. |
 
 ## Workflow source
 
@@ -158,6 +161,41 @@ database BEFORE you start engine 0.9.0. An old schema makes the engine refuse to
 message:
 
 `The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\ivr-schema.sql and check the permissions script.`
+
+## Hot reload of a published workflow (Database mode)
+
+In Database mode the engine polls SQL Server for a new published version of the configured
+workflow without a restart. The poll interval is set by `workflowReloadSeconds` in
+`appsettings.json` (default 30 seconds). A value of 0 turns the poll off. Allowed values are 0
+or any value from 5 to 3600; any other value is a startup error.
+
+- The poll asks the database only for the latest published version number. The full definition
+  is loaded only when that number changes. Rollback also creates a new version number, so it
+  is picked up the same way.
+- Before a new version is activated it passes the same checks as startup: parse, validation,
+  audio folder and prompt files. If the new version is invalid the engine keeps the active
+  version, logs one error line that names the version number and the problems, and does not
+  repeat that line for the same version number.
+- Activation is atomic: the workflow definition and its published identity switch together.
+  A call takes one snapshot when its handler starts and uses that snapshot until it ends,
+  including the `WorkflowId` and `WorkflowVersion` written to its call row. Running calls
+  finish on the version they started with; every new call uses the new version.
+- A database problem during a poll never affects running calls or the active version. The
+  first failure is logged once with the SQL error number and text (no credentials), and one
+  line is logged when the database recovers. A workflow that disappears or has no published
+  version keeps the active version and logs one warning.
+- The startup banner shows the active version number and the reload interval:
+  `workflow reload: every 30 s` or `workflow reload: off`.
+
+To publish a new version while the engine runs, import the workflow with the same name and
+`--publish` (admin connection string):
+
+```
+NovaIvr.Engine.exe --import-workflow <file.json> --name <name> --publish
+```
+
+The engine picks up the new version on the next poll. No migration and no new permissions
+are needed: the runtime account already has SELECT on `Workflow` and `WorkflowVersion`.
 
 ## Importing a workflow (admin action)
 

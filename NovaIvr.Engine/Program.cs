@@ -123,12 +123,13 @@ public static class Program
             return 1;
         }
 
+        var initialSnapshot = new EngineWorkflowSnapshot(startup.Workflow!, startup.Published);
+        var workflowHolder = new EngineWorkflowHolder(initialSnapshot);
         server.CallHandler = new EngineCallHandler(
-            startup.Workflow,
+            workflowHolder,
             EngineCallSettings.FromSipSettings(settings),
             store,
-            store,
-            startup.Published);
+            store);
 
         PrintStartup(version, settingsPath, startup, settings, server, configuration, connectionString);
 
@@ -144,6 +145,21 @@ public static class Program
             return 1;
         }
 
+        Task? reloadTask = null;
+        var shutdownCts = new CancellationTokenSource();
+        if (isDatabase && configuration.WorkflowReloadSeconds != 0 && store != null)
+        {
+            var reloader = new EngineWorkflowReloader(
+                configuration.WorkflowName,
+                configuration,
+                store,
+                workflowHolder,
+                server.Log,
+                TimeProvider.System,
+                configuration.WorkflowReloadSeconds);
+            reloadTask = Task.Run(() => reloader.RunAsync(shutdownCts.Token), shutdownCts.Token);
+        }
+
         Console.WriteLine("Press Ctrl+C to stop.");
         Console.WriteLine("This program never places a call and never transfers. It waits for CUCM to call it.");
         Console.WriteLine("The SIP test program and this engine both listen on UDP 5060 by default. Run only one at a time.");
@@ -153,12 +169,33 @@ public static class Program
         Console.CancelKeyPress += (_, eventArgs) =>
         {
             eventArgs.Cancel = true;
+            shutdownCts.Cancel();
             stop.TrySetResult(true);
         };
 
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.TrySetResult(true);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            shutdownCts.Cancel();
+            stop.TrySetResult(true);
+        };
 
         await stop.Task;
+        shutdownCts.Cancel();
+        if (reloadTask != null)
+        {
+            try
+            {
+                await reloadTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                server.Log.Error($"workflow reload stopped with an error: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
         await server.StopAsync();
         return 0;
     }
@@ -352,6 +389,20 @@ public static class Program
 
         try
         {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        try
+        {
             await store.AddBlacklistAsync(number, note, Environment.UserName).ConfigureAwait(false);
             Console.WriteLine($"Added {number.Trim()} to the blacklist.");
             return 0;
@@ -389,6 +440,20 @@ public static class Program
 
         try
         {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
+        }
+
+        try
+        {
             if (await store.RemoveBlacklistAsync(number).ConfigureAwait(false))
             {
                 Console.WriteLine($"Removed {number.Trim()} from the blacklist.");
@@ -411,6 +476,20 @@ public static class Program
         if (store == null)
         {
             return exitCode;
+        }
+
+        try
+        {
+            if (!await store.HasExpectedSchemaAsync().ConfigureAwait(false))
+            {
+                Console.Error.WriteLine("Error: The database schema is missing or older than this engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\\ivr-schema.sql and check the permissions script.");
+                return 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteStoreError(ex);
+            return 1;
         }
 
         try
@@ -511,7 +590,16 @@ public static class Program
         Console.WriteLine($"Workflow source: {configuration.WorkflowSource}");
         if (string.Equals(configuration.WorkflowSource, "Database", StringComparison.OrdinalIgnoreCase))
         {
-            Console.WriteLine($"Workflow name: {configuration.WorkflowName}");
+                        Console.WriteLine($"Workflow name: {configuration.WorkflowName}");
+            Console.WriteLine($"  workflow version: {startup.Published?.VersionNumber}");
+            if (configuration.WorkflowReloadSeconds == 0)
+            {
+                Console.WriteLine("  workflow reload: off");
+            }
+            else
+            {
+                Console.WriteLine($"  workflow reload: every {configuration.WorkflowReloadSeconds} s");
+            }
             if (!string.IsNullOrWhiteSpace(connectionString))
             {
                 try
@@ -525,9 +613,10 @@ public static class Program
                 }
             }
         }
-        else
+                else
         {
             Console.WriteLine($"Workflow file: {startup.WorkflowPath}");
+            Console.WriteLine("  workflow reload: off");
         }
 
         Console.WriteLine($"  workflow: '{workflow.Name}', {workflow.Steps.Count} steps, start step '{workflow.StartStepId}'");
