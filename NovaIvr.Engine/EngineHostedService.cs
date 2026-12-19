@@ -58,7 +58,24 @@ internal sealed class EngineHostedService : IHostedService
     {
         if (_runtime != null)
         {
-            await _runtime.StopAsync().ConfigureAwait(false);
+            Func<TimeSpan, Task>? requestAdditional = null;
+            if (_lifetime is WindowsServiceLifetime wsl)
+            {
+                requestAdditional = ts =>
+                {
+                    try
+                    {
+                        wsl.RequestAdditionalTime(ts);
+                    }
+                    catch
+                    {
+                    }
+
+                    return Task.CompletedTask;
+                };
+            }
+
+            await _runtime.StopAsync(requestAdditional).ConfigureAwait(false);
         }
     }
 }

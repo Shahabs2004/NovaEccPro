@@ -179,7 +179,7 @@ public sealed class EngineRuntime
         return runtime;
     }
 
-    public async Task StopAsync()
+    public async Task StopAsync(Func<TimeSpan, Task>? requestAdditionalTime = null)
     {
         var server = Server;
         var reloadTask = ReloadTask;
@@ -205,15 +205,12 @@ public sealed class EngineRuntime
 
         server.BeginStop();
 
-        var wait = Configuration.ServiceStopWaitSeconds;
-        if (wait > 0)
-        {
-            var deadline = DateTime.UtcNow.AddSeconds(wait);
-            while (server.ActiveCallCount > 0 && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(100).ConfigureAwait(false);
-            }
-        }
+        await GracefulStop.WaitAsync(
+            () => server.ActiveCallCount,
+            Configuration.ServiceStopWaitSeconds,
+            TimeProvider.System,
+            CancellationToken.None,
+            requestAdditionalTime).ConfigureAwait(false);
 
         CallsEndedByStop = server.ActiveCallCount;
 

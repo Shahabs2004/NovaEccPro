@@ -4,21 +4,36 @@ Uninstalls the NovaIvr.Engine Windows service.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [string]$InstallPath = "C:\NovaIvr.Engine"
+    [string]$InstallPath = "C:\NovaIvr.Engine",
+    [switch]$RemoveEventLogSource
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$serviceName = "NovaIvrEngine"
+. (Join-Path $PSScriptRoot 'NovaIvrCommon.ps1')
 
-# Admin check
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-Object Security.Principal.WindowsPrincipal($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Error "This script must run as Administrator."
+function Write-Info { param([string]$Message) Write-Host $Message }
+function Write-Fail { param([string]$Message) Write-Error $Message }
+
+$principal = Get-AdminPrincipal
+if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Fail "This script must run as Administrator."
     exit 1
 }
+
+$serviceName = "NovaIvrEngine"
+
+# WhatIf: print what would be removed
+Write-Host "What would be removed:"
+Write-Host "  - Service: $serviceName"
+Write-Host "  - Firewall rules: NovaIvrEngine-SIP, NovaIvrEngine-RTP"
+if ($RemoveEventLogSource) {
+    Write-Host "  - Event log source: NovaIvrEngine"
+}
+Write-Host "What is kept:"
+Write-Host "  - Install folder: $InstallPath"
+Write-Host "  - Recordings, logs, appsettings.json, appsettings.local.json"
 
 # Stop and delete service
 $svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
@@ -29,20 +44,27 @@ if ($svc) {
         }
     }
     if ($PSCmdlet.ShouldProcess($serviceName, "Delete service")) {
-        sc.exe delete $serviceName | Out-Null
+        & sc.exe delete $serviceName | Out-Null
+        Write-Info "Service '$serviceName' deleted."
     }
+} else {
+    Write-Info "Service '$serviceName' not found."
 }
 
-# Firewall rules
+# Firewall rules (exact names)
 if ($PSCmdlet.ShouldProcess("firewall", "Remove firewall rules")) {
-    netsh advfirewall firewall delete rule name="NovaIvrEngine SIP" | Out-Null
-    netsh advfirewall firewall delete rule name="NovaIvrEngine RTP" | Out-Null
+    & netsh advfirewall firewall delete rule name="NovaIvrEngine-SIP" | Out-Null
+    & netsh advfirewall firewall delete rule name="NovaIvrEngine-RTP" | Out-Null
+    Write-Info "Firewall rules removed."
 }
 
-# Event log source
-if ($PSCmdlet.ShouldProcess("NovaIvrEngine", "Remove event log source")) {
-    if ([System.Diagnostics.EventLog]::SourceExists("NovaIvrEngine")) {
-        [System.Diagnostics.EventLog]::DeleteEventSource("NovaIvrEngine")
+# Event log source (optional)
+if ($RemoveEventLogSource) {
+    if ($PSCmdlet.ShouldProcess("NovaIvrEngine", "Remove event log source")) {
+        if ([System.Diagnostics.EventLog]::SourceExists("NovaIvrEngine")) {
+            [System.Diagnostics.EventLog]::DeleteEventSource("NovaIvrEngine")
+            Write-Info "Event log source removed."
+        }
     }
 }
 

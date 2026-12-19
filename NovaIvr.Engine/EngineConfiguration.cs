@@ -51,6 +51,13 @@ public sealed class EngineConfiguration
 
     public static EngineConfiguration Load(string path)
     {
+        if (!Path.IsPathRooted(path))
+        {
+            path = Path.Combine(AppContext.BaseDirectory, path);
+        }
+
+        path = Path.GetFullPath(path);
+
         var sip = SipTestSettings.Load(path);
 
         string? workflowFile = null;
