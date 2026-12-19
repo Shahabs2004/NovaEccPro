@@ -87,6 +87,20 @@ public static class EngineStartup
             warnings.Add($"setting '{unusedKey}' is not used by the engine (the workflow decides this)");
         }
 
+        if (configuration.WorkflowReloadSeconds != 0
+            && (configuration.WorkflowReloadSeconds < 5 || configuration.WorkflowReloadSeconds > 3600))
+        {
+            errors.Add("workflowReloadSeconds must be 0 or between 5 and 3600.");
+        }
+
+        if (configuration.HasWorkflowReloadSeconds
+            && configuration.WorkflowReloadSeconds != 30
+            && (configuration.WorkflowReloadSeconds == 0
+                || (configuration.WorkflowReloadSeconds >= 5 && configuration.WorkflowReloadSeconds <= 3600)))
+        {
+            warnings.Add("setting 'workflowReloadSeconds' is not used by the engine (the workflow decides this)");
+        }
+
         if (workflow != null)
         {
             var validation = WorkflowValidator.Validate(workflow);
@@ -171,6 +185,12 @@ public static class EngineStartup
             return new EngineStartupResult(errors, warnings, null, workflowPath);
         }
 
+        if (configuration.WorkflowReloadSeconds != 0
+            && (configuration.WorkflowReloadSeconds < 5 || configuration.WorkflowReloadSeconds > 3600))
+        {
+            errors.Add("workflowReloadSeconds must be 0 or between 5 and 3600.");
+        }
+
         if (store == null)
         {
             errors.Add("The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
@@ -225,49 +245,92 @@ public static class EngineStartup
         WorkflowDefinition? workflow = null;
         if (published != null && errors.Count == 0)
         {
-            try
+            var checkedResult = CheckPublishedWorkflow(configuration, published, baseDirectory);
+            foreach (var error in checkedResult.Errors)
             {
-                workflow = WorkflowParser.Parse(published.DefinitionJson);
-            }
-            catch (WorkflowParseException ex)
-            {
-                errors.Add($"The workflow '{workflowName}' is not valid: {ex.Message}");
+                errors.Add(error);
             }
 
-            if (workflow != null)
+            foreach (var warning in checkedResult.Warnings)
             {
-                var validation = WorkflowValidator.Validate(workflow);
-                foreach (var issue in validation.Errors)
+                warnings.Add(warning);
+            }
+
+            workflow = checkedResult.Workflow;
+            publishedRef = checkedResult.Published ?? publishedRef;
+        }
+
+        if (errors.Count > 0)
+        {
+            workflow = null;
+        }
+
+        return new EngineStartupResult(errors, warnings, workflow, workflowPath, publishedRef);
+    }
+
+    /// <summary>
+    /// Validates one published workflow the same way startup does: parse, validator, audio folder and
+    /// literal prompt files. Used by startup and by the hot-reload poll.
+    /// </summary>
+    public static EngineStartupResult CheckPublishedWorkflow(
+        EngineConfiguration configuration,
+        PublishedWorkflow published,
+        string? baseDirectory = null)
+    {
+        var errors = new List<string>();
+        var warnings = new List<string>();
+        var workflowName = configuration.WorkflowName?.Trim() ?? "";
+        if (workflowName.Length == 0)
+        {
+            workflowName = "workflow";
+        }
+
+        var workflowPath = $"database:{workflowName}";
+        WorkflowDefinition? workflow = null;
+        EnginePublishedWorkflow? publishedRef = new EnginePublishedWorkflow(published.WorkflowId, published.VersionNumber);
+
+        try
+        {
+            workflow = WorkflowParser.Parse(published.DefinitionJson);
+        }
+        catch (WorkflowParseException ex)
+        {
+            errors.Add($"The workflow '{workflowName}' is not valid: {ex.Message}");
+        }
+
+        if (workflow != null)
+        {
+            var validation = WorkflowValidator.Validate(workflow);
+            foreach (var issue in validation.Errors)
+            {
+                errors.Add($"Workflow validation error: {issue}");
+            }
+
+            foreach (var issue in validation.Warnings)
+            {
+                if (string.Equals(issue.Message, "The workflow has no CheckBlacklist step.", StringComparison.Ordinal))
                 {
-                    errors.Add($"Workflow validation error: {issue}");
+                    continue;
                 }
 
-                foreach (var issue in validation.Warnings)
-                {
-                    if (string.Equals(issue.Message, "The workflow has no CheckBlacklist step.", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
+                warnings.Add($"Workflow validation warning: {issue}");
+            }
 
-                    warnings.Add($"Workflow validation warning: {issue}");
-                }
-
-                var audioFolder = new PromptLibrary(configuration.Sip.AudioFolder, configuration.Sip.MaxPromptSeconds).Folder;
-                if (!Directory.Exists(audioFolder))
+            var audioFolder = new PromptLibrary(configuration.Sip.AudioFolder, configuration.Sip.MaxPromptSeconds).Folder;
+            if (!Directory.Exists(audioFolder))
+            {
+                errors.Add(
+                    $"The audio folder '{audioFolder}' does not exist. Create the folder with the prompt files, or set audioFolder in appsettings.json.");
+            }
+            else
+            {
+                var missing = CollectPromptNames(workflow)
+                    .Where(name => !IsPlainFileName(name) || !File.Exists(Path.Combine(audioFolder, name)))
+                    .ToList();
+                if (missing.Count > 0)
                 {
                     errors.Add(
-                        $"The audio folder '{audioFolder}' does not exist. Create the folder with the prompt files, or set audioFolder in appsettings.json.");
-                }
-                else
-                {
-                    var missing = CollectPromptNames(workflow)
-                        .Where(name => !IsPlainFileName(name) || !File.Exists(Path.Combine(audioFolder, name)))
-                        .ToList();
-                    if (missing.Count > 0)
-                    {
-                        errors.Add(
-                            $"These prompt files are missing from the audio folder '{audioFolder}': {string.Join(", ", missing)}.");
-                    }
+                        $"These prompt files are missing from the audio folder '{audioFolder}': {string.Join(", ", missing)}.");
                 }
             }
         }

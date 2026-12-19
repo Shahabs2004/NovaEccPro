@@ -23,7 +23,7 @@ public sealed class EngineConfiguration
         "logKeyValues", "recordingsFolder", "recordStartBeep", "recordInitialSilenceTimeoutSeconds",
         "recordSilenceThresholdDb", "minFreeDiskMegabytes", "hangUpDelayMilliseconds",
         "maxCallSeconds", "maxConcurrentCalls", "logLevel",
-        "workflowSource", "workflowName",
+        "workflowSource", "workflowName", "workflowReloadSeconds",
     };
 
     public const string DefaultWorkflowSource = "File";
@@ -35,6 +35,10 @@ public sealed class EngineConfiguration
     public string WorkflowSource { get; init; } = DefaultWorkflowSource;
 
     public string WorkflowName { get; init; } = "";
+
+    public int WorkflowReloadSeconds { get; init; } = 30;
+
+    public bool HasWorkflowReloadSeconds { get; init; }
 
     public string SettingsPath { get; init; } = "";
 
@@ -48,6 +52,8 @@ public sealed class EngineConfiguration
         string? workflowSource = null;
         string? workflowName = null;
         var hasAudioFolder = false;
+        int? workflowReloadSeconds = null;
+        var hasWorkflowReloadSeconds = false;
         var unusedSettingKeys = new List<string>();
         try
         {
@@ -78,6 +84,18 @@ public sealed class EngineConfiguration
                         workflowName = property.Value.ValueKind == JsonValueKind.String
                             ? property.Value.GetString()
                             : null;
+                    }
+                    else if (string.Equals(property.Name, "workflowReloadSeconds", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasWorkflowReloadSeconds = true;
+                        if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var parsed))
+                        {
+                            workflowReloadSeconds = parsed;
+                        }
+                        else
+                        {
+                            workflowReloadSeconds = int.MinValue;
+                        }
                     }
                     else if (string.Equals(property.Name, "audioFolder", StringComparison.OrdinalIgnoreCase))
                     {
@@ -111,12 +129,16 @@ public sealed class EngineConfiguration
             workflowSource = DefaultWorkflowSource;
         }
 
+        var resolvedReload = workflowReloadSeconds ?? 30;
+
         return new EngineConfiguration
         {
             Sip = sip,
             WorkflowFile = workflowFile,
             WorkflowSource = workflowSource,
             WorkflowName = workflowName ?? "",
+            WorkflowReloadSeconds = resolvedReload,
+            HasWorkflowReloadSeconds = hasWorkflowReloadSeconds,
             SettingsPath = path,
             UnusedSettingKeys = unusedSettingKeys,
         };

@@ -9,10 +9,13 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
     public bool Exists { get; set; } = true;
     public bool SchemaOk { get; set; } = true;
     public Exception? ThrowOnAccess { get; set; }
+    public int GetPublishedByNameCalls { get; private set; }
+    public int GetPublishedVersionNumberCalls { get; private set; }
 
     public Task<PublishedWorkflow?> GetPublishedByNameAsync(string name, CancellationToken cancellationToken = default)
     {
         if (ThrowOnAccess != null) throw ThrowOnAccess;
+        GetPublishedByNameCalls++;
         return Task.FromResult(Published);
     }
 
@@ -20,6 +23,14 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
     {
         if (ThrowOnAccess != null) throw ThrowOnAccess;
         return Task.FromResult(Exists);
+    }
+
+    public Task<int?> GetPublishedVersionNumberAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnAccess != null) throw ThrowOnAccess;
+        GetPublishedVersionNumberCalls++;
+        if (!Exists) return Task.FromResult<int?>(null);
+        return Task.FromResult(Published?.VersionNumber);
     }
 
     public Task<bool> HasExpectedSchemaAsync(CancellationToken cancellationToken = default)

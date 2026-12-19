@@ -13,6 +13,10 @@ public interface IWorkflowStore
     /// the workflow does not exist or has no published version.</summary>
     Task<PublishedWorkflow?> GetPublishedByNameAsync(string name, CancellationToken cancellationToken = default);
 
+    /// <summary>Returns only the latest published version NUMBER of the workflow with this name,
+    /// or null when the workflow does not exist or has no published version. Used for cheap polling.</summary>
+    Task<int?> GetPublishedVersionNumberAsync(string name, CancellationToken cancellationToken = default);
+
     /// <summary>True when a workflow with this name exists (published or not).</summary>
     Task<bool> WorkflowExistsByNameAsync(string name, CancellationToken cancellationToken = default);
 

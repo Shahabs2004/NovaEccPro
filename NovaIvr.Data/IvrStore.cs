@@ -420,6 +420,36 @@ public sealed class IvrStore : IWorkflowStore, ICallStore
         }, cancellationToken);
     }
 
+    public Task<int?> GetPublishedVersionNumberAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Task.FromResult<int?>(null);
+        }
+
+        var cleanName = CleanName(name);
+        return RunAsync(async db =>
+        {
+            var workflowId = await db.Workflows
+                .Where(w => w.Name == cleanName)
+                .Select(w => (int?)w.Id)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            if (workflowId == null)
+            {
+                return null;
+            }
+
+            var number = await db.WorkflowVersions
+                .Where(v => v.WorkflowId == workflowId.Value)
+                .MaxAsync(v => (int?)v.VersionNumber, cancellationToken)
+                .ConfigureAwait(false);
+
+            return number;
+        }, cancellationToken);
+    }
+
     public Task<bool> WorkflowExistsByNameAsync(string name, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
