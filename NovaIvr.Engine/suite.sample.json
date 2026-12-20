@@ -1,6 +1,8 @@
 {
   "sqlServer": "SQLSERVER01",
   "ivrDatabase": "NovaIvr",
+  "eccDatabase": "PhoneBook",
+  "cdrDatabase": "NovaCdr",
   "encrypt": true,
   "trustServerCertificate": false
 }

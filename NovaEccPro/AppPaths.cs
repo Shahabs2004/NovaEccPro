@@ -5,9 +5,7 @@ internal static class AppPaths
     public const string ProductName = "NOVA ECC Pro";
     public const string Author = "Shahab Sadeghi";
 
-    private static readonly Lazy<string> RootLazy = new(ResolveRoot);
-
-    public static string Root => RootLazy.Value;
+    public static string Root => ResolveRoot();
     public static string SettingsFile => Path.Combine(Root, "settings.json");
     public static string LogDirectory => Path.Combine(Root, "logs");
     public static string WwwRoot => Path.Combine(AppContext.BaseDirectory, "wwwroot");
@@ -21,6 +19,15 @@ internal static class AppPaths
 
     private static string ResolveRoot()
     {
+        // Tests and special installs can point at another folder without changing the default.
+        var overrideFolder = Environment.GetEnvironmentVariable("NOVAECC_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(overrideFolder))
+        {
+            var root = overrideFolder!.Trim();
+            Directory.CreateDirectory(root);
+            return root;
+        }
+
         // Shared location so console and service modes read the same settings file.
         var programData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),

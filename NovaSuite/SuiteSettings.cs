@@ -11,6 +11,12 @@ public sealed class SuiteSettings
     /// <summary>Database name used by the IVR engine. Defaults to NovaIvr.</summary>
     public string IvrDatabase { get; init; } = "NovaIvr";
 
+    /// <summary>Database name used by NovaEccPro. Defaults to PhoneBook.</summary>
+    public string EccDatabase { get; init; } = "PhoneBook";
+
+    /// <summary>Database name used by NovaCdr. Defaults to NovaCdr.</summary>
+    public string CdrDatabase { get; init; } = "NovaCdr";
+
     /// <summary>Whether the connection string asks SQL Server to encrypt traffic. Defaults to true.</summary>
     public bool Encrypt { get; init; } = true;
 
@@ -38,6 +44,9 @@ public sealed class SuiteLoadResult
 
     /// <summary>Names of keys that looked like secrets and were ignored. Values are never stored.</summary>
     public IReadOnlyList<string> SecretKeysIgnored { get; init; } = Array.Empty<string>();
+
+    /// <summary>Known keys that were present and valid in the file. Empty when the file is missing or invalid.</summary>
+    public IReadOnlySet<string> PresentKeys { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Reads the shared, non-secret suite settings from suite.json.</summary>
@@ -136,8 +145,11 @@ public static class SuiteSettingsReader
             }
 
             var secretKeys = new List<string>();
+            var presentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string? sqlServer = null;
             string ivrDatabase = "NovaIvr";
+            string eccDatabase = "PhoneBook";
+            string cdrDatabase = "NovaCdr";
             var encrypt = true;
             var trust = false;
 
@@ -161,6 +173,7 @@ public static class SuiteSettingsReader
                     {
                         return Invalid(path, sqlError!);
                     }
+                    presentKeys.Add(name);
                 }
                 else if (string.Equals(name, "ivrDatabase", StringComparison.OrdinalIgnoreCase))
                 {
@@ -177,6 +190,41 @@ public static class SuiteSettingsReader
                         }
                         ivrDatabase = v!;
                     }
+                    presentKeys.Add(name);
+                }
+                else if (string.Equals(name, "eccDatabase", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String)
+                    {
+                        return Invalid(path, $"property 'eccDatabase' must be a string");
+                    }
+                    var v = property.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(v))
+                    {
+                        if (ValidateValue("eccDatabase", v!, out var dbError))
+                        {
+                            return Invalid(path, dbError!);
+                        }
+                        eccDatabase = v!;
+                    }
+                    presentKeys.Add(name);
+                }
+                else if (string.Equals(name, "cdrDatabase", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String)
+                    {
+                        return Invalid(path, $"property 'cdrDatabase' must be a string");
+                    }
+                    var v = property.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(v))
+                    {
+                        if (ValidateValue("cdrDatabase", v!, out var dbError))
+                        {
+                            return Invalid(path, dbError!);
+                        }
+                        cdrDatabase = v!;
+                    }
+                    presentKeys.Add(name);
                 }
                 else if (string.Equals(name, "encrypt", StringComparison.OrdinalIgnoreCase))
                 {
@@ -185,6 +233,7 @@ public static class SuiteSettingsReader
                         return Invalid(path, $"property 'encrypt' must be a boolean");
                     }
                     encrypt = property.Value.GetBoolean();
+                    presentKeys.Add(name);
                 }
                 else if (string.Equals(name, "trustServerCertificate", StringComparison.OrdinalIgnoreCase))
                 {
@@ -193,6 +242,7 @@ public static class SuiteSettingsReader
                         return Invalid(path, $"property 'trustServerCertificate' must be a boolean");
                     }
                     trust = property.Value.GetBoolean();
+                    presentKeys.Add(name);
                 }
                 // unknown keys ignored
             }
@@ -207,6 +257,8 @@ public static class SuiteSettingsReader
             {
                 SqlServer = sqlServer,
                 IvrDatabase = ivrDatabase,
+                EccDatabase = eccDatabase,
+                CdrDatabase = cdrDatabase,
                 Encrypt = encrypt,
                 TrustServerCertificate = trust,
             };
@@ -218,6 +270,7 @@ public static class SuiteSettingsReader
                 IsValid = true,
                 Settings = settings,
                 SecretKeysIgnored = secretKeys,
+                PresentKeys = presentKeys,
             };
         }
     }

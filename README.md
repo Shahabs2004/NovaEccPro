@@ -89,6 +89,33 @@ Settings live in `%ProgramData%\NovaEccPro\settings.json` (the folder falls back
 
 ---
 
+## Shared suite settings
+
+NOVA ECC Pro reads a shared, non-secret file `suite.json` from the NOVA suite folder as a **fallback default** on first run only. The file is never required.
+
+- Location: `%ProgramData%\NovaSuite\suite.json` (override with `NOVASUITE_DIR`).
+- Keys used by ECC: `sqlServer`, `eccDatabase`, `encrypt`, `trustServerCertificate`.
+- Precedence: the app's own saved `settings.json` > `suite.json` > built-in defaults (server `localhost`, database `PhoneBook`, encrypt `false`, trust certificate `true`).
+- If `settings.json` already exists, `suite.json` is ignored completely.
+- If a value is missing from `suite.json`, ECC keeps its own default. `trustServerCertificate` is applied only when the key is present.
+- `suite.json` must not contain secrets. Passwords and SQL logins stay in the app's own protected storage.
+- A missing, invalid or secret-containing file is ignored. The app keeps its old behaviour.
+- On first run the chosen values are saved into `settings.json`. Later changes to `suite.json` do not change an already saved `settings.json`.
+- When values are taken from `suite.json`, the console banner / log shows `Defaults from suite.json (<path>)`.
+
+Example file:
+
+```json
+{
+  "sqlServer": "SQL01",
+  "eccDatabase": "PhoneBook",
+  "encrypt": true,
+  "trustServerCertificate": false
+}
+```
+
+---
+
 ## First run: database creation
 
 On startup (and from the **Create / verify database** button) the app:
