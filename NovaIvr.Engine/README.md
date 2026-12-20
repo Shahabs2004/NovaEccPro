@@ -149,7 +149,9 @@ Only the server and database name are shown at startup. The startup banner print
 `connection: suite.json (<path>)`.
 
 `suite.json` holds non-secret values only. It is readable by every local user, so it must never
-contain a password, user secret or full connection string. The reader ignores any key whose name
+contain a password, user secret or full connection string. `sqlServer` and `ivrDatabase` must be
+128 characters or fewer; values with `;`, `=`, quotes or control characters are rejected and make
+`suite.json` invalid. The reader ignores any key whose name
 looks like a secret (`password`, `pwd`, `secret`, `connectionString`) and prints one warning:
 `suite.json must not contain secrets; the key was ignored`. The engine never writes `suite.json`.
 A dedicated read-only SQL account and a proper certificate (so `trustServerCertificate` can be

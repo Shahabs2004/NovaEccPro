@@ -157,6 +157,10 @@ public static class SuiteSettingsReader
                         return Invalid(path, $"property 'sqlServer' must be a string");
                     }
                     sqlServer = property.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(sqlServer) && ValidateValue("sqlServer", sqlServer!, out var sqlError))
+                    {
+                        return Invalid(path, sqlError!);
+                    }
                 }
                 else if (string.Equals(name, "ivrDatabase", StringComparison.OrdinalIgnoreCase))
                 {
@@ -167,9 +171,12 @@ public static class SuiteSettingsReader
                     var v = property.Value.GetString();
                     if (!string.IsNullOrWhiteSpace(v))
                     {
+                        if (ValidateValue("ivrDatabase", v!, out var dbError))
+                        {
+                            return Invalid(path, dbError!);
+                        }
                         ivrDatabase = v!;
                     }
-
                 }
                 else if (string.Equals(name, "encrypt", StringComparison.OrdinalIgnoreCase))
                 {
@@ -213,6 +220,31 @@ public static class SuiteSettingsReader
                 SecretKeysIgnored = secretKeys,
             };
         }
+    }
+
+    /// <summary>
+    /// Rejects values that could change the meaning of the connection string or break the file.
+    /// The error names the key only; it never includes the value.
+    /// </summary>
+    private static bool ValidateValue(string key, string value, out string? error)
+    {
+        if (value.Length > 128)
+        {
+            error = $"property '{key}' must be 128 characters or fewer";
+            return true;
+        }
+
+        foreach (var c in value)
+        {
+            if (c is ';' or '=' or '\'' or '"' || char.IsControl(c))
+            {
+                error = $"property '{key}' contains a character that is not allowed";
+                return true;
+            }
+        }
+
+        error = null;
+        return false;
     }
 
     private static bool IsSecretLike(string name)

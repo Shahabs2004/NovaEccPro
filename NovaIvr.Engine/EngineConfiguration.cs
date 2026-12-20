@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using NovaIvr.Telephony;
 using NovaSuite;
 
@@ -324,7 +325,20 @@ public sealed class EngineConfiguration
                 else if (suiteResult.Settings?.SqlServer is { Length: > 0 } sqlServer)
                 {
                     var s = suiteResult.Settings!;
-                    connectionString = $"Server={sqlServer};Database={s.IvrDatabase};Integrated Security=True;Encrypt={s.Encrypt};TrustServerCertificate={s.TrustServerCertificate}";
+                    var builder = new SqlConnectionStringBuilder
+                    {
+                        DataSource = sqlServer,
+                        InitialCatalog = s.IvrDatabase,
+                        IntegratedSecurity = true,
+                        Encrypt = s.Encrypt,
+                        TrustServerCertificate = s.TrustServerCertificate,
+                    };
+                    // Keep the short keyword form used in the docs and tests
+                    // ("Server=...;Database=..."). Values cannot contain '=' or ';'.
+                    connectionString = builder.ConnectionString
+                        .Replace("Data Source=", "Server=", StringComparison.Ordinal)
+                        .Replace("Initial Catalog=", "Database=", StringComparison.Ordinal)
+                        .Replace("Trust Server Certificate=", "TrustServerCertificate=", StringComparison.Ordinal);
                     source = $"suite.json ({suiteResult.Path})";
                 }
             }

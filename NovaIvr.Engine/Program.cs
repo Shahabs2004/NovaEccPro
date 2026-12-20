@@ -776,7 +776,7 @@ public static class Program
         var resolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
 
         Console.WriteLine($"Suite folder: {SuiteSettingsReader.GetSuiteDirectory()}");
-        Console.WriteLine($"suite.json: {(suiteResult.FileExists ? "present" : "missing")}");
+        Console.WriteLine($"suite.json: {(suiteResult.FileExists ? "present" : "missing")} (exists={(suiteResult.FileExists ? "true" : "false")})");
 
         var settings = suiteResult.Settings ?? new SuiteSettings();
         Console.WriteLine($"sqlServer: {settings.SqlServer ?? "(not set)"}");

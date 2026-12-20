@@ -38,6 +38,42 @@ public sealed class EngineRuntime
         Version = version;
     }
 
+    /// <summary>
+    /// Builds the suite.json warnings for one start: ignored secret-like key names, and a broken
+    /// suite.json that was not needed because another source supplied the connection.
+    /// Never includes a secret value.
+    /// </summary>
+    internal static IReadOnlyList<string> CollectSuiteWarnings(ConnectionResolution resolution)
+    {
+        var warnings = new List<string>();
+        if (resolution.SecretKeysIgnored.Count > 0)
+        {
+            warnings.Add($"suite.json must not contain secrets; the key was ignored: {string.Join(", ", resolution.SecretKeysIgnored)}");
+        }
+
+        if (!resolution.SuiteValid
+            && !string.IsNullOrWhiteSpace(resolution.SuiteError)
+            && !string.IsNullOrWhiteSpace(resolution.ConnectionString))
+        {
+            warnings.Add($"The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
+        }
+
+        return warnings;
+    }
+
+    /// <summary>Writes each suite warning once to the engine log, and to the Event Log in service mode.</summary>
+    internal static void WriteSuiteWarnings(IReadOnlyList<string> warnings, SipLog log, bool isService)
+    {
+        foreach (var warning in warnings)
+        {
+            log.Warn(warning);
+            if (isService)
+            {
+                EngineEventLog.WriteWarning(warning);
+            }
+        }
+    }
+
     public static async Task<EngineRuntime> StartAsync(string settingsPath, bool isService, CancellationToken cancellationToken)
     {
         EngineConfiguration configuration;
@@ -56,25 +92,17 @@ public sealed class EngineRuntime
         string connectionSource = "none";
         var isDatabase = string.Equals(configuration.WorkflowSource, "Database", StringComparison.OrdinalIgnoreCase);
 
+        var suiteWarnings = new List<string>();
         if (isDatabase)
         {
             var resolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
             connectionSource = resolution.Source;
-            if (resolution.SecretKeysIgnored.Count > 0)
+            suiteWarnings.AddRange(CollectSuiteWarnings(resolution));
+            if (!resolution.SuiteValid && !string.IsNullOrWhiteSpace(resolution.SuiteError)
+                && string.IsNullOrWhiteSpace(resolution.ConnectionString))
             {
-                Console.WriteLine($"Warning: suite.json must not contain secrets; the key was ignored: {string.Join(", ", resolution.SecretKeysIgnored)}");
-            }
-            if (!resolution.SuiteValid && !string.IsNullOrWhiteSpace(resolution.SuiteError))
-            {
-                if (string.IsNullOrWhiteSpace(resolution.ConnectionString))
-                {
-                    throw new InvalidOperationException(
-                        $"The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
-                }
-                else
-                {
-                    Console.WriteLine($"Warning: The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
-                }
+                throw new InvalidOperationException(
+                    $"The suite settings file '{resolution.SuitePath}' is invalid: {resolution.SuiteError}");
             }
             connectionString = resolution.ConnectionString;
             if (string.IsNullOrWhiteSpace(connectionString))
@@ -136,6 +164,8 @@ public sealed class EngineRuntime
         {
             throw new InvalidOperationException(ex.Message);
         }
+
+        WriteSuiteWarnings(suiteWarnings, server.Log, isService);
 
         var initialSnapshot = new EngineWorkflowSnapshot(startup.Workflow!, startup.Published);
         var workflowHolder = new EngineWorkflowHolder(initialSnapshot);
