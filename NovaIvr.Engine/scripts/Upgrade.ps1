@@ -42,6 +42,13 @@ if (-not [string]::IsNullOrWhiteSpace($PackageZip)) {
     }
 }
 
+# Refuse to upgrade the install folder from itself before the service is stopped or files change.
+# With -PackageZip the source is a fresh %TEMP% folder, so the check is not needed for that case.
+if ([string]::IsNullOrWhiteSpace($PackageZip) -and (Test-SameFolder -PathA $sourceRoot -PathB $InstallPath)) {
+    Write-Fail "The source folder '$sourceRoot' is the same as the install folder '$InstallPath'. Run Upgrade.ps1 from the package folder, or pass -PackageZip."
+    exit 1
+}
+
 # Stop service with bounded wait
 $wasRunning = $false
 $svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
@@ -219,16 +226,7 @@ $ownerSettingsPath = Join-Path $InstallPath "appsettings.json"
 if ((Test-Path $packageSettingsPath) -and (Test-Path $ownerSettingsPath)) {
     try {
         $result = Compare-AppSettingsKeys -PackageFile $packageSettingsPath -OwnerFile $ownerSettingsPath
-
-        Write-Host "Keys in package but missing in owner's appsettings.json:"
-        foreach ($entry in $result.MissingInOwner) {
-            Write-Host "  $entry"
-        }
-
-        Write-Host "Keys in owner's appsettings.json not in package:"
-        foreach ($entry in $result.ExtraInOwner) {
-            Write-Host "  $entry"
-        }
+        Write-AppSettingsKeyComparison -Comparison $result
     } catch {
         Write-Host "WARNING: Could not compare appsettings keys: $($_.Exception.Message)"
     }

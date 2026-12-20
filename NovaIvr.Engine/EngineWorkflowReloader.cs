@@ -160,57 +160,39 @@ public sealed class EngineWorkflowReloader
 
         var current = _holder.Current;
 
-        // Detect changes in the entry-point map.
-        bool changed = enabledEntryPoints.Count != current.Routes.Count;
-        if (!changed)
+        // Compare the actual route content (enabled number -> workflow pairs), independent of order.
+        var desiredRoutes = BuildEnabledRouteMap(enabledEntryPoints);
+        var routesChanged = !RouteMapsEqual(desiredRoutes, current.Routes);
+
+        // Version change of the default workflow (the one reported in the "switched" log line).
+        var versionChanged = versions.TryGetValue(_name, out var defaultVersion)
+            && defaultVersion != current.Published?.VersionNumber;
+
+        // Version change of a routed workflow.
+        var routedVersionChanged = false;
+        foreach (var (workflowName, version) in versions)
         {
-            foreach (var ep in enabledEntryPoints)
+            if (string.Equals(workflowName, _name, StringComparison.Ordinal))
             {
-                if (!current.Routes.TryGetValue(ep.CalledNumber.Trim(), out var currentName)
-                    || !string.Equals(currentName, ep.WorkflowName.Trim(), StringComparison.Ordinal))
+                continue;
+            }
+
+            if (current.PublishedByName.TryGetValue(workflowName, out var currentPublished))
+            {
+                if (currentPublished.VersionNumber != version)
                 {
-                    changed = true;
+                    routedVersionChanged = true;
                     break;
                 }
             }
-        }
-
-        // Detect version changes.
-        if (!changed)
-        {
-            if (versions.TryGetValue(_name, out var defaultVersion)
-                && defaultVersion != current.Published?.VersionNumber)
+            else if (version.HasValue)
             {
-                changed = true;
+                routedVersionChanged = true;
+                break;
             }
         }
 
-        if (!changed)
-        {
-            foreach (var (workflowName, version) in versions)
-            {
-                if (string.Equals(workflowName, _name, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (current.PublishedByName.TryGetValue(workflowName, out var currentPublished))
-                {
-                    if (currentPublished.VersionNumber != version)
-                    {
-                        changed = true;
-                        break;
-                    }
-                }
-                else if (version.HasValue)
-                {
-                    changed = true;
-                    break;
-                }
-            }
-        }
-
-        if (!changed)
+        if (!routesChanged && !versionChanged && !routedVersionChanged)
         {
             return;
         }
@@ -221,9 +203,43 @@ public sealed class EngineWorkflowReloader
             return;
         }
 
-        var oldVersion = _holder.Current.Published?.VersionNumber;
         _holder.Swap(loaded);
-        _log?.Info($"workflow '{_name}' switched from version {oldVersion} to version {loaded.Published?.VersionNumber}.");
+
+        if (versionChanged)
+        {
+            _log?.Info($"workflow '{_name}' switched from version {current.Published?.VersionNumber} to version {loaded.Published?.VersionNumber}.");
+        }
+
+        if (routedVersionChanged || routesChanged)
+        {
+            foreach (var workflowName in versions.Keys)
+            {
+                if (string.Equals(workflowName, _name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!current.PublishedByName.TryGetValue(workflowName, out var previousPublished))
+                {
+                    continue;
+                }
+
+                if (!loaded.PublishedByName.TryGetValue(workflowName, out var newPublished))
+                {
+                    continue;
+                }
+
+                if (previousPublished.VersionNumber != newPublished.VersionNumber)
+                {
+                    _log?.Info($"workflow '{workflowName}' switched from version {previousPublished.VersionNumber} to version {newPublished.VersionNumber}.");
+                }
+            }
+        }
+
+        if (routesChanged)
+        {
+            _log?.Info($"entry points reloaded ({loaded.Routes.Count} enabled routes).");
+        }
     }
 
     /// <summary>Loads one full snapshot (default workflow + enabled entry points) or returns null when it cannot be activated.</summary>
@@ -297,29 +313,15 @@ public sealed class EngineWorkflowReloader
 
         _lastInvalidVersion = null;
 
-        var routeMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var routeMap = BuildEnabledRouteMap(enabledEntryPoints);
         var workflows = new Dictionary<string, WorkflowDefinition>(StringComparer.Ordinal);
         var publishedMap = new Dictionary<string, EnginePublishedWorkflow>(StringComparer.Ordinal);
 
         workflows[_name] = defaultResult.Workflow!;
         publishedMap[_name] = defaultResult.Published!;
 
-        foreach (var ep in enabledEntryPoints)
+        foreach (var workflowName in routeMap.Values)
         {
-            var number = ep.CalledNumber.Trim();
-            var workflowName = ep.WorkflowName.Trim();
-            if (number.Length == 0 || workflowName.Length == 0)
-            {
-                continue;
-            }
-
-            if (routeMap.ContainsKey(number))
-            {
-                continue;
-            }
-
-            routeMap[number] = workflowName;
-
             if (workflows.ContainsKey(workflowName))
             {
                 continue;
@@ -363,6 +365,48 @@ public sealed class EngineWorkflowReloader
             routeMap,
             workflows,
             publishedMap);
+    }
+
+    private static Dictionary<string, string> BuildEnabledRouteMap(IEnumerable<EntryPoint> enabledEntryPoints)
+    {
+        var routeMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var ep in enabledEntryPoints)
+        {
+            var number = ep.CalledNumber?.Trim() ?? "";
+            var workflowName = ep.WorkflowName?.Trim() ?? "";
+            if (number.Length == 0 || workflowName.Length == 0)
+            {
+                continue;
+            }
+
+            if (routeMap.ContainsKey(number))
+            {
+                continue;
+            }
+
+            routeMap[number] = workflowName;
+        }
+
+        return routeMap;
+    }
+
+    private static bool RouteMapsEqual(IReadOnlyDictionary<string, string> left, IReadOnlyDictionary<string, string> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        foreach (var (number, workflowName) in left)
+        {
+            if (!right.TryGetValue(number, out var other)
+                || !string.Equals(workflowName, other, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void HandleDbFailure(Exception ex)

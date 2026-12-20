@@ -96,6 +96,10 @@ public sealed class RecordingRetentionBackgroundService : BackgroundService
                 // Errors counted but pass succeeded; not a fatal loop error.
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The service is stopping; cancellation during a pass is not an error.
+        }
         catch (Exception ex)
         {
             if (!string.Equals(_lastError, ex.GetType().Name + ": " + ex.Message, StringComparison.Ordinal))

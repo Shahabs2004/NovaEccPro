@@ -389,4 +389,42 @@ public sealed class RecordingCleanupTests
         Assert.True(Path.IsPathRooted(resolved));
         Assert.EndsWith("Recordings", resolved);
     }
+
+    [Fact]
+    public async Task RetentionService_CancelledBeforeStartupPass_LogsNoError()
+    {
+        var root = MakeRoot();
+        var logDir = Path.Combine(root, "logs");
+        Directory.CreateDirectory(logDir);
+        try
+        {
+            var config = new EngineConfiguration
+            {
+                Sip = new SipTestSettings { AudioFolder = root, RecordingsFolder = root },
+                RecordingRetentionDays = 1,
+                RecordingCleanupIntervalMinutes = 60,
+            };
+            using var log = new SipLog(logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+            var service = new RecordingRetentionBackgroundService(config, new RecordingActivityTracker(), log);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            await service.RunAsync(cts.Token);
+
+            var files = Directory.GetFiles(logDir, "nova-ivr-engine-*.log");
+            var text = "";
+            if (files.Length > 0)
+            {
+                using var s = new FileStream(files.OrderBy(f => f).Last(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var r = new StreamReader(s);
+                text = r.ReadToEnd();
+            }
+
+            Assert.DoesNotContain("cleanup failed", text, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
 }

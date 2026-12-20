@@ -111,5 +111,34 @@ Assert-True  (Test-ServiceBlocksInstall 'Running') 'BlocksInstall: Running block
 Assert-True  (Test-ServiceBlocksInstall 'StartPending') 'BlocksInstall: StartPending blocks'
 Assert-False (Test-ServiceBlocksInstall '') 'BlocksInstall: empty (not exists) does not block'
 
+# --- Test-SameFolder ---
+# Upgrade.ps1 -PackageZip extracts the zip to a fresh %TEMP% folder, so the source folder is
+# always different from the install folder there and the same-folder check is not needed.
+Assert-False (Test-SameFolder 'C:\NovaPackages\NovaIvr.Engine-0.14.1-win-x64' 'C:\NovaIvr.Engine') 'SameFolder: separate package and install folders are not the same'
+Assert-True  (Test-SameFolder 'C:\NovaIvr.Engine' 'C:\NovaIvr.Engine') 'SameFolder: identical paths are the same'
+Assert-True  (Test-SameFolder 'C:\NovaIvr.Engine\' 'C:\NovaIvr.Engine') 'SameFolder: trailing backslash ignored'
+Assert-True  (Test-SameFolder 'c:\novaivr.engine' 'C:\NovaIvr.Engine') 'SameFolder: mixed case ignored'
+Assert-True  (Test-SameFolder 'C:/NovaIvr.Engine' 'C:\NovaIvr.Engine') 'SameFolder: forward slashes treated as backslashes'
+Assert-True  (Test-SameFolder 'C:/NovaIvr.Engine/' 'C:\NovaIvr.Engine\') 'SameFolder: forward slash and trailing slash ignored'
+Assert-False (Test-SameFolder 'C:\NovaIvr.Engine' 'C:\NovaIvr.Engine2') 'SameFolder: shared prefix is not the same folder'
+
+# --- Write-AppSettingsKeyComparison ---
+Set-Content -Path $pkgPath -Value '{"a":1}'
+Set-Content -Path $ownPath -Value '{"a":1}'
+$cmp = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath
+$cmpText = (Write-AppSettingsKeyComparison -Comparison $cmp 6>&1 | ForEach-Object { "$_" }) -join "`n"
+if ($cmpText -match "Keys in package but missing in owner's appsettings\.json:") { Pass 'KeyCompare: missing heading printed' } else { Fail "KeyCompare: missing heading absent ($cmpText)" }
+if ($cmpText -match "Keys in owner's appsettings\.json not in package:") { Pass 'KeyCompare: extra heading printed' } else { Fail "KeyCompare: extra heading absent ($cmpText)" }
+$noneCount = ([regex]::Matches($cmpText, '\(none\)')).Count
+Assert-Equal $noneCount 2 'KeyCompare: both empty lists print (none)'
+
+Set-Content -Path $pkgPath -Value '{"a":1,"b":2}'
+Set-Content -Path $ownPath -Value '{"a":1,"c":3}'
+$cmp2 = Compare-AppSettingsKeys -PackageFile $pkgPath -OwnerFile $ownPath
+$cmpText2 = (Write-AppSettingsKeyComparison -Comparison $cmp2 6>&1 | ForEach-Object { "$_" }) -join "`n"
+if ($cmpText2 -match '(?m)^  b = 2$') { Pass 'KeyCompare: missing entry printed with default' } else { Fail "KeyCompare: missing entry absent ($cmpText2)" }
+if ($cmpText2 -match '(?m)^  c$') { Pass 'KeyCompare: extra entry printed' } else { Fail "KeyCompare: extra entry absent ($cmpText2)" }
+if ($cmpText2 -notmatch '\(none\)') { Pass 'KeyCompare: (none) not printed when lists have entries' } else { Fail 'KeyCompare: unexpected (none)' }
+
 Write-Host ''
 if ($failures -eq 0) { Write-Host 'ALL CHECKS PASSED' -ForegroundColor Green; exit 0 } else { Write-Host "$failures CHECK(S) FAILED" -ForegroundColor Red; exit 1 }
