@@ -189,6 +189,20 @@ fewer filters. A text value that starts like a spreadsheet formula (`=`, `+`, `-
 break) is stored as text, exactly as the CSV export does. The export uses the same filters as the list:
 a name or department that matches no number gives a file with only the header row.
 
+## Shared suite settings
+
+NOVA CDR reads a shared, non-secret file `suite.json` from the NOVA suite folder as a **suggestion only** on first run. The file is never required.
+
+- Location: `%ProgramData%\NovaSuite\suite.json` (override with `NOVASUITE_DIR`).
+- Keys used by CDR: `sqlServer`, `cdrDatabase`, `encrypt`, `trustServerCertificate`.
+- Precedence: the app's own saved `settings.json` > `suite.json` > built-in defaults (database `NovaCdr`, encrypt `true`, trust certificate `false`).
+- If `settings.json` already exists, `suite.json` is ignored completely.
+- If a value is missing from `suite.json`, CDR keeps its own default. `trustServerCertificate` is applied only when the key is present and defaults to `false`.
+- `suite.json` must not contain secrets. Passwords stay in the app's own protected storage.
+- A missing, invalid or secret-containing file is ignored. The app keeps its old behaviour.
+- On first run the suggested connection string is saved into `settings.json`. Later changes to `suite.json` do not change an already saved `settings.json`.
+- When values are taken from `suite.json`, the console shows `Defaults from suite.json (<path>)`.
+
 ## Housekeeping
 
 - Imported files stay in `Archive`. Delete old day folders when you no longer need the raw files; the

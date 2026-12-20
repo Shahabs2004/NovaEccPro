@@ -37,5 +37,7 @@ builder.Services.AddSingleton(sp => new ImportRunner(
 builder.Services.AddHostedService<ImportService>();
 
 var app = builder.Build();
+if (!string.IsNullOrEmpty(settings.SuiteDefaultsPath))
+    Console.WriteLine($"Defaults from suite.json ({settings.SuiteDefaultsPath})");
 Api.Map(app);
 app.Run();
