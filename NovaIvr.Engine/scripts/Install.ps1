@@ -39,6 +39,13 @@ if ($normalizedAccount -eq 'NT AUTHORITY\SYSTEM' -or $normalizedAccount -eq 'Loc
 }
 
 $sourceRoot = Split-Path -Parent $PSScriptRoot
+
+# Refuse to copy the package folder onto itself before anything is changed.
+if (Test-SameFolder -PathA $sourceRoot -PathB $InstallPath) {
+    Write-Fail "The source folder '$sourceRoot' is the same as the install folder '$InstallPath'. Run Install.ps1 from the package folder, not from the install folder."
+    exit 1
+}
+
 $exeName = "NovaIvr.Engine.exe"
 $exePath = Join-Path $InstallPath $exeName
 $serviceName = "NovaIvrEngine"

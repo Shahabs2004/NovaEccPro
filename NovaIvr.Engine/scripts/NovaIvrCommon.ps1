@@ -213,3 +213,61 @@ function Test-ServiceBlocksInstall
 
     return ($Status -ne 'Stopped')
 }
+
+function ConvertTo-FolderKey
+{
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $normalized = $Path.Trim().Replace('/', '\')
+    while ($normalized.Length -gt 1 -and $normalized.EndsWith('\'))
+    {
+        $normalized = $normalized.Substring(0, $normalized.Length - 1)
+    }
+
+    return $normalized
+}
+
+function Test-SameFolder
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$PathA,
+        [Parameter(Mandatory = $true)][string]$PathB
+    )
+
+    $a = ConvertTo-FolderKey -Path $PathA
+    $b = ConvertTo-FolderKey -Path $PathB
+    return [string]::Equals($a, $b, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Write-AppSettingsKeyComparison
+{
+    param([Parameter(Mandatory = $true)]$Comparison)
+
+    Write-Host "Keys in package but missing in owner's appsettings.json:"
+    $missing = @($Comparison.MissingInOwner)
+    if ($missing.Count -eq 0)
+    {
+        Write-Host '  (none)'
+    }
+    else
+    {
+        foreach ($entry in $missing)
+        {
+            Write-Host "  $entry"
+        }
+    }
+
+    Write-Host "Keys in owner's appsettings.json not in package:"
+    $extra = @($Comparison.ExtraInOwner)
+    if ($extra.Count -eq 0)
+    {
+        Write-Host '  (none)'
+    }
+    else
+    {
+        foreach ($entry in $extra)
+        {
+            Write-Host "  $entry"
+        }
+    }
+}

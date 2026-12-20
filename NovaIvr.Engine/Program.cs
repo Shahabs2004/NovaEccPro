@@ -514,7 +514,7 @@ public static class Program
 
     private static async Task<int> RunRouteListAsync(List<string> arguments)
     {
-        var store = OpenStore(out var exitCode);
+        var store = OpenRouteStore(out var exitCode);
         if (store == null)
         {
             return exitCode;
@@ -580,7 +580,7 @@ public static class Program
             return 2;
         }
 
-        var store = OpenStore(out var exitCode);
+        var store = OpenRouteStore(out var exitCode);
         if (store == null)
         {
             return exitCode;
@@ -650,7 +650,7 @@ public static class Program
             return 2;
         }
 
-        var store = OpenStore(out var exitCode);
+        var store = OpenRouteStore(out var exitCode);
         if (store == null)
         {
             return exitCode;
@@ -732,7 +732,7 @@ public static class Program
 
     private static async Task<int> SetRouteEnabledAsync(string number, bool enabled)
     {
-        var store = OpenStore(out var exitCode);
+        var store = OpenRouteStore(out var exitCode);
         if (store == null)
         {
             return exitCode;
@@ -797,6 +797,21 @@ public static class Program
         }
 
         return 0;
+    }
+
+    /// <summary>Test hook: when set, the route CLI commands use this store instead of the SQL store.</summary>
+    internal static Func<IRouteStore>? RouteStoreOverride { get; set; }
+
+    private static IRouteStore? OpenRouteStore(out int exitCode)
+    {
+        exitCode = 0;
+        if (RouteStoreOverride is not null)
+        {
+            return RouteStoreOverride();
+        }
+
+        var store = OpenStore(out exitCode);
+        return store is null ? null : new IvrStoreRouteStore(store);
     }
 
     private static IvrStore? OpenStore(out int exitCode)

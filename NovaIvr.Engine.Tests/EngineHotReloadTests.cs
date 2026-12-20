@@ -37,6 +37,39 @@ public sealed class EngineHotReloadTests : IDisposable
     private static PublishedWorkflow MakePublished(string json, int version) =>
         new(1, 1, version, json, DateTime.UtcNow, null, null);
 
+    private static EntryPoint Ep(string number, string workflow, bool enabled = true) =>
+        new(number, 1, workflow, enabled);
+
+    private static string NamedJson(string name) =>
+        "{\"schemaVersion\":1,\"name\":\"" + name + "\",\"startStepId\":\"end\",\"steps\":[{\"id\":\"end\",\"type\":\"HangUp\",\"settings\":{},\"next\":{}}]}";
+
+    private static EngineWorkflowHolder MakeHolder(string json, int version, params (string Number, string Workflow)[] routes)
+    {
+        var routeMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (number, workflow) in routes)
+        {
+            routeMap[number] = workflow;
+        }
+
+        var publishedMap = new Dictionary<string, EnginePublishedWorkflow>(StringComparer.Ordinal)
+        {
+            ["main"] = new EnginePublishedWorkflow(1, version),
+        };
+        foreach (var (_, workflow) in routes)
+        {
+            if (!publishedMap.ContainsKey(workflow))
+            {
+                publishedMap[workflow] = new EnginePublishedWorkflow(1, version);
+            }
+        }
+
+        return new EngineWorkflowHolder(new EngineWorkflowSnapshot(
+            WorkflowParser.Parse(json), new EnginePublishedWorkflow(1, version), routeMap, null, publishedMap));
+    }
+
+    private static int CountLines(string text, string value) =>
+        text.Split('\n').Count(l => l.Contains(value, StringComparison.Ordinal));
+
     private string ReadLog()
     {
         var files = Directory.GetFiles(_logDir, "nova-ivr-engine-*.log");
@@ -152,6 +185,212 @@ public sealed class EngineHotReloadTests : IDisposable
         Assert.Equal(2, holder.Current.Published!.VersionNumber);
         var text = ReadLog();
         Assert.Contains("workflow 'main' switched from version 1 to version 2.", text);
+    }
+
+    [Fact]
+    public async Task Poll_IdenticalRoutesAndVersions_LogsNothingRepeatedly()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("2000", "main"), Ep("1000", "main") },
+        };
+        var holder = MakeHolder(V1Json, 1, ("1000", "main"), ("2000", "main"));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        for (var i = 0; i < 4; i++)
+        {
+            await reloader.PollOnceAsync();
+        }
+
+        Assert.Equal(0, store.GetPublishedByNameCalls);
+        var text = ReadLog();
+        Assert.DoesNotContain("switched from version", text);
+        Assert.DoesNotContain("entry points reloaded", text);
+    }
+
+    [Fact]
+    public async Task Poll_StartupSnapshot_DoesNotLogEntryPointsReloaded()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "main") },
+        };
+        // EngineRuntime starts with a snapshot that has no routes; the initial LoadAsync fills them.
+        var holder = new EngineWorkflowHolder(new EngineWorkflowSnapshot(
+            WorkflowParser.Parse(V1Json), new EnginePublishedWorkflow(1, 1)));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        var loaded = await reloader.LoadAsync();
+        Assert.NotNull(loaded);
+        holder.Swap(loaded!);
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        Assert.DoesNotContain("entry points reloaded", text);
+        Assert.Single(holder.Current.Routes);
+    }
+
+    [Fact]
+    public async Task Poll_RouteEnabled_LogsEntryPointsReloadedOnce()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "main", enabled: false) },
+        };
+        var holder = MakeHolder(V1Json, 1);
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        await reloader.PollOnceAsync();
+        Assert.Equal(0, CountLines(ReadLog(), "entry points reloaded"));
+
+        store.EntryPoints = new[] { Ep("1000", "main") };
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        Assert.Equal(1, CountLines(text, "entry points reloaded"));
+        Assert.Contains("entry points reloaded (1 enabled routes).", text);
+        Assert.Equal("main", holder.Current.Routes["1000"]);
+    }
+
+    [Fact]
+    public async Task Poll_RouteDisabled_LogsEntryPointsReloadedOnce()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "main") },
+        };
+        var holder = MakeHolder(V1Json, 1, ("1000", "main"));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        await reloader.PollOnceAsync();
+        Assert.Equal(0, CountLines(ReadLog(), "entry points reloaded"));
+
+        store.EntryPoints = new[] { Ep("1000", "main", enabled: false) };
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        Assert.Equal(1, CountLines(text, "entry points reloaded"));
+        Assert.Contains("entry points reloaded (0 enabled routes).", text);
+        Assert.Empty(holder.Current.Routes);
+        Assert.DoesNotContain("switched from version", text);
+    }
+
+    [Fact]
+    public async Task Poll_RouteRemoved_LogsEntryPointsReloadedOnce()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "main") },
+        };
+        var holder = MakeHolder(V1Json, 1, ("1000", "main"));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        await reloader.PollOnceAsync();
+        store.EntryPoints = Array.Empty<EntryPoint>();
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        Assert.Equal(1, CountLines(text, "entry points reloaded"));
+        Assert.Contains("entry points reloaded (0 enabled routes).", text);
+        Assert.Empty(holder.Current.Routes);
+    }
+
+    [Fact]
+    public async Task Poll_RouteAdded_LogsEntryPointsReloadedOnceWithoutNumbers()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "main") },
+        };
+        var holder = MakeHolder(V1Json, 1, ("1000", "main"));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        await reloader.PollOnceAsync();
+        store.EntryPoints = new[] { Ep("1000", "main"), Ep("2000", "main") };
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        var lines = text.Split('\n').Where(l => l.Contains("entry points reloaded", StringComparison.Ordinal)).ToList();
+        Assert.Single(lines);
+        Assert.Contains("entry points reloaded (2 enabled routes).", lines[0]);
+        Assert.DoesNotContain("1000", lines[0]);
+        Assert.DoesNotContain("2000", lines[0]);
+        Assert.Equal(2, holder.Current.Routes.Count);
+    }
+
+    [Fact]
+    public async Task Poll_VersionChangeOnly_DoesNotLogEntryPointsReloaded()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "main") },
+        };
+        var holder = MakeHolder(V1Json, 1, ("1000", "main"));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        await reloader.PollOnceAsync();
+        store.Published = MakePublished(V1Json, 2);
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        Assert.Equal(1, CountLines(text, "workflow 'main' switched from version 1 to version 2."));
+        Assert.DoesNotContain("entry points reloaded", text);
+        Assert.Equal(2, holder.Current.Published!.VersionNumber);
+    }
+
+    [Fact]
+    public async Task Poll_RoutedWorkflowChangedVersion_LogsThatWorkflowSwitchOnly()
+    {
+        var store = new FakeWorkflowStore
+        {
+            Exists = true,
+            SchemaOk = true,
+            Published = MakePublished(V1Json, 1),
+            EntryPoints = new[] { Ep("1000", "sales") },
+        };
+        store.PublishedByNameMap["sales"] = MakePublished(NamedJson("sales"), 1);
+        var holder = MakeHolder(V1Json, 1, ("1000", "sales"));
+        using var log = new SipLog(_logDir, "Information", new SipLogOptions { FilePrefix = "nova-ivr-engine-" });
+        var reloader = new EngineWorkflowReloader("main", DbConfig(), store, holder, log, TimeProvider.System, 30);
+
+        await reloader.PollOnceAsync();
+        Assert.DoesNotContain("switched from version", ReadLog());
+
+        store.PublishedByNameMap["sales"] = MakePublished(NamedJson("sales"), 2);
+        await reloader.PollOnceAsync();
+
+        var text = ReadLog();
+        Assert.Equal(1, CountLines(text, "workflow 'sales' switched from version 1 to version 2."));
+        Assert.DoesNotContain("entry points reloaded", text);
+        Assert.Equal(2, holder.Current.PublishedByName["sales"].VersionNumber);
     }
 
     [Fact]
