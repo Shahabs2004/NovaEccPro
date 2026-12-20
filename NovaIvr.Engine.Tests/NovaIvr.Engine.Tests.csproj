@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NovaIvr.Engine\NovaIvr.Engine.csproj" />
+    <ProjectReference Include="..\NovaSuite\NovaSuite.csproj" />
     <ProjectReference Include="..\NovaIvr.Telephony\NovaIvr.Telephony.csproj" />
     <ProjectReference Include="..\NovaIvr.Workflow\NovaIvr.Workflow.csproj" />
     <ProjectReference Include="..\NovaIvr.Data\NovaIvr.Data.csproj" />

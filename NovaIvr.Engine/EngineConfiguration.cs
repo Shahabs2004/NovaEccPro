@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using NovaIvr.Telephony;
+using NovaSuite;
 
 namespace NovaIvr.Engine;
 
@@ -246,54 +248,128 @@ public sealed class EngineConfiguration
     }
 
     /// <summary>
-    /// Resolves the SQL connection string. The environment variable wins; otherwise an optional
-    /// appsettings.local.json next to the program (gitignored) is read. Returns null when none is set.
+    /// Resolves the SQL connection string. The environment variable wins; then an optional
+    /// appsettings.local.json next to the program (gitignored); then suite.json.
+    /// Returns null when none is set.
     /// </summary>
-    public static string? ResolveConnectionString(string? baseDirectory = null)
+    public static string? ResolveConnectionString(string? baseDirectory = null, string? suiteDirectory = null)
     {
+        return ResolveConnection(baseDirectory, suiteDirectory).ConnectionString;
+    }
+
+    /// <summary>
+    /// Resolves the SQL connection string together with its source and any suite.json problem.
+    /// A broken suite.json that is not needed (because (a) or (b) supplied the connection) is
+    /// reported in <see cref="ConnectionResolution.SuiteError"/> without failing resolution.
+    /// </summary>
+    public static ConnectionResolution ResolveConnection(string? baseDirectory = null, string? suiteDirectory = null)
+    {
+        var suiteResult = SuiteSettingsReader.Load(suiteDirectory);
+
+        string? connectionString = null;
+        var source = "none";
+        var suiteError = suiteResult.IsValid ? null : suiteResult.Error;
+
         var fromEnv = Environment.GetEnvironmentVariable("NOVAIVR_CONNECTION_STRING");
         if (!string.IsNullOrWhiteSpace(fromEnv))
         {
-            return fromEnv.Trim();
+            connectionString = fromEnv!.Trim();
+            source = "environment variable";
         }
-
-        var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
-        var localPath = Path.Combine(root, "appsettings.local.json");
-        if (!File.Exists(localPath))
+        else
         {
-            return null;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(File.ReadAllText(localPath), new JsonDocumentOptions
+            var root = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+            var localPath = Path.Combine(root, "appsettings.local.json");
+            var localUsed = false;
+            if (File.Exists(localPath))
             {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
-
-            if (document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("connectionString", out var value)
-                && value.ValueKind == JsonValueKind.String)
-            {
-                var text = value.GetString();
-                if (!string.IsNullOrWhiteSpace(text))
+                try
                 {
-                    return text!.Trim();
+                    using var document = JsonDocument.Parse(File.ReadAllText(localPath), new JsonDocumentOptions
+                    {
+                        CommentHandling = JsonCommentHandling.Skip,
+                        AllowTrailingCommas = true,
+                    });
+
+                    if (document.RootElement.ValueKind == JsonValueKind.Object
+                        && document.RootElement.TryGetProperty("connectionString", out var value)
+                        && value.ValueKind == JsonValueKind.String)
+                    {
+                        var text = value.GetString();
+                        if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            connectionString = text!.Trim();
+                            source = "appsettings.local.json";
+                            localUsed = true;
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Ignore a broken local file; the caller reports the missing connection string.
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+
+            if (!localUsed)
+            {
+                if (!suiteResult.IsValid)
+                {
+                    // (c) needed but broken: leave connection null, report error.
+                }
+                else if (suiteResult.Settings?.SqlServer is { Length: > 0 } sqlServer)
+                {
+                    var s = suiteResult.Settings!;
+                    var builder = new SqlConnectionStringBuilder
+                    {
+                        DataSource = sqlServer,
+                        InitialCatalog = s.IvrDatabase,
+                        IntegratedSecurity = true,
+                        Encrypt = s.Encrypt,
+                        TrustServerCertificate = s.TrustServerCertificate,
+                    };
+                    // Keep the short keyword form used in the docs and tests
+                    // ("Server=...;Database=..."). Values cannot contain '=' or ';'.
+                    connectionString = builder.ConnectionString
+                        .Replace("Data Source=", "Server=", StringComparison.Ordinal)
+                        .Replace("Initial Catalog=", "Database=", StringComparison.Ordinal)
+                        .Replace("Trust Server Certificate=", "TrustServerCertificate=", StringComparison.Ordinal);
+                    source = $"suite.json ({suiteResult.Path})";
                 }
             }
         }
-        catch (JsonException)
+
+        // When the suite file is broken but (a) or (b) supplied the connection, keep the
+        // connection and surface the problem as a warning (SuiteError non-null).
+        if (!suiteResult.IsValid)
         {
-            // Ignore a broken local file; the caller reports the missing connection string.
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            suiteError = suiteResult.Error;
         }
 
-        return null;
+        return new ConnectionResolution
+        {
+            ConnectionString = connectionString,
+            Source = source,
+            SuitePath = suiteResult.Path,
+            SuiteError = suiteError,
+            SuiteValid = suiteResult.IsValid,
+            SecretKeysIgnored = suiteResult.SecretKeysIgnored,
+        };
     }
 }
+
+/// <summary>Outcome of resolving the SQL connection string, including its source and suite.json status.</summary>
+public sealed class ConnectionResolution
+    {
+        public string? ConnectionString { get; init; }
+        public string Source { get; init; } = "none";
+        public string SuitePath { get; init; } = string.Empty;
+        public string? SuiteError { get; init; }
+        public bool SuiteValid { get; init; } = true;
+        public IReadOnlyList<string> SecretKeysIgnored { get; init; } = Array.Empty<string>();
+    }

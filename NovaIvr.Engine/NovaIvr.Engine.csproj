@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NovaIvr.Engine</RootNamespace>
     <AssemblyName>NovaIvr.Engine</AssemblyName>
-    <Version>0.13.0</Version>
+    <Version>0.14.0</Version>
     <Product>NOVA IVR Engine</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <CETCompat>false</CETCompat>
@@ -15,9 +15,11 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\NovaSuite\NovaSuite.csproj" />
     <ProjectReference Include="..\NovaIvr.Telephony\NovaIvr.Telephony.csproj" />
     <ProjectReference Include="..\NovaIvr.Workflow\NovaIvr.Workflow.csproj" />
     <ProjectReference Include="..\NovaIvr.Data\NovaIvr.Data.csproj" />
@@ -26,6 +28,7 @@
   <ItemGroup>
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="sample-workflow.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="suite.sample.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="appsettings.local.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
     <None Remove="appsettings.local.json" />
     <Content Remove="appsettings.local.json" />

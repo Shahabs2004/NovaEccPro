@@ -237,7 +237,7 @@ public static class EngineStartup
 
         if (store == null)
         {
-            errors.Add("The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable or create appsettings.local.json next to the program.");
+            errors.Add("The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable, create appsettings.local.json next to the program, or configure suite.json.");
             return new EngineStartupResult(errors, warnings, null, workflowPath);
         }
 
