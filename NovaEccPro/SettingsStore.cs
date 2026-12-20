@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using NovaSuite;
 
 namespace NovaEccPro;
 
@@ -22,7 +23,13 @@ public sealed class SettingsStore
     private readonly object _gate = new();
     private AppSettings _current;
 
-    internal SettingsStore(AppSettings settings) => _current = settings;
+    public string? SuiteDefaultsPath { get; }
+
+    internal SettingsStore(AppSettings settings, string? suiteDefaultsPath = null)
+    {
+        _current = settings;
+        SuiteDefaultsPath = suiteDefaultsPath;
+    }
 
     public AppSettings Current
     {
@@ -33,6 +40,7 @@ public sealed class SettingsStore
     {
         AppPaths.EnsureFolders();
         AppSettings settings;
+        string? suiteDefaultsPath = null;
 
         try
         {
@@ -48,7 +56,17 @@ public sealed class SettingsStore
             else
             {
                 settings = new AppSettings();
-                var fresh = new SettingsStore(settings);
+                var suiteResult = SuiteSettingsReader.Load();
+                if (suiteResult.FileExists && suiteResult.IsValid && suiteResult.Settings is not null
+                    && suiteResult.SecretKeysIgnored.Count == 0)
+                {
+                    if (ApplySuiteDefaults(settings, suiteResult))
+                    {
+                        suiteDefaultsPath = suiteResult.Path;
+                    }
+                }
+
+                var fresh = new SettingsStore(settings, suiteDefaultsPath);
                 fresh.Save(settings);
                 return fresh;
             }
@@ -56,9 +74,43 @@ public sealed class SettingsStore
         catch
         {
             settings = new AppSettings();
+            suiteDefaultsPath = null;
         }
 
-        return new SettingsStore(settings);
+        return new SettingsStore(settings, suiteDefaultsPath);
+    }
+
+    private static bool ApplySuiteDefaults(AppSettings settings, SuiteLoadResult suiteResult)
+    {
+        var suite = suiteResult.Settings!;
+        var present = suiteResult.PresentKeys;
+        var applied = false;
+
+        if (present.Contains("sqlServer") && !string.IsNullOrWhiteSpace(suite.SqlServer))
+        {
+            settings.Sql.Server = suite.SqlServer!;
+            applied = true;
+        }
+
+        if (present.Contains("eccDatabase"))
+        {
+            settings.Sql.Database = suite.EccDatabase;
+            applied = true;
+        }
+
+        if (present.Contains("encrypt"))
+        {
+            settings.Sql.Encrypt = suite.Encrypt;
+            applied = true;
+        }
+
+        if (present.Contains("trustServerCertificate"))
+        {
+            settings.Sql.TrustServerCertificate = suite.TrustServerCertificate;
+            applied = true;
+        }
+
+        return applied;
     }
 
     public void Save(AppSettings settings)

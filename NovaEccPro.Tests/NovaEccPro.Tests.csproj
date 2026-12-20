@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NovaEccPro\NovaEccPro.csproj" />
+    <ProjectReference Include="..\NovaSuite\NovaSuite.csproj" />
   </ItemGroup>
 
 </Project>

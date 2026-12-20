@@ -126,7 +126,10 @@ internal static class Program
 
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("NovaEccPro");
 
-        if (!runtime.IsService) PrintBanner(settings, runtime);
+        if (!string.IsNullOrEmpty(settingsStore.SuiteDefaultsPath))
+            logger.LogInformation("Defaults from suite.json ({Path})", settingsStore.SuiteDefaultsPath);
+
+        if (!runtime.IsService) PrintBanner(settings, runtime, settingsStore.SuiteDefaultsPath);
 
         app.UseDefaultFiles();
         app.Use(RequireDashboardLoginAsync);
@@ -345,7 +348,7 @@ internal static class Program
         return result;
     }
 
-    private static void PrintBanner(AppSettings settings, AppRuntime runtime)
+    private static void PrintBanner(AppSettings settings, AppRuntime runtime, string? suiteDefaultsPath = null)
     {
         Console.WriteLine();
         Console.WriteLine($"  {AppPaths.ProductName} {AppInfo.Version}  -  CUCM External Call Control");
@@ -353,6 +356,8 @@ internal static class Program
         Console.WriteLine(new string('-', 72));
         Console.WriteLine($"  Mode          : {settings.Mode}");
         Console.WriteLine($"  SQL Server    : {settings.Sql.Server} / {settings.Sql.Database}");
+        if (!string.IsNullOrEmpty(suiteDefaultsPath))
+            Console.WriteLine($"  Defaults from suite.json ({suiteDefaultsPath})");
         Console.WriteLine($"  Listening     : http://{runtime.BindAddress}:{settings.Http.Port}");
         Console.WriteLine($"  Dashboard     : http://localhost:{settings.Http.Port}/");
 
