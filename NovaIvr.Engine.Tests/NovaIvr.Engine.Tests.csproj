@@ -32,6 +32,7 @@
     <None Include="..\NovaIvr.Engine\sample-workflow.json" Link="sample-workflow.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\NovaIvr.Engine\appsettings.json" Link="engine-appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\NovaIvr.Telephony.Tests\TestSipCaller.cs" Link="TestSipCaller.cs" />
   </ItemGroup>
 
 </Project>

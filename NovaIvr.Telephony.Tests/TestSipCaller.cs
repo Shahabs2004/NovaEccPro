@@ -517,14 +517,37 @@ internal sealed class TestSipCaller : IDisposable
 
     private void ApplyServerSdp(string? sdp)
     {
-        var offer = SdpHelper.Parse(sdp);
-        if (offer == null || offer.MediaPort <= 0)
+        if (string.IsNullOrWhiteSpace(sdp))
         {
             return;
         }
 
-        var address = IPAddress.TryParse(offer.ConnectionAddress, out var parsed) ? parsed : _address;
-        _serverMedia = new IPEndPoint(address, offer.MediaPort);
+        string? addressText = null;
+        int? port = null;
+        foreach (var raw in sdp.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("c=IN IP4 ", StringComparison.OrdinalIgnoreCase))
+            {
+                addressText = line["c=IN IP4 ".Length..].Trim();
+            }
+            else if (line.StartsWith("m=audio ", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && int.TryParse(parts[1], out var parsedPort))
+                {
+                    port = parsedPort;
+                }
+            }
+        }
+
+        if (port is null or <= 0)
+        {
+            return;
+        }
+
+        var address = addressText != null && IPAddress.TryParse(addressText, out var parsed) ? parsed : _address;
+        _serverMedia = new IPEndPoint(address, port.Value);
     }
 
     private byte[] BuildEventPacket(int keyEvent, int duration, bool end)

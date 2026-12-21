@@ -27,8 +27,12 @@ numbers.csv
 logs/
 Recordings/
 *.part
-"
 # Real call records must never be committed
 *CDR*.txt
 cdr_*
 cmr_*
+Report4Claude*.md
+*.wav
+settings.json
+suite.json
+contacts.csv

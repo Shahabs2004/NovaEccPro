@@ -270,6 +270,34 @@ function Test-SameFolder
     return [string]::Equals($a, $b, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function Get-FolderRelation
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$PathA,
+        [Parameter(Mandatory = $true)][string]$PathB
+    )
+
+    $a = ConvertTo-FolderKey -Path $PathA
+    $b = ConvertTo-FolderKey -Path $PathB
+    if ([string]::Equals($a, $b, [System.StringComparison]::OrdinalIgnoreCase))
+    {
+        return 'Same'
+    }
+
+    # The separator makes the check a folder boundary: C:\NovaIvr.Engine2 is not inside C:\NovaIvr.Engine.
+    if ($a.StartsWith($b + '\', [System.StringComparison]::OrdinalIgnoreCase))
+    {
+        return 'SourceInsideTarget'
+    }
+
+    if ($b.StartsWith($a + '\', [System.StringComparison]::OrdinalIgnoreCase))
+    {
+        return 'TargetInsideSource'
+    }
+
+    return 'None'
+}
+
 function Write-AppSettingsKeyComparison
 {
     param([Parameter(Mandatory = $true)]$Comparison)
