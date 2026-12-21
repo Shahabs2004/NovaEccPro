@@ -383,8 +383,10 @@ powershell.exe -ExecutionPolicy Bypass -File scripts\Uninstall.ps1
 The service reports Running only after the startup checks pass. In service mode a transient
 database connection error at start (server not found, network error, timeout, database starting up)
 is retried every 2 s, 4 s, 8 s, then every 15 s until the database answers or
-`databaseStartWaitSeconds` (default 300, range 0..1800) has passed. The service asks the SCM for
-additional start time in 30 s slices while it waits. Other errors (login failed, missing schema,
+`databaseStartWaitSeconds` (default 300, range 0..1800) has passed. From the start of every
+service start the service asks the SCM for additional start time in 30 s slices, renewed every
+20 s until StartAsync returns, so a slow first check and the whole wait stay in Start-Pending.
+Other errors (login failed, missing schema,
 workflow not found, invalid connection string) fail at once. In console mode every error fails at
 once. On stop, new INVITEs get `503 Service Unavailable`, existing calls
 drain for up to `serviceStopWaitSeconds` (default 30, range 0..300), then remaining calls are ended

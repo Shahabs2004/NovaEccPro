@@ -79,6 +79,10 @@ public sealed class EngineRuntime
 
     internal static async Task<EngineRuntime> StartAsync(string settingsPath, bool isService, CancellationToken cancellationToken, EngineStartHooks hooks)
     {
+        // Service mode: cover the whole start with SCM start-pending time, from before the first
+        // database attempt until StartAsync returns. Console mode never requests extra time.
+        using var startRenewal = EngineStartTimeRenewal.Start(isService, hooks);
+
         EngineConfiguration configuration;
         try
         {
@@ -361,20 +365,7 @@ public sealed class EngineRuntime
         {
             DateTimeOffset? waitStart = null;
             var warningWritten = false;
-            var coveredUntilSeconds = 0.0;
             var attempt = 0;
-            const double sliceSafetySeconds = 5;
-
-            void EnsureTimeCovered(double nowElapsedSeconds, double neededSeconds)
-            {
-                if (nowElapsedSeconds + neededSeconds <= coveredUntilSeconds - sliceSafetySeconds)
-                {
-                    return;
-                }
-
-                hooks.RequestAdditionalTime?.Invoke(EngineDatabaseStartWait.Slice);
-                coveredUntilSeconds = nowElapsedSeconds + EngineDatabaseStartWait.Slice.TotalSeconds;
-            }
 
             while (true)
             {
@@ -393,12 +384,6 @@ public sealed class EngineRuntime
                 catch (Exception ex)
                 {
                     throw new InvalidOperationException($"The database is not reachable: {ex.Message}");
-                }
-
-                if (warningWritten && waitStart.HasValue)
-                {
-                    var elapsedBeforeAttempt = (time.GetUtcNow() - waitStart.Value).TotalSeconds;
-                    EnsureTimeCovered(elapsedBeforeAttempt, 20);
                 }
 
                 var result = await EngineStartup.CheckAsync(configuration, store, AppContext.BaseDirectory, cancellationToken)
@@ -461,7 +446,6 @@ public sealed class EngineRuntime
 
                 var planned = EngineDatabaseStartWait.NextDelay(attempt);
                 var wait = planned < remaining ? planned : remaining;
-                EnsureTimeCovered(elapsedSpan.TotalSeconds, wait.TotalSeconds + 1);
 
                 await delay(wait, cancellationToken).ConfigureAwait(false);
             }

@@ -170,6 +170,55 @@ internal static class EngineDatabaseStartWait
 }
 
 /// <summary>
+/// Keeps the SCM start-pending time covered for the whole service start: one 30 s slice is
+/// requested before the first check, then a new 30 s slice every 20 s until the start returns.
+/// Console mode never requests additional time.
+/// </summary>
+internal sealed class EngineStartTimeRenewal : IDisposable
+{
+    public static readonly TimeSpan RenewalInterval = TimeSpan.FromSeconds(20);
+    private readonly ITimer? _timer;
+
+    private EngineStartTimeRenewal(ITimer? timer) => _timer = timer;
+
+    public static EngineStartTimeRenewal Start(bool isService, EngineStartHooks hooks)
+    {
+        if (!isService || hooks.RequestAdditionalTime == null)
+        {
+            return new EngineStartTimeRenewal(null);
+        }
+
+        hooks.RequestAdditionalTime(EngineDatabaseStartWait.Slice);
+        ITimer? timer = null;
+        try
+        {
+            timer = hooks.TimeProvider.CreateTimer(
+                _ => hooks.RequestAdditionalTime(EngineDatabaseStartWait.Slice),
+                null,
+                RenewalInterval,
+                RenewalInterval);
+        }
+        catch (Exception)
+        {
+            timer = null;
+        }
+
+        return new EngineStartTimeRenewal(timer);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            _timer?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+    }
+}
+
+/// <summary>
 /// Engine log lines written before the SIP server exists (during the database start wait).
 /// The file has the normal engine name and folder: logs\nova-ivr-engine-YYYYMMDD.log.
 /// </summary>

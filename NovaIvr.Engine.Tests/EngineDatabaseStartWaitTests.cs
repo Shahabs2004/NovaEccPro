@@ -83,13 +83,88 @@ public sealed class EngineDatabaseStartWaitTests : IDisposable
 
     private sealed class FakeClock : TimeProvider
     {
+        private readonly List<FakeTimer> _timers = new();
         private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
         public override DateTimeOffset GetUtcNow() => _now;
 
-        public void Advance(TimeSpan span) => _now += span;
+        public void Advance(TimeSpan span)
+        {
+            var target = _now + span;
+            while (true)
+            {
+                FakeTimer? next = null;
+                foreach (var timer in _timers)
+                {
+                    if (timer.NextDue is DateTimeOffset due && due <= target
+                        && (next == null || due < next.NextDue!.Value))
+                    {
+                        next = timer;
+                    }
+                }
+
+                if (next == null)
+                {
+                    break;
+                }
+
+                _now = next.NextDue!.Value;
+                next.Fire();
+            }
+
+            _now = target;
+        }
 
         public double SecondsSince(DateTimeOffset start) => (_now - start).TotalSeconds;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new FakeTimer(this, callback, state, dueTime, period);
+            _timers.Add(timer);
+            return timer;
+        }
+
+        private sealed class FakeTimer : ITimer
+        {
+            private readonly FakeClock _clock;
+            private readonly TimerCallback _callback;
+            private readonly object? _state;
+            private TimeSpan _period;
+
+            public FakeTimer(FakeClock clock, TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            {
+                _clock = clock;
+                _callback = callback;
+                _state = state;
+                _period = period;
+                NextDue = dueTime == Timeout.InfiniteTimeSpan ? null : _clock._now + dueTime;
+            }
+
+            public DateTimeOffset? NextDue { get; private set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                _period = period;
+                NextDue = dueTime == Timeout.InfiniteTimeSpan ? null : _clock._now + dueTime;
+                return true;
+            }
+
+            public void Fire()
+            {
+                NextDue = _period > TimeSpan.Zero && _period != Timeout.InfiniteTimeSpan
+                    ? _clock._now + _period
+                    : null;
+                _callback(_state);
+            }
+
+            public void Dispose() => NextDue = null;
+
+            public ValueTask DisposeAsync()
+            {
+                NextDue = null;
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class Harness
@@ -140,12 +215,14 @@ public sealed class EngineDatabaseStartWaitTests : IDisposable
     private sealed class ScriptedWorkflowStore : IWorkflowStore
     {
         public Func<string, Exception?>? OnCall { get; set; }
+        public Action<string>? BeforeCall { get; set; }
         public bool SchemaOk { get; set; } = true;
         public bool Exists { get; set; } = true;
         public PublishedWorkflow? Published { get; set; }
 
         private void ThrowIfSet(string method)
         {
+            BeforeCall?.Invoke(method);
             var ex = OnCall?.Invoke(method);
             if (ex != null)
             {
@@ -208,6 +285,82 @@ public sealed class EngineDatabaseStartWaitTests : IDisposable
     {
         return await Assert.ThrowsAnyAsync<InvalidOperationException>(
             () => EngineRuntime.StartAsync(settingsPath, isService, token, hooks));
+    }
+
+    [Fact]
+    public async Task ServiceMode_FirstAttemptSucceeds_RequestsAdditionalTimeBeforeFirstStoreCall()
+    {
+        var harness = new Harness();
+        var events = new List<string>();
+        var hooks = new EngineStartHooks
+        {
+            StoreFactory = _ =>
+            {
+                events.Add("store");
+                return HealthyStore();
+            },
+            TimeProvider = harness.Clock,
+            LogDirectory = _logs,
+            RequestAdditionalTime = slice =>
+            {
+                events.Add($"request:{slice.TotalSeconds}");
+                harness.Additional.Add((harness.Clock.SecondsSince(harness.Start), slice));
+                return true;
+            },
+        };
+        var settings = WriteDbSettings(300);
+
+        var runtime = await EngineRuntime.StartAsync(settings, true, CancellationToken.None, hooks);
+        await StopAsync(runtime);
+
+        Assert.NotEmpty(events);
+        Assert.Equal("request:30", events[0]);
+        Assert.True(events.IndexOf("request:30") < events.IndexOf("store"), string.Join(",", events));
+        Assert.Single(harness.Additional);
+        Assert.Equal(0, harness.Additional[0].ElapsedSeconds);
+        Assert.Equal(TimeSpan.FromSeconds(30), harness.Additional[0].Slice);
+    }
+
+    [Fact]
+    public async Task ServiceMode_FirstAttemptLongerThan30Seconds_RenewsBeforeFirstSliceRunsOut()
+    {
+        var harness = new Harness();
+        var store = HealthyStore();
+        store.BeforeCall = name =>
+        {
+            if (name == nameof(IWorkflowStore.HasExpectedSchemaAsync))
+            {
+                harness.Clock.Advance(TimeSpan.FromSeconds(45));
+            }
+        };
+        var hooks = harness.Hooks(storeFactory: _ => store);
+        var settings = WriteDbSettings(300);
+
+        var runtime = await EngineRuntime.StartAsync(settings, true, CancellationToken.None, hooks);
+        await StopAsync(runtime);
+
+        Assert.Equal(new[] { 0, 20, 40 }, harness.Additional.Select(a => (int)a.ElapsedSeconds).ToArray());
+        Assert.All(harness.Additional, a => Assert.Equal(TimeSpan.FromSeconds(30), a.Slice));
+        for (var i = 1; i < harness.Additional.Count; i++)
+        {
+            var previous = harness.Additional[i - 1];
+            Assert.True(
+                harness.Additional[i].ElapsedSeconds < previous.ElapsedSeconds + previous.Slice.TotalSeconds,
+                $"Request {i} at {harness.Additional[i].ElapsedSeconds} s, previous covers until {previous.ElapsedSeconds + previous.Slice.TotalSeconds} s.");
+        }
+    }
+
+    [Fact]
+    public async Task ConsoleMode_HealthyStart_ZeroRequestAdditionalTimeCalls()
+    {
+        var harness = new Harness();
+        var hooks = harness.Hooks(storeFactory: _ => HealthyStore());
+        var settings = WriteDbSettings(300);
+
+        var runtime = await EngineRuntime.StartAsync(settings, false, CancellationToken.None, hooks);
+        await StopAsync(runtime);
+
+        Assert.Empty(harness.Additional);
     }
 
     [Fact]
