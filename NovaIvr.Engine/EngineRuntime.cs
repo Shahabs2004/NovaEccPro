@@ -74,7 +74,10 @@ public sealed class EngineRuntime
         }
     }
 
-    public static async Task<EngineRuntime> StartAsync(string settingsPath, bool isService, CancellationToken cancellationToken)
+    public static Task<EngineRuntime> StartAsync(string settingsPath, bool isService, CancellationToken cancellationToken)
+        => StartAsync(settingsPath, isService, cancellationToken, new EngineStartHooks());
+
+    internal static async Task<EngineRuntime> StartAsync(string settingsPath, bool isService, CancellationToken cancellationToken, EngineStartHooks hooks)
     {
         EngineConfiguration configuration;
         try
@@ -87,12 +90,14 @@ public sealed class EngineRuntime
             throw new InvalidOperationException(ex.Message);
         }
 
-        IvrStore? store = null;
+        IWorkflowStore? workflowStore = null;
+        ICallStore? callStore = null;
         string? connectionString = null;
         string connectionSource = "none";
         var isDatabase = string.Equals(configuration.WorkflowSource, "Database", StringComparison.OrdinalIgnoreCase);
 
         var suiteWarnings = new List<string>();
+        EngineStartupResult startup;
         if (isDatabase)
         {
             var resolution = EngineConfiguration.ResolveConnection(AppContext.BaseDirectory);
@@ -111,21 +116,51 @@ public sealed class EngineRuntime
                     "The database connection string is missing. Set the NOVAIVR_CONNECTION_STRING environment variable, create appsettings.local.json next to the program, or configure suite.json.");
             }
 
+            SqlConnectionStringBuilder connectionBuilder;
             try
             {
-                store = new IvrStore(connectionString!);
+                connectionBuilder = new SqlConnectionStringBuilder(connectionString!);
             }
             catch (ArgumentException)
             {
                 throw new InvalidOperationException("The database connection string is not valid.");
             }
-            catch (Exception ex)
+
+            var databaseOutcome = await RunDatabaseStartupAsync(
+                configuration,
+                connectionString!,
+                connectionBuilder.DataSource,
+                connectionBuilder.InitialCatalog,
+                connectionBuilder.Password,
+                isService,
+                cancellationToken,
+                hooks).ConfigureAwait(false);
+            startup = databaseOutcome.Result;
+            workflowStore = databaseOutcome.Store;
+            callStore = databaseOutcome.Store as ICallStore;
+
+            if (!startup.IsValid || startup.Workflow == null)
             {
-                throw new InvalidOperationException($"The database is not reachable: {ex.Message}");
+                var message = string.Join(Environment.NewLine, startup.Errors);
+                if (databaseOutcome.WaitedSuffix != null)
+                {
+                    message = EngineDatabaseStartWait.Redact(
+                        message + " " + databaseOutcome.WaitedSuffix, connectionString, connectionBuilder.Password);
+                }
+
+                if (databaseOutcome.WaitReported)
+                {
+                    throw new EngineDatabaseStartWaitException(message);
+                }
+
+                throw new InvalidOperationException(message);
             }
         }
+        else
+        {
+            startup = await EngineStartup.CheckAsync(configuration, null, AppContext.BaseDirectory, cancellationToken).ConfigureAwait(false);
+        }
 
-        var startup = await EngineStartup.CheckAsync(configuration, store, AppContext.BaseDirectory, cancellationToken).ConfigureAwait(false);
         foreach (var warning in startup.Warnings)
         {
             if (isService)
@@ -175,12 +210,12 @@ public sealed class EngineRuntime
         };
 
         EngineWorkflowReloader? reloader = null;
-        if (isDatabase && store != null)
+        if (isDatabase && workflowStore != null)
         {
             reloader = new EngineWorkflowReloader(
                 configuration.WorkflowName,
                 configuration,
-                store,
+                workflowStore,
                 workflowHolder,
                 server.Log,
                 TimeProvider.System,
@@ -203,8 +238,8 @@ public sealed class EngineRuntime
         server.CallHandler = new EngineCallHandler(
             workflowHolder,
             callSettings,
-            store,
-            store,
+            workflowStore,
+            callStore,
             SharedTracker);
 
         if (!isService)
@@ -237,7 +272,7 @@ public sealed class EngineRuntime
 
         Task? reloadTask = null;
         var shutdownCts = runtime.ShutdownCts;
-        if (isDatabase && configuration.WorkflowReloadSeconds != 0 && store != null && reloader != null)
+        if (isDatabase && configuration.WorkflowReloadSeconds != 0 && workflowStore != null && reloader != null)
         {
             reloadTask = Task.Run(() => reloader.RunAsync(shutdownCts.Token), shutdownCts.Token);
         }
@@ -252,6 +287,189 @@ public sealed class EngineRuntime
         }
 
         return runtime;
+    }
+
+    private sealed record DatabaseStartupOutcome(
+        EngineStartupResult Result,
+        IWorkflowStore? Store,
+        string? WaitedSuffix,
+        bool WaitReported);
+
+    private static void WriteEventWarning(Action<string>? hook, string message)
+    {
+        if (hook != null)
+        {
+            hook(message);
+        }
+        else
+        {
+            EngineEventLog.WriteWarning(message);
+        }
+    }
+
+    private static void WriteEventInformation(Action<string>? hook, string message)
+    {
+        if (hook != null)
+        {
+            hook(message);
+        }
+        else
+        {
+            EngineEventLog.WriteInformation(message);
+        }
+    }
+
+    private static void WriteEventError(Action<string>? hook, string message)
+    {
+        if (hook != null)
+        {
+            hook(message);
+        }
+        else
+        {
+            EngineEventLog.WriteError(message);
+        }
+    }
+
+    /// <summary>
+    /// Runs the database startup check. In service mode a transient connection failure is retried
+    /// with backoff until databaseStartWaitSeconds has passed. Console mode and permanent errors
+    /// fail at once. Nothing here runs after startup.
+    /// </summary>
+    private static async Task<DatabaseStartupOutcome> RunDatabaseStartupAsync(
+        EngineConfiguration configuration,
+        string connectionString,
+        string server,
+        string database,
+        string? password,
+        bool isService,
+        CancellationToken cancellationToken,
+        EngineStartHooks hooks)
+    {
+        var factory = hooks.StoreFactory ?? (cs => new IvrStore(cs));
+        var time = hooks.TimeProvider;
+        var delay = hooks.Delay ?? ((span, token) => Task.Delay(span, time, token));
+        var waitSeconds = isService ? configuration.DatabaseStartWaitSeconds : 0;
+        var logger = isService
+            ? new EngineStartupLog(
+                hooks.LogDirectory ?? Path.Combine(AppContext.BaseDirectory, "logs"),
+                configuration.Sip.LogLevel,
+                hooks.LogLine)
+            : null;
+
+        try
+        {
+            DateTimeOffset? waitStart = null;
+            var warningWritten = false;
+            var coveredUntilSeconds = 0.0;
+            var attempt = 0;
+            const double sliceSafetySeconds = 5;
+
+            void EnsureTimeCovered(double nowElapsedSeconds, double neededSeconds)
+            {
+                if (nowElapsedSeconds + neededSeconds <= coveredUntilSeconds - sliceSafetySeconds)
+                {
+                    return;
+                }
+
+                hooks.RequestAdditionalTime?.Invoke(EngineDatabaseStartWait.Slice);
+                coveredUntilSeconds = nowElapsedSeconds + EngineDatabaseStartWait.Slice.TotalSeconds;
+            }
+
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                attempt++;
+
+                IWorkflowStore store;
+                try
+                {
+                    store = factory(connectionString);
+                }
+                catch (ArgumentException)
+                {
+                    throw new InvalidOperationException("The database connection string is not valid.");
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException($"The database is not reachable: {ex.Message}");
+                }
+
+                if (warningWritten && waitStart.HasValue)
+                {
+                    var elapsedBeforeAttempt = (time.GetUtcNow() - waitStart.Value).TotalSeconds;
+                    EnsureTimeCovered(elapsedBeforeAttempt, 20);
+                }
+
+                var result = await EngineStartup.CheckAsync(configuration, store, AppContext.BaseDirectory, cancellationToken)
+                    .ConfigureAwait(false);
+                var failed = !result.IsValid || result.Workflow == null;
+
+                if (!failed)
+                {
+                    if (warningWritten && waitStart.HasValue)
+                    {
+                        var elapsed = time.GetUtcNow() - waitStart.Value;
+                        var line = $"Database reachable after {EngineDatabaseStartWait.FormatSeconds(elapsed)} s";
+                        logger?.Info(line);
+                        WriteEventInformation(hooks.EventInformation, line);
+                    }
+
+                    return new DatabaseStartupOutcome(result, store, null, false);
+                }
+
+                var error = result.DatabaseError;
+                var transient = error != null && EngineDatabaseStartWait.IsTransient(error);
+
+                if (!isService || waitSeconds <= 0 || !transient)
+                {
+                    if (warningWritten)
+                    {
+                        var message = EngineDatabaseStartWait.Redact(
+                            string.Join(Environment.NewLine, result.Errors), connectionString, password);
+                        logger?.Error(message);
+                        WriteEventError(hooks.EventError, message);
+                        return new DatabaseStartupOutcome(result, store, null, true);
+                    }
+
+                    return new DatabaseStartupOutcome(result, store, null, false);
+                }
+
+                waitStart ??= time.GetUtcNow();
+                var elapsedSpan = time.GetUtcNow() - waitStart.Value;
+                var detail = EngineDatabaseStartWait.FormatDetail(error!, server, database, connectionString, password);
+                var attemptLine =
+                    $"Waiting for the database (attempt {attempt}, elapsed {EngineDatabaseStartWait.FormatSeconds(elapsedSpan)} s of {waitSeconds} s): {detail}";
+                logger?.Warn(attemptLine);
+                if (!warningWritten)
+                {
+                    warningWritten = true;
+                    WriteEventWarning(hooks.EventWarning, attemptLine);
+                }
+
+                var budget = TimeSpan.FromSeconds(waitSeconds);
+                var remaining = budget - elapsedSpan;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    var baseMessage = string.Join(Environment.NewLine, result.Errors);
+                    var suffix = $"Waited {EngineDatabaseStartWait.FormatSeconds(elapsedSpan)} s for the database before giving up.";
+                    var full = EngineDatabaseStartWait.Redact(baseMessage + " " + suffix, connectionString, password);
+                    logger?.Error(full);
+                    WriteEventError(hooks.EventError, full);
+                    return new DatabaseStartupOutcome(result, store, suffix, true);
+                }
+
+                var planned = EngineDatabaseStartWait.NextDelay(attempt);
+                var wait = planned < remaining ? planned : remaining;
+                EnsureTimeCovered(elapsedSpan.TotalSeconds, wait.TotalSeconds + 1);
+
+                await delay(wait, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            logger?.Dispose();
+        }
     }
 
     public async Task StopAsync(Func<TimeSpan, Task>? requestAdditionalTime = null)

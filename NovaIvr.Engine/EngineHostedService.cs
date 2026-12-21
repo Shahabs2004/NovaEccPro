@@ -15,67 +15,103 @@ internal sealed class EngineServiceContext
 
 /// <summary>
 /// IHostedService that runs the engine inside the generic host / Windows Service. Startup checks
-/// run inside StartAsync, so the service reports Running only after they pass. Additional start
-/// time is requested from the SCM for slow database checks.
+/// run inside StartAsync, so the service reports Running only after they pass. While the service
+/// waits for a transient database failure, additional start time is requested from the SCM in slices.
 /// </summary>
 internal sealed class EngineHostedService : IHostedService
 {
     private readonly EngineServiceContext _context;
     private readonly IHostLifetime _lifetime;
+    private readonly IHostApplicationLifetime? _applicationLifetime;
     private EngineRuntime? _runtime;
+    private CancellationTokenSource? _startCts;
 
-    public EngineHostedService(EngineServiceContext context, IHostLifetime lifetime)
+    public EngineHostedService(
+        EngineServiceContext context,
+        IHostLifetime lifetime,
+        IHostApplicationLifetime? applicationLifetime = null)
     {
         _context = context;
         _lifetime = lifetime;
+        _applicationLifetime = applicationLifetime;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_lifetime is WindowsServiceLifetime wsl)
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            _applicationLifetime?.ApplicationStopping ?? CancellationToken.None);
+        _startCts = linked;
+        var hooks = new EngineStartHooks
         {
-            try
-            {
-                wsl.RequestAdditionalTime(TimeSpan.FromSeconds(120));
-            }
-            catch
-            {
-            }
-        }
+            RequestAdditionalTime = RequestAdditionalTime,
+        };
 
         try
         {
-            _runtime = await EngineRuntime.StartAsync(_context.SettingsPath, true, cancellationToken).ConfigureAwait(false);
+            _runtime = await EngineRuntime.StartAsync(_context.SettingsPath, true, linked.Token, hooks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            // Stop requested during start: end cleanly, with no error logged as a failure.
+            return;
         }
         catch (Exception ex)
         {
-            EngineEventLog.WriteError($"NovaIvr.Engine failed to start: {ex.Message}");
+            if (ex is not EngineDatabaseStartWaitException)
+            {
+                EngineEventLog.WriteError($"NovaIvr.Engine failed to start: {ex.Message}");
+            }
+
             throw;
+        }
+        finally
+        {
+            _startCts = null;
         }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        try
+        {
+            _startCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         if (_runtime != null)
         {
             Func<TimeSpan, Task>? requestAdditional = null;
-            if (_lifetime is WindowsServiceLifetime wsl)
+            if (_lifetime is WindowsServiceLifetime)
             {
                 requestAdditional = ts =>
                 {
-                    try
-                    {
-                        wsl.RequestAdditionalTime(ts);
-                    }
-                    catch
-                    {
-                    }
-
+                    RequestAdditionalTime(ts);
                     return Task.CompletedTask;
                 };
             }
 
             await _runtime.StopAsync(requestAdditional).ConfigureAwait(false);
         }
+    }
+
+    private bool RequestAdditionalTime(TimeSpan time)
+    {
+        if (_lifetime is WindowsServiceLifetime wsl)
+        {
+            try
+            {
+                wsl.RequestAdditionalTime(time);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 }

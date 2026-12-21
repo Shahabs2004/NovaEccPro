@@ -15,13 +15,15 @@ public sealed class EngineStartupResult
         IReadOnlyList<string> warnings,
         WorkflowDefinition? workflow,
         string workflowPath,
-        EnginePublishedWorkflow? published = null)
+        EnginePublishedWorkflow? published = null,
+        Exception? databaseError = null)
     {
         Errors = errors;
         Warnings = warnings;
         Workflow = workflow;
         WorkflowPath = workflowPath;
         Published = published;
+        DatabaseError = databaseError;
     }
 
     public IReadOnlyList<string> Errors { get; }
@@ -34,6 +36,9 @@ public sealed class EngineStartupResult
 
     /// <summary>The workflow id and version of the published workflow in Database mode.</summary>
     public EnginePublishedWorkflow? Published { get; }
+
+    /// <summary>The exception behind "The database is not reachable" in Database mode, when there was one.</summary>
+    public Exception? DatabaseError { get; }
 
     public bool IsValid => Errors.Count == 0;
 }
@@ -96,6 +101,11 @@ public static class EngineStartup
         if (configuration.ServiceStopWaitSeconds < 0 || configuration.ServiceStopWaitSeconds > 300)
         {
             errors.Add("serviceStopWaitSeconds must be between 0 and 300.");
+        }
+
+        if (configuration.DatabaseStartWaitSeconds < 0 || configuration.DatabaseStartWaitSeconds > 1800)
+        {
+            errors.Add("databaseStartWaitSeconds must be between 0 and 1800.");
         }
 
         if (configuration.RecordingRetentionDays != 0
@@ -218,6 +228,11 @@ public static class EngineStartup
             errors.Add("serviceStopWaitSeconds must be between 0 and 300.");
         }
 
+        if (configuration.DatabaseStartWaitSeconds < 0 || configuration.DatabaseStartWaitSeconds > 1800)
+        {
+            errors.Add("databaseStartWaitSeconds must be between 0 and 1800.");
+        }
+
         if (configuration.RecordingRetentionDays != 0
             && (configuration.RecordingRetentionDays < 1 || configuration.RecordingRetentionDays > 3650))
         {
@@ -245,6 +260,7 @@ public static class EngineStartup
         bool exists;
         PublishedWorkflow? published;
         EnginePublishedWorkflow? publishedRef = null;
+        Exception? databaseError = null;
         try
         {
             schemaOk = await store.HasExpectedSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -266,7 +282,7 @@ public static class EngineStartup
         catch (Exception ex)
         {
             errors.Add($"The database is not reachable: {ex.Message}");
-            return new EngineStartupResult(errors, warnings, null, workflowPath);
+            return new EngineStartupResult(errors, warnings, null, workflowPath, null, ex);
         }
 
         if (!schemaOk)
@@ -297,6 +313,7 @@ public static class EngineStartup
             }
             catch (Exception ex)
             {
+                databaseError ??= ex;
                 errors.Add($"The database is not reachable: {ex.Message}");
             }
         }
@@ -318,6 +335,7 @@ public static class EngineStartup
                 }
                 catch (Exception ex)
                 {
+                    databaseError ??= ex;
                     errors.Add($"The database is not reachable: {ex.Message}");
                     break;
                 }
@@ -363,7 +381,7 @@ public static class EngineStartup
             workflow = null;
         }
 
-        return new EngineStartupResult(errors, warnings, workflow, workflowPath, publishedRef);
+        return new EngineStartupResult(errors, warnings, workflow, workflowPath, publishedRef, databaseError);
     }
 
     /// <summary>

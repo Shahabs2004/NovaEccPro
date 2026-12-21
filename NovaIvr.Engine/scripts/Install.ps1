@@ -49,6 +49,7 @@ if (Test-SameFolder -PathA $sourceRoot -PathB $InstallPath) {
 $exeName = "NovaIvr.Engine.exe"
 $exePath = Join-Path $InstallPath $exeName
 $serviceName = "NovaIvrEngine"
+$newInstallStartType = Get-NewInstallStartType
 
 # WhatIf settings source
 $settingsPathForRead = Join-Path $InstallPath "appsettings.json"
@@ -183,25 +184,26 @@ if ($existingService) {
     }
 } else {
     if ($PSCmdlet.ShouldProcess($serviceName, "Create service")) {
-        $startType = if ($DelayedAutoStart) { 'delayed-auto' } else { 'auto' }
-        # sc.exe create uses 'auto' (delayed set afterwards)
+        # sc.exe create uses 'auto' (delayed-auto is set with sc config afterwards)
         $createArgs = @('create', $serviceName, 'binPath=', "`"$exePath`"", 'DisplayName=', 'NovaIvr Engine', 'start=', 'auto', 'obj=', $normalizedAccount)
         if ($null -ne $passwordPlain) {
             $createArgs += @('password=', $passwordPlain)
         }
         & sc.exe @createArgs | Out-Null
-
-        if ($DelayedAutoStart) {
-            & sc.exe config $serviceName start= delayed-auto | Out-Null
-        }
+        & sc.exe config $serviceName start= $newInstallStartType | Out-Null
 
         Write-Info "Service '$serviceName' created."
     }
 }
 
-# Failure recovery (always, idempotent)
-if ($PSCmdlet.ShouldProcess($serviceName, "Set failure recovery")) {
-    & sc.exe failure $serviceName reset= 86400 actions= restart/60000/restart/60000/restart/300000 | Out-Null
+# Failure recovery: new installs only, and only when the reset period is not set yet.
+if (-not $existingService) {
+    if ($PSCmdlet.ShouldProcess($serviceName, "Set failure recovery")) {
+        $failureQuery = (& sc.exe qfailure $serviceName 2>&1) -join "`n"
+        if (Test-NeedRecoveryReset -FailureConfig $failureQuery) {
+            & sc.exe @(Get-RecoveryFailureArgs -ServiceName $serviceName) | Out-Null
+        }
+    }
 }
 
 # Firewall rules
@@ -239,6 +241,8 @@ if ($PSCmdlet.ShouldProcess($InstallPath, "Grant service account permissions")) 
 if ($WhatIfPreference) {
     Write-Host "WhatIf: SIP port $($settingsInfo.SipPort), RTP $($settingsInfo.RtpPortStart)-$($settingsInfo.RtpPortEnd), peers: $($settingsInfo.Peers -join ',')"
     Write-Host "WhatIf: service $serviceName -> $exePath (account $normalizedAccount)"
+    Write-Host "WhatIf: service start type: $newInstallStartType"
+    Write-Host "WhatIf: recovery reset: 86400 s (set on new installs only when not already set)"
 }
 
 # Start service if requested
