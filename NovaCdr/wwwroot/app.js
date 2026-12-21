@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const setupConnectionDefault = $("setup-connection").value;
 let state = { setupRequired: false, signedIn: false, calendar: "Gregorian", today: "" };
 let currentPage = 1;
 let lastTotal = 0;
@@ -46,6 +47,17 @@ function show(which) {
   $("tab-status").classList.toggle("active", which === "status");
 }
 
+async function prefillSetupConnection() {
+  const field = $("setup-connection");
+  if (field.value !== "" && field.value !== setupConnectionDefault) return;
+  try {
+    const data = await api("/api/setup");
+    if (data.connectionString && (field.value === "" || field.value === setupConnectionDefault)) {
+      field.value = data.connectionString;
+    }
+  } catch (e) { /* keep the current value */ }
+}
+
 async function refreshState() {
   state = await api("/api/state");
   $("date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
@@ -58,7 +70,10 @@ async function refreshState() {
     $("r-from").value = state.today;
     $("r-to").value = state.today;
   }
-  if (state.setupRequired) show("setup");
+  if (state.setupRequired) {
+    await prefillSetupConnection();
+    show("setup");
+  }
   else if (!state.signedIn) show("login");
   else { show("calls"); loadDepartments(); }
 }

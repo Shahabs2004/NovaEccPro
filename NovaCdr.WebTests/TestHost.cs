@@ -234,9 +234,10 @@ public sealed class TestHost : IAsyncDisposable
         _remote = remote;
     }
 
-    public static async Task<TestHost> StartAsync(bool setUp = false, Action<AppSettings>? configure = null)
+    public static async Task<TestHost> StartAsync(bool setUp = false, Action<AppSettings>? configure = null,
+        string? dataFolder = null)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "novacdr-web-" + Guid.NewGuid().ToString("N"));
+        var folder = dataFolder ?? Path.Combine(Path.GetTempPath(), "novacdr-web-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var settings = new SettingsStore(Path.Combine(folder, "settings.json"), new FakeProtector());
         if (setUp || configure is not null)

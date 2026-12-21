@@ -197,10 +197,10 @@ NOVA CDR reads a shared, non-secret file `suite.json` from the NOVA suite folder
 - Keys used by CDR: `sqlServer`, `cdrDatabase`, `encrypt`, `trustServerCertificate`.
 - Precedence: the app's own saved `settings.json` > `suite.json` > built-in defaults (database `NovaCdr`, encrypt `true`, trust certificate `false`).
 - If `settings.json` already exists, `suite.json` is ignored completely.
-- If a value is missing from `suite.json`, CDR keeps its own default. `trustServerCertificate` is applied only when the key is present and defaults to `false`.
+- If a value is missing from `suite.json`, CDR keeps its own default. `trustServerCertificate` is used only when the key is present and defaults to `false`.
 - `suite.json` must not contain secrets. Passwords stay in the app's own protected storage.
 - A missing, invalid or secret-containing file is ignored. The app keeps its old behaviour.
-- On first run the suggested connection string is saved into `settings.json`. Later changes to `suite.json` do not change an already saved `settings.json`.
+- The suggestion only prefills the first-time setup form. Nothing is saved until the owner saves the form. The app stays not configured until then.
 - When values are taken from `suite.json`, the console shows `Defaults from suite.json (<path>)`.
 
 ## Housekeeping
