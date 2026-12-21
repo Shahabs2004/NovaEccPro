@@ -122,6 +122,20 @@ Assert-True  (Test-SameFolder 'C:/NovaIvr.Engine' 'C:\NovaIvr.Engine') 'SameFold
 Assert-True  (Test-SameFolder 'C:/NovaIvr.Engine/' 'C:\NovaIvr.Engine\') 'SameFolder: forward slash and trailing slash ignored'
 Assert-False (Test-SameFolder 'C:\NovaIvr.Engine' 'C:\NovaIvr.Engine2') 'SameFolder: shared prefix is not the same folder'
 
+# --- Get-FolderRelation ---
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine' 'C:\NovaIvr.Engine') 'Same' 'FolderRelation: identical folders'
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine\pkg' 'C:\NovaIvr.Engine') 'SourceInsideTarget' 'FolderRelation: package inside install'
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine' 'C:\NovaIvr.Engine\pkg') 'TargetInsideSource' 'FolderRelation: install inside package'
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine\pkg' 'C:\NovaIvr.Engine2') 'None' 'FolderRelation: sibling with shared prefix allowed'
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine2\pkg' 'C:\NovaIvr.Engine') 'None' 'FolderRelation: sibling prefix is not inside'
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine\pkg\' 'C:\NovaIvr.Engine') 'SourceInsideTarget' 'FolderRelation: trailing backslash on nested package'
+Assert-Equal (Get-FolderRelation 'C:\NovaIvr.Engine' 'C:\NovaIvr.Engine\pkg\') 'TargetInsideSource' 'FolderRelation: trailing backslash on nested install'
+Assert-Equal (Get-FolderRelation 'c:\novaivr.engine\pkg' 'C:\NovaIvr.Engine') 'SourceInsideTarget' 'FolderRelation: mixed case nested package'
+Assert-Equal (Get-FolderRelation 'C:/NovaIvr.Engine' 'C:/NovaIvr.Engine/pkg/') 'TargetInsideSource' 'FolderRelation: forward slashes nested install'
+Assert-Equal (Get-FolderRelation 'C:\No\Such\Pkg' 'C:\No\Such') 'SourceInsideTarget' 'FolderRelation: folders that do not exist yet'
+Assert-Equal (Get-FolderRelation 'C:\No\Such' 'C:\No\Such\NewInstall') 'TargetInsideSource' 'FolderRelation: new install folder does not exist yet'
+Assert-Equal (Get-FolderRelation 'C:\No\Such\Pkg' 'C:\No\Such\Pkg') 'Same' 'FolderRelation: same folder that does not exist yet'
+
 # --- Write-AppSettingsKeyComparison ---
 Set-Content -Path $pkgPath -Value '{"a":1}'
 Set-Content -Path $ownPath -Value '{"a":1}'

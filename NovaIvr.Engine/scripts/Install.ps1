@@ -40,9 +40,18 @@ if ($normalizedAccount -eq 'NT AUTHORITY\SYSTEM' -or $normalizedAccount -eq 'Loc
 
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 
-# Refuse to copy the package folder onto itself before anything is changed.
-if (Test-SameFolder -PathA $sourceRoot -PathB $InstallPath) {
+# Refuse an overlapping package and install folder before anything is changed.
+$folderRelation = Get-FolderRelation -PathA $sourceRoot -PathB $InstallPath
+if ($folderRelation -eq 'Same') {
     Write-Fail "The source folder '$sourceRoot' is the same as the install folder '$InstallPath'. Run Install.ps1 from the package folder, not from the install folder."
+    exit 1
+}
+if ($folderRelation -eq 'SourceInsideTarget') {
+    Write-Fail "The source folder '$sourceRoot' is inside the install folder '$InstallPath'. Run Install.ps1 from the package folder, not from inside the install folder."
+    exit 1
+}
+if ($folderRelation -eq 'TargetInsideSource') {
+    Write-Fail "The install folder '$InstallPath' is inside the source folder '$sourceRoot'. Copying would copy the folder into itself. Choose an install folder outside the package folder."
     exit 1
 }
 

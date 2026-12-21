@@ -1,6 +1,7 @@
 using System.Net;
 using NovaIvr.Engine;
 using NovaIvr.Telephony;
+using NovaIvr.Telephony.Tests;
 using SIPSorcery.SIP;
 
 namespace NovaIvr.Engine.Tests;

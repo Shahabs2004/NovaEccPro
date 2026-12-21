@@ -42,11 +42,22 @@ if (-not [string]::IsNullOrWhiteSpace($PackageZip)) {
     }
 }
 
-# Refuse to upgrade the install folder from itself before the service is stopped or files change.
+# Refuse an overlapping package and install folder before the service is stopped or files change.
 # With -PackageZip the source is a fresh %TEMP% folder, so the check is not needed for that case.
-if ([string]::IsNullOrWhiteSpace($PackageZip) -and (Test-SameFolder -PathA $sourceRoot -PathB $InstallPath)) {
-    Write-Fail "The source folder '$sourceRoot' is the same as the install folder '$InstallPath'. Run Upgrade.ps1 from the package folder, or pass -PackageZip."
-    exit 1
+if ([string]::IsNullOrWhiteSpace($PackageZip)) {
+    $folderRelation = Get-FolderRelation -PathA $sourceRoot -PathB $InstallPath
+    if ($folderRelation -eq 'Same') {
+        Write-Fail "The source folder '$sourceRoot' is the same as the install folder '$InstallPath'. Run Upgrade.ps1 from the package folder, or pass -PackageZip."
+        exit 1
+    }
+    if ($folderRelation -eq 'SourceInsideTarget') {
+        Write-Fail "The source folder '$sourceRoot' is inside the install folder '$InstallPath'. Run Upgrade.ps1 from the package folder, not from inside the install folder, or pass -PackageZip."
+        exit 1
+    }
+    if ($folderRelation -eq 'TargetInsideSource') {
+        Write-Fail "The install folder '$InstallPath' is inside the source folder '$sourceRoot'. Upgrade would delete the running package folder. Choose an install folder outside the package folder, or pass -PackageZip."
+        exit 1
+    }
 }
 
 # Stop service with bounded wait
