@@ -106,6 +106,19 @@ public static class Api
             });
         });
 
+        app.MapGet("/api/setup", (HttpContext ctx) =>
+        {
+            if (!IsLocalRequest(ctx, Remote(ctx)))
+                return Error(403, "Setup is only allowed on the server itself (http://localhost).");
+
+            var current = services.Settings.Current;
+            var suggestion = current.IsSetUp ? null : services.Settings.SuiteSuggestion;
+            return Results.Json(new
+            {
+                connectionString = suggestion is null ? "" : SuggestedConnectionString(suggestion)
+            });
+        });
+
         app.MapPost("/api/setup", async (HttpContext ctx) =>
         {
             if (!IsLocalRequest(ctx, Remote(ctx)))
@@ -285,6 +298,24 @@ public static class Api
         lastAttempt = s.LastAttemptUtc is null ? null : clock.Format(s.LastAttemptUtc.Value.UtcDateTime),
         rows = s.Rows, error = s.Error, running = s.Running
     };
+
+    /// <summary>Builds the prefill connection string from a suite suggestion. Uses Integrated Security only.</summary>
+    private static string SuggestedConnectionString(SuiteSuggestion suggestion)
+    {
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+        {
+            DataSource = suggestion.Server,
+            InitialCatalog = suggestion.Database,
+            IntegratedSecurity = true,
+            Encrypt = suggestion.Encrypt,
+            TrustServerCertificate = suggestion.TrustServerCertificate,
+        };
+
+        return builder.ConnectionString
+            .Replace("Data Source=", "Server=", StringComparison.Ordinal)
+            .Replace("Initial Catalog=", "Database=", StringComparison.Ordinal)
+            .Replace("Trust Server Certificate=", "TrustServerCertificate=", StringComparison.Ordinal);
+    }
 
     /// <summary>Null when the text is a well-formed SQL Server connection string that names a server and a database.</summary>
     public static string? ConnectionProblem(string connection)

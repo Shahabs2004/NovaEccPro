@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NovaCdr.Core.Numbering;
 using NovaCdr.Core.Time;
+using NovaSuite;
 
 namespace NovaCdr;
 
@@ -54,6 +55,14 @@ public interface ISecretProtector
     string Unprotect(string protectedText);
 }
 
+/// <summary>Values from shared suite.json that may prefill the setup form. Never saved on their own.</summary>
+public sealed record SuiteSuggestion(
+    string Server,
+    string Database,
+    bool Encrypt,
+    bool TrustServerCertificate,
+    string SourcePath);
+
 /// <summary>
 /// Reads and writes settings.json and hands out consistent snapshots. Writes go to a temporary
 /// file first, so a crash or a full disk never leaves a half-written file behind.
@@ -77,10 +86,15 @@ public sealed class SettingsStore
         _path = path;
         Protector = protector;
         _dataFolder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        var settingsExist = File.Exists(_path);
         _current = Load();
+        if (!settingsExist) SuiteSuggestion = ReadSuiteSuggestion();
     }
 
     public ISecretProtector Protector { get; }
+
+    /// <summary>Prefill values from suite.json, only while settings.json does not exist. Null when not used.</summary>
+    public SuiteSuggestion? SuiteSuggestion { get; }
 
     /// <summary>A copy: callers cannot change the live settings by accident.</summary>
     public AppSettings Current
@@ -130,6 +144,26 @@ public sealed class SettingsStore
 
         Fill(loaded);
         return loaded;
+    }
+
+    /// <summary>Reads suite.json as a suggestion only. Null when the file is missing, invalid, has secret keys or has no CDR keys.</summary>
+    private static SuiteSuggestion? ReadSuiteSuggestion()
+    {
+        var result = SuiteSettingsReader.Load();
+        if (!result.FileExists || !result.IsValid || result.Settings is null || result.SecretKeysIgnored.Count > 0)
+            return null;
+
+        var suite = result.Settings;
+        var present = result.PresentKeys;
+        var hasAny = present.Contains("sqlServer") || present.Contains("cdrDatabase")
+            || present.Contains("encrypt") || present.Contains("trustServerCertificate");
+        if (!hasAny) return null;
+
+        var server = present.Contains("sqlServer") && !string.IsNullOrWhiteSpace(suite.SqlServer) ? suite.SqlServer! : "";
+        var database = present.Contains("cdrDatabase") ? suite.CdrDatabase : "NovaCdr";
+        var encrypt = present.Contains("encrypt") ? suite.Encrypt : true;
+        var trust = present.Contains("trustServerCertificate") && suite.TrustServerCertificate;
+        return new SuiteSuggestion(server, database, encrypt, trust, result.Path);
     }
 
     /// <summary>Folders default to sub-folders of the data folder, so a fresh install needs no editing.</summary>
