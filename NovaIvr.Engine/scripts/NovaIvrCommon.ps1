@@ -41,6 +41,37 @@ function Test-IsOwnerFile
     return $true
 }
 
+function Get-NewInstallStartType
+{
+    # New installs use delayed automatic start so SQL, the network and AD can come up first.
+    return 'delayed-auto'
+}
+
+function Test-NeedRecoveryReset
+{
+    param([string]$FailureConfig)
+
+    if ([string]::IsNullOrWhiteSpace($FailureConfig))
+    {
+        return $true
+    }
+
+    $match = [regex]::Match($FailureConfig, 'RESET_PERIOD\s*:\s*(\d+)')
+    if ($match.Success)
+    {
+        return ([int]$match.Groups[1].Value -le 0)
+    }
+
+    return $true
+}
+
+function Get-RecoveryFailureArgs
+{
+    param([Parameter(Mandatory = $true)][string]$ServiceName)
+
+    return @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/60000/restart/60000/restart/300000')
+}
+
 function Get-EngineSettings
 {
     param([Parameter(Mandatory = $true)][string]$Folder)

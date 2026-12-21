@@ -28,10 +28,12 @@ public sealed class EngineConfiguration
         "workflowSource", "workflowName", "workflowReloadSeconds",
         "serviceStopWaitSeconds",
         "recordingRetentionDays", "recordingCleanupIntervalMinutes",
-        "unknownNumberBehavior",
+        "unknownNumberBehavior", "databaseStartWaitSeconds",
     };
 
     public const string DefaultWorkflowSource = "File";
+
+    public const int DefaultDatabaseStartWaitSeconds = 300;
 
     public SipTestSettings Sip { get; init; } = new() { AudioFolder = DefaultAudioFolder };
 
@@ -56,6 +58,10 @@ public sealed class EngineConfiguration
     public int RecordingCleanupIntervalMinutes { get; init; } = 60;
 
     public bool HasRecordingCleanupIntervalMinutes { get; init; }
+
+    public int DatabaseStartWaitSeconds { get; init; } = DefaultDatabaseStartWaitSeconds;
+
+    public bool HasDatabaseStartWaitSeconds { get; init; }
 
     public string UnknownNumberBehavior { get; init; } = "Default";
 
@@ -88,6 +94,8 @@ public sealed class EngineConfiguration
         var hasRecordingRetentionDays = false;
         int? recordingCleanupIntervalMinutes = null;
         var hasRecordingCleanupIntervalMinutes = false;
+        int? databaseStartWaitSeconds = null;
+        var hasDatabaseStartWaitSeconds = false;
         string? unknownNumberBehavior = null;
         var hasUnknownNumberBehavior = false;
         var unusedSettingKeys = new List<string>();
@@ -169,6 +177,18 @@ public sealed class EngineConfiguration
                             recordingCleanupIntervalMinutes = int.MinValue;
                         }
                     }
+                    else if (string.Equals(property.Name, "databaseStartWaitSeconds", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasDatabaseStartWaitSeconds = true;
+                        if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var parsedWait))
+                        {
+                            databaseStartWaitSeconds = parsedWait;
+                        }
+                        else
+                        {
+                            databaseStartWaitSeconds = int.MinValue;
+                        }
+                    }
                     else if (string.Equals(property.Name, "unknownNumberBehavior", StringComparison.OrdinalIgnoreCase))
                     {
                         hasUnknownNumberBehavior = true;
@@ -213,6 +233,7 @@ public sealed class EngineConfiguration
         var resolvedRetention = recordingRetentionDays ?? 0;
         var resolvedInterval = recordingCleanupIntervalMinutes ?? 60;
         var resolvedUnknown = string.IsNullOrWhiteSpace(unknownNumberBehavior) ? "Default" : unknownNumberBehavior!;
+        var resolvedDatabaseStartWait = databaseStartWaitSeconds ?? DefaultDatabaseStartWaitSeconds;
 
         return new EngineConfiguration
         {
@@ -230,6 +251,8 @@ public sealed class EngineConfiguration
             HasRecordingCleanupIntervalMinutes = hasRecordingCleanupIntervalMinutes,
             UnknownNumberBehavior = resolvedUnknown,
             HasUnknownNumberBehavior = hasUnknownNumberBehavior,
+            DatabaseStartWaitSeconds = resolvedDatabaseStartWait,
+            HasDatabaseStartWaitSeconds = hasDatabaseStartWaitSeconds,
             SettingsPath = path,
             UnusedSettingKeys = unusedSettingKeys,
         };

@@ -140,5 +140,23 @@ if ($cmpText2 -match '(?m)^  b = 2$') { Pass 'KeyCompare: missing entry printed 
 if ($cmpText2 -match '(?m)^  c$') { Pass 'KeyCompare: extra entry printed' } else { Fail "KeyCompare: extra entry absent ($cmpText2)" }
 if ($cmpText2 -notmatch '\(none\)') { Pass 'KeyCompare: (none) not printed when lists have entries' } else { Fail 'KeyCompare: unexpected (none)' }
 
+# --- Install / Upgrade start type and recovery ---
+Assert-Equal (Get-NewInstallStartType) 'delayed-auto' 'Install: new installs use delayed-auto start type'
+Assert-True (Test-NeedRecoveryReset -FailureConfig "SERVICE_NAME: NovaIvrEngine`n        RESET_PERIOD : 0 seconds`n") 'Recovery: reset not set -> set it'
+Assert-False (Test-NeedRecoveryReset -FailureConfig "SERVICE_NAME: NovaIvrEngine`n        RESET_PERIOD : 86400 seconds`n") 'Recovery: reset already 86400 -> leave it'
+Assert-True (Test-NeedRecoveryReset -FailureConfig '') 'Recovery: empty qfailure output -> set it'
+$recArgs = Get-RecoveryFailureArgs -ServiceName 'NovaIvrEngine'
+Assert-True ($recArgs -contains '86400') 'Recovery: args set reset 86400'
+Assert-True ($recArgs -contains 'failure') 'Recovery: args use sc failure'
+Assert-True (($recArgs -join ' ') -match 'restart/60000/restart/60000/restart/300000') 'Recovery: restart actions kept'
+
+$scriptsRoot = Join-Path $scriptDir '..'
+$installText = Get-Content -Path (Join-Path $scriptsRoot 'Install.ps1') -Raw
+$upgradeText = Get-Content -Path (Join-Path $scriptsRoot 'Upgrade.ps1') -Raw
+Assert-True ($installText -match 'WhatIf: service start type: \$newInstallStartType') 'Install WhatIf: start type line present'
+Assert-True ($installText -match 'sc\.exe config \$serviceName start= \$newInstallStartType') 'Install: new service configured delayed-auto'
+Assert-True ($installText -match 'Test-NeedRecoveryReset') 'Install: recovery reset checked before set'
+Assert-False ($upgradeText -match 'sc\.exe|Set-Service|New-Service|delayed-auto') 'Upgrade: never changes the service start type'
+
 Write-Host ''
 if ($failures -eq 0) { Write-Host 'ALL CHECKS PASSED' -ForegroundColor Green; exit 0 } else { Write-Host "$failures CHECK(S) FAILED" -ForegroundColor Red; exit 1 }

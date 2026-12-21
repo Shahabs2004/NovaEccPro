@@ -124,6 +124,7 @@ the workflow JSON file, not to these settings.
 | `workflowName` | empty | Required name of the workflow in Database mode. |
 | `workflowReloadSeconds` | `30` | Poll interval for a new published version in Database mode. `0` turns it off. |
 | `unknownNumberBehavior` | `Default` | What to do when a call arrives for a number that is not in the entry points while entry points exist. `Default` uses the configured `workflowName`. `Reject` answers with SIP 404. |
+| `databaseStartWaitSeconds` | `300` | Service mode only. How long the service waits and retries at start when SQL is not reachable yet. Valid 0..1800. `0` fails at once. Console mode ignores it. |
 
 ## Workflow source
 
@@ -379,8 +380,15 @@ powershell.exe -ExecutionPolicy Bypass -File scripts\Upgrade.ps1
 powershell.exe -ExecutionPolicy Bypass -File scripts\Uninstall.ps1
 ```
 
-The service reports Running only after the startup checks pass. A slow database check requests
-extra start time from the SCM. On stop, new INVITEs get `503 Service Unavailable`, existing calls
+The service reports Running only after the startup checks pass. In service mode a transient
+database connection error at start (server not found, network error, timeout, database starting up)
+is retried every 2 s, 4 s, 8 s, then every 15 s until the database answers or
+`databaseStartWaitSeconds` (default 300, range 0..1800) has passed. From the start of every
+service start the service asks the SCM for additional start time in 30 s slices, renewed every
+20 s until StartAsync returns, so a slow first check and the whole wait stay in Start-Pending.
+Other errors (login failed, missing schema,
+workflow not found, invalid connection string) fail at once. In console mode every error fails at
+once. On stop, new INVITEs get `503 Service Unavailable`, existing calls
 drain for up to `serviceStopWaitSeconds` (default 30, range 0..300), then remaining calls are ended
 with BYE. Pressing Ctrl+C in console mode uses the same routine.
 
