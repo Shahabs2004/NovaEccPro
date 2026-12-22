@@ -175,9 +175,7 @@ internal sealed class EngineCallRecorder
             return;
         }
 
-        var detail = ex is IvrStoreException storeError
-            ? storeError.Message
-            : $"{ex.GetType().Name}: {ex.Message}";
+        var detail = EngineDatabaseError.Describe(ex);
         _log.Error($"[{_call.SipCallId}] call data was not saved: {detail}");
     }
 

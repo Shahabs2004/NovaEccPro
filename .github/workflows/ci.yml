@@ -36,6 +36,13 @@ jobs:
         run: |
           sqllocaldb create NovaCdrTest -s
           if ($LASTEXITCODE -ne 0) { throw "LocalDB is not available on this runner." }
+          # Mixed mode so the NovaIvr.Data.Tests restricted-login tests can create SQL logins.
+          sqlcmd -S "(localdb)\NovaCdrTest" -E -Q "EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2;"
+          if ($LASTEXITCODE -ne 0) { throw "Could not switch the LocalDB instance to mixed mode." }
+          sqllocaldb stop NovaCdrTest
+          if ($LASTEXITCODE -ne 0) { throw "Could not stop the LocalDB instance." }
+          sqllocaldb start NovaCdrTest
+          if ($LASTEXITCODE -ne 0) { throw "Could not restart the LocalDB instance." }
           "NOVACDR_TEST_SQL=Server=(localdb)\NovaCdrTest;Integrated Security=true;TrustServerCertificate=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Test NOVA CDR

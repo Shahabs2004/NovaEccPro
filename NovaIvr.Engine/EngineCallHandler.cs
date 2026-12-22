@@ -161,7 +161,7 @@ public sealed class EngineCallHandler : ICallHandler, IRejectsCalledNumbers
             }
             catch (Exception ex)
             {
-                call.Log.Error($"[{call.CallId}] rejected call data was not saved: {ex.GetType().Name}: {ex.Message}");
+                call.Log.Error($"[{call.CallId}] rejected call data was not saved: {EngineDatabaseError.Describe(ex)}");
             }
         }
     }

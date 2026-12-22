@@ -102,11 +102,12 @@ public sealed class RecordingRetentionBackgroundService : BackgroundService
         }
         catch (Exception ex)
         {
-            if (!string.Equals(_lastError, ex.GetType().Name + ": " + ex.Message, StringComparison.Ordinal))
+            var detail = EngineDatabaseError.Describe(ex);
+            if (!string.Equals(_lastError, detail, StringComparison.Ordinal))
             {
-                if (_log != null) _log.Error($"Recordings cleanup failed: {ex.GetType().Name}: {ex.Message}");
-                else EngineEventLog.WriteError($"Recordings cleanup failed: {ex.GetType().Name}: {ex.Message}");
-                _lastError = ex.GetType().Name + ": " + ex.Message;
+                if (_log != null) _log.Error($"Recordings cleanup failed: {detail}");
+                else EngineEventLog.WriteError($"Recordings cleanup failed: {detail}");
+                _lastError = detail;
             }
         }
     }

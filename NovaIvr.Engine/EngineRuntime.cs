@@ -235,7 +235,7 @@ public sealed class EngineRuntime
             }
             catch (Exception ex)
             {
-                server.Log.Error($"workflow '{configuration.WorkflowName}' initial load failed: {ex.GetType().Name}: {ex.Message}");
+                server.Log.Error($"workflow '{configuration.WorkflowName}' initial load failed: {EngineDatabaseError.Describe(ex)}");
             }
         }
 
@@ -476,7 +476,7 @@ public sealed class EngineRuntime
             }
             catch (Exception ex)
             {
-                server.Log.Error($"workflow reload stopped with an error: {ex.GetType().Name}: {ex.Message}");
+                server.Log.Error($"workflow reload stopped with an error: {EngineDatabaseError.Describe(ex)}");
             }
         }
 
