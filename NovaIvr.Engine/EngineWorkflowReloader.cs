@@ -89,7 +89,7 @@ public sealed class EngineWorkflowReloader
             }
             catch (Exception ex)
             {
-                var message = $"{ex.GetType().Name}: {ex.Message}";
+                var message = EngineDatabaseError.Describe(ex);
                 if (!_unexpectedFailing || !string.Equals(_lastUnexpectedMessage, message, StringComparison.Ordinal))
                 {
                     _log?.Error($"workflow '{_name}' reload poll failed: {message}");
@@ -417,7 +417,7 @@ public sealed class EngineWorkflowReloader
         }
 
         _dbFailing = true;
-        _log?.Error($"workflow '{_name}' database failed: {ex.Message}");
+        _log?.Error($"workflow '{_name}' database failed: {EngineDatabaseError.Describe(ex)}");
     }
 
     private static bool IsDatabaseException(Exception ex) =>

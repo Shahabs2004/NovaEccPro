@@ -314,10 +314,12 @@ engine refuses to start and asks the DBA to run `sql\ivr-schema.sql`.
 
 Minimum rights are in `sql\ivr-engine-permissions.sql`. The runtime engine account gets:
 
-- SELECT on `Workflow`, `WorkflowVersion`, `Blacklist` and `__EFMigrationsHistory`.
+- SELECT on `Workflow`, `WorkflowVersion`, `Blacklist`, `EntryPoint` and `__EFMigrationsHistory`.
 - SELECT, INSERT and UPDATE on `Call`. SELECT is needed because `FinishCallAsync` reads the
   call row before it updates it.
-- INSERT on `CallVariable` and `CallEvent`.
+- SELECT and INSERT on `CallVariable` and `CallEvent`. INSERT is the only write; SELECT is
+  needed because EF Core inserts these identity-key rows with `OUTPUT INSERTED.Id`, and SQL
+  Server needs SELECT on the table for the OUTPUT clause.
 
 The import/admin account gets the workflow import rights plus SELECT, INSERT and DELETE on
 `Blacklist`.
@@ -330,8 +332,8 @@ Operation -> tables -> rights, derived from the code:
 | Startup load workflow (`GetPublishedByNameAsync`) | `Workflow`, `WorkflowVersion` | SELECT |
 | Engine: blacklist lookup (`IsBlacklistedAsync`) | `Blacklist` | SELECT |
 | Engine: call start (`StartCallAsync`) | `Call` | INSERT |
-| Engine: call finish (`FinishCallAsync`) | `Call`, `CallVariable`, `CallEvent` | SELECT + UPDATE (`Call`), INSERT (`CallVariable`, `CallEvent`) |
-| Engine: call save fallback (`SaveCallAsync`) | `Call`, `CallVariable`, `CallEvent` | SELECT + INSERT (`Call`), INSERT (`CallVariable`, `CallEvent`) |
+| Engine: call finish (`FinishCallAsync`) | `Call`, `CallVariable`, `CallEvent` | SELECT + UPDATE (`Call`), SELECT + INSERT (`CallVariable`, `CallEvent`) |
+| Engine: call save fallback (`SaveCallAsync`) | `Call`, `CallVariable`, `CallEvent` | SELECT + INSERT (`Call`), SELECT + INSERT (`CallVariable`, `CallEvent`) |
 | Import: list and find workflow (`ListWorkflowsAsync`, `WorkflowExistsByNameAsync`) | `Workflow` | SELECT |
 | Import: create workflow (`CreateWorkflowAsync`) | `Workflow` | SELECT, INSERT |
 | Import: save draft (`SaveDraftAsync`) | `Workflow`, `WorkflowDraft` | SELECT, INSERT, UPDATE |
@@ -357,6 +359,10 @@ Notes, derived from the code:
   `__EFMigrationsHistory`.
 - The engine account needs SELECT on `Call` in addition to INSERT and UPDATE, because
   `FinishCallAsync` reads the row first and `SaveCallAsync` checks that the call does not exist.
+- The engine account needs SELECT on `CallVariable` and `CallEvent` in addition to INSERT,
+  because EF Core inserts these identity-key rows with `OUTPUT INSERTED.Id`. SQL Server
+  requires SELECT on the table for the OUTPUT clause. Without it, every call save fails with
+  SQL error 229: The SELECT permission was denied.
 - The engine account has no DELETE right on `Call`; the call rows are kept.
 - The old schema message at startup is: `The database schema is missing or older than this
   engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\ivr-schema.sql

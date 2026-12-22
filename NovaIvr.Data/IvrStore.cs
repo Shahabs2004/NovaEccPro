@@ -933,10 +933,56 @@ public sealed class IvrStore : IWorkflowStore, ICallStore
             await using var db = new IvrDbContext(_options);
             return await work(db).ConfigureAwait(false);
         }
-        catch (SqlException ex)
+        catch (Exception ex)
         {
+            var sqlError = FindSqlException(ex);
+            if (sqlError == null)
+            {
+                throw;
+            }
+
             throw CreateSqlErrorException(
-                _server, _database, ex.Number, ex.Message, ex, _password, _connectionString);
+                _server, _database, sqlError.Number, sqlError.Message, ex, _password, _connectionString);
         }
+    }
+
+    /// <summary>
+    /// Finds a SQL Server error inside EF Core wrappers such as DbUpdateException, and inside
+    /// aggregate or other wrapper exceptions.
+    /// </summary>
+    private static SqlException? FindSqlException(Exception root)
+    {
+        var queue = new Queue<Exception>();
+        var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        queue.Enqueue(root);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!seen.Add(current))
+            {
+                continue;
+            }
+
+            if (current is SqlException sqlError)
+            {
+                return sqlError;
+            }
+
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                {
+                    queue.Enqueue(inner);
+                }
+            }
+
+            if (current.InnerException != null)
+            {
+                queue.Enqueue(current.InnerException);
+            }
+        }
+
+        return null;
     }
 }
