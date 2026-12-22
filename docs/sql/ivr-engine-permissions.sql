@@ -12,10 +12,14 @@ GRANT SELECT ON dbo.EntryPoint TO [DOMAIN\EngineServiceAccount];
 GRANT SELECT ON dbo.__EFMigrationsHistory TO [DOMAIN\EngineServiceAccount];
 
 -- The engine reads the Call row before it updates it (FinishCallAsync), so it needs SELECT,
--- INSERT and UPDATE on Call. CallVariable and CallEvent are only inserted.
+-- INSERT and UPDATE on Call.
+-- CallVariable and CallEvent are inserted only, but EF Core inserts them with
+-- OUTPUT INSERTED.Id (they have identity keys). SQL Server requires SELECT on a table for the
+-- OUTPUT clause, so the engine needs SELECT and INSERT on both tables. Without SELECT, every
+-- call save fails with SQL error 229: The SELECT permission was denied.
 GRANT SELECT, INSERT, UPDATE ON dbo.Call TO [DOMAIN\EngineServiceAccount];
-GRANT INSERT ON dbo.CallVariable TO [DOMAIN\EngineServiceAccount];
-GRANT INSERT ON dbo.CallEvent TO [DOMAIN\EngineServiceAccount];
+GRANT SELECT, INSERT ON dbo.CallVariable TO [DOMAIN\EngineServiceAccount];
+GRANT SELECT, INSERT ON dbo.CallEvent TO [DOMAIN\EngineServiceAccount];
 
 -- Import/admin account: rights derived from the store code (import: list/create workflow,
 -- save draft, publish; blacklist: list, add, remove). No schema changes.
@@ -36,7 +40,9 @@ GRANT SELECT ON dbo.__EFMigrationsHistory TO [DOMAIN\IvrAdmin];
 -- WorkflowDraft and is overwritten by the next save. No DELETE right is needed on WorkflowDraft.
 --
 -- Note: the engine reads the Call row first (FinishCallAsync), so the runtime account needs SELECT
--- on Call in addition to INSERT and UPDATE. CallVariable and CallEvent rows are inserted only.
+-- on Call in addition to INSERT and UPDATE. CallVariable and CallEvent rows are inserted only
+-- (no UPDATE or DELETE), but the identity key INSERT uses OUTPUT INSERTED.Id, and the OUTPUT
+-- clause needs SELECT on the table. That is why the runtime account also has SELECT on both.
 --
 -- Note: the admin account has SELECT, INSERT and DELETE on Blacklist for the blacklist commands.
 -- It has no rights on Call, CallVariable or CallEvent; those belong to the runtime engine account.
