@@ -30,8 +30,12 @@ Rankings and usage reports come later.
 4. On the server itself, open `http://localhost:8090`. The first-run page asks for:
        - the admin password (at least 8 characters; the built-in default is "P@ssw0rd" until one is chosen during setup), and
    - the SQL Server connection string, for example
-     `Server=SQLHOST;Database=NovaCdr;Integrated Security=true;TrustServerCertificate=true`.
-     The database is created if the account may create databases; otherwise create it first.
+     `Server=SQLHOST;Database=NovaCdr;Integrated Security=True;Encrypt=True`.
+     The SQL Server certificate must be trusted on this machine; do not use
+     `TrustServerCertificate=True` in production. The database is created if the account may
+     create databases; otherwise create it first. For a dedicated runtime Windows login, prepare
+     the database once with an admin login, then apply `docs/sql/cdr-permissions.sql`. See
+     [SQL accounts for NOVA ECC Pro and NOVA CDR](../NovaIvr.Engine/README.md#sql-accounts-for-nova-ecc-pro-and-nova-cdr).
 
    Setup is refused from any other computer and when a reverse proxy sits in front of it. Later, the
    connection string can be replaced from the **Import status** tab after signing in.

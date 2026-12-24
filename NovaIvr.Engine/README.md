@@ -368,6 +368,75 @@ Notes, derived from the code:
   engine, or the account cannot read __EFMigrationsHistory; ask the DBA to run sql\ivr-schema.sql
   and check the permissions script.` Run `sql\ivr-schema.sql` before starting engine 0.9.0.
 
+## SQL accounts for NOVA ECC Pro and NOVA CDR
+
+The same least-privilege approach applies to NOVA ECC Pro (`PhoneBook`) and NOVA CDR (`NovaCdr`).
+An administrator creates each database and its tables once. At runtime the app only needs the
+table rights in `docs/sql/ecc-permissions.sql` and `docs/sql/cdr-permissions.sql`.
+
+### Prepare each database once (admin)
+
+1. Create the database and tables with an admin login:
+   - ECC: start the app once with an admin login, or use **Create / verify database** on the
+     dashboard.
+   - CDR: start the app once with an admin connection so it creates the schema, or use an
+     existing schema.
+2. Make sure the Windows login exists on the SQL Server. The scripts do not create logins or
+   store passwords. Each script has a commented `CREATE LOGIN ... FROM WINDOWS` example.
+3. Connect as admin to the target database and run the matching script:
+   - `docs/sql/ecc-permissions.sql` for `PhoneBook`.
+   - `docs/sql/cdr-permissions.sql` for `NovaCdr`.
+
+Each script is safe to run again. It creates the database user when missing and grants only
+the rights the app needs. Run the checks queries at the end; the role result must be empty.
+
+### Switch ECC to the Windows login
+
+Run the `NovaEccPro` service, or the console app, under that Windows account. The Service tab
+installs the service as `LocalSystem` and does not choose an account. Change the service logon
+account with Windows Services or `sc.exe config`, then restart the service.
+
+In the dashboard open **SQL & Settings** and use the **SQL Server** card:
+
+- turn on **Windows authentication**;
+- turn on **Encrypt connection**;
+- turn off **Trust server certificate**;
+- leave the SQL login and password fields unused;
+- click **Save settings**, then **Test connection**.
+
+In `%ProgramData%\NovaEccPro\settings.json` the same values are `Sql.IntegratedSecurity=true`,
+`Sql.Encrypt=true` and `Sql.TrustServerCertificate=false`.
+
+Production settings require the SQL Server certificate to be trusted on this machine. With
+**Trust server certificate** off, the connection fails if the certificate is not trusted.
+
+### Switch CDR to the Windows login
+
+Run the `NovaCdr` service, or the console app, under that Windows account. Change the service
+logon account with Windows Services or `sc.exe config`, then restart the service.
+
+In **First-time setup**, or on **Import status** in the **Database connection** card, enter a
+connection string with integrated security, for example:
+
+```
+Server=SQLHOST;Database=NovaCdr;Integrated Security=True;Encrypt=True
+```
+
+Save it with **Save connection**, or finish setup. The certificate must be trusted on this
+machine. Do not set `TrustServerCertificate=True` in production.
+
+### Roll back
+
+1. Stop the service and switch its SQL login back:
+   - ECC: in **SQL & Settings**, turn off **Windows authentication** and enter the previous
+     login, or restore the saved `settings.json`.
+   - CDR: in **Import status > Database connection**, save the previous connection string,
+     or restore the saved `settings.json`.
+2. Start the service and check that it connects.
+3. As admin, run the commented **ROLLBACK** block at the end of the permissions script to
+   `REVOKE` the table rights and `DROP USER`. Drop the SQL login only when no other database
+   uses it. No schema change is needed for rollback.
+
 ## Logs
 
 The console and `logs\nova-ivr-engine-YYYYMMDD.log` next to the program. One file per day,
