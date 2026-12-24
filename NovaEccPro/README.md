@@ -111,6 +111,10 @@ dbo.PhoneBook
 The SQL login therefore needs `dbcreator` (or `CREATE DATABASE`) once. If the app is not allowed to
 create databases, create it in advance and the app only adds the table.
 
+For a dedicated runtime Windows login, prepare the database and tables once with an admin login,
+then apply `docs/sql/ecc-permissions.sql`. See
+[SQL accounts for NOVA ECC Pro and NOVA CDR](../NovaIvr.Engine/README.md#sql-accounts-for-nova-ecc-pro-and-nova-cdr).
+
 ## Routing decisions (full CURRI support)
 
 The app implements every route-response option Unified CM supports:

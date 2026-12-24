@@ -26,9 +26,6 @@ jobs:
       - name: Build
         run: dotnet build NovaEccPro/NovaEccPro.csproj -c Release
 
-      - name: Test
-        run: dotnet test NovaEccPro.Tests -c Release
-
       - name: Build NOVA CDR
         run: dotnet build NovaCdr/NovaCdr.csproj -c Release
 
@@ -44,6 +41,15 @@ jobs:
           sqllocaldb start NovaCdrTest
           if ($LASTEXITCODE -ne 0) { throw "Could not restart the LocalDB instance." }
           "NOVACDR_TEST_SQL=Server=(localdb)\NovaCdrTest;Integrated Security=true;TrustServerCertificate=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Test NOVA ECC
+        run: |
+          # The SQL tests skip themselves when the database is missing, so a skip counts as a failure here.
+          $testOutput = dotnet test NovaEccPro.Tests -c Release 2>&1
+          $testExit = $LASTEXITCODE
+          $testOutput | ForEach-Object { Write-Host "$_" }
+          if ($testExit -ne 0) { exit $testExit }
+          if ($testOutput -match "Skipped:\s*[1-9]") { throw "Some NovaEccPro.Tests were skipped." }
 
       - name: Test NOVA CDR
         run: |
