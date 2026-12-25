@@ -92,8 +92,8 @@ public class CucmDirectoryCacheTests
         cache.LoadFromAxl(new[] { Row("400", "Shahab", "Sadeghi") }, settings);
 
         var axl = new Mock<CucmAxlClient>(Mock.Of<ILogger<CucmAxlClient>>());
-        axl.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<CucmAxlClient.AxlRow>?)null);
+        axl.Setup(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AxlQueryResult(null, null, null, "0 rows"));
 
         var database = new Mock<Database>(TestSettingsStoreFactory.Create(), Mock.Of<ILogger<Database>>());
         var resolver = new CucmCalledNameResolver(
@@ -124,6 +124,25 @@ public class CucmDirectoryCacheTests
 
         Assert.False(cache.TryGet("500", out _, out _));
         Assert.Null(cache.GetRawName("500"));
+    }
+
+    [Fact]
+    public void LoadFromAxl_SetsHasSnapshot_ClearResetsIt()
+    {
+        var cache = new CucmDirectoryCache(Mock.Of<ILogger<CucmDirectoryCache>>());
+        var settings = Settings();
+
+        Assert.False(cache.HasSnapshot);
+
+        cache.LoadFromAxl(new[] { Row("400", "Sara", "Ahmadi") }, settings);
+        Assert.True(cache.HasSnapshot);
+
+        // Only a successful snapshot replaces the state; an empty refresh keeps it.
+        cache.LoadFromAxl(new List<CucmAxlClient.AxlRow>(), settings);
+        Assert.True(cache.HasSnapshot);
+
+        cache.Clear();
+        Assert.False(cache.HasSnapshot);
     }
 
     [Fact]

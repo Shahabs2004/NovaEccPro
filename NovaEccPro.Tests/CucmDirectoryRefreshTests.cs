@@ -35,8 +35,8 @@ public class CucmDirectoryRefreshTests
     private static (CucmCalledNameResolver Resolver, Mock<CucmAxlClient> Axl, CucmDirectoryCache Cache) Create()
     {
         var axl = new Mock<CucmAxlClient>(Mock.Of<ILogger<CucmAxlClient>>());
-        axl.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<CucmAxlClient.AxlRow>?)null);
+        axl.Setup(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AxlQueryResult(null, null, null, "0 rows"));
 
         var database = new Mock<Database>(TestSettingsStoreFactory.Create(), Mock.Of<ILogger<Database>>());
         database.Setup(d => d.LookupAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -66,6 +66,7 @@ public class CucmDirectoryRefreshTests
         }
 
         axl.Verify(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+        axl.Verify(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -119,8 +120,8 @@ public class CucmDirectoryRefreshTests
         var settings = Settings();
 
         cache.LoadFromAxl(new[] { Row("400", "Old", "Shahab", "Sadeghi") }, settings);
-        axl.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<CucmAxlClient.AxlRow>?)null);
+        axl.Setup(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AxlQueryResult(null, null, null, "0 rows"));
 
         var result = await resolver.RefreshDirectoryAsync(settings, CancellationToken.None);
 
@@ -134,8 +135,8 @@ public class CucmDirectoryRefreshTests
         var (resolver, axl, cache) = Create();
         var settings = Settings();
 
-        axl.Setup(a => a.QueryAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { Row("700", "New", "Sara", "Ahmadi") });
+        axl.Setup(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AxlQueryResult(new[] { Row("700", "New", "Sara", "Ahmadi") }, 200, null, null));
 
         var result = await resolver.RefreshDirectoryAsync(settings, CancellationToken.None);
 

@@ -36,8 +36,20 @@ public class CucmAxlClient
         CucmSettings settings,
         CancellationToken cancellationToken)
     {
+        var outcome = await QueryDetailedAsync(settings, cancellationToken);
+        return outcome.Rows;
+    }
+
+    /// <summary>
+    /// Runs the AXL SQL query and returns the rows with the failure details: HTTP status,
+    /// error type and redacted error text. Secrets never appear in the returned text.
+    /// </summary>
+    public virtual async Task<AxlQueryResult> QueryDetailedAsync(
+        CucmSettings settings,
+        CancellationToken cancellationToken)
+    {
         var attempt = await ExecuteAsync(settings, cancellationToken);
-        return attempt.Rows;
+        return new AxlQueryResult(attempt.Rows, attempt.HttpStatus, attempt.ErrorType, attempt.ErrorText);
     }
 
     /// <summary>
@@ -52,10 +64,13 @@ public class CucmAxlClient
 
     private async Task<AxlAttempt> ExecuteAsync(CucmSettings settings, CancellationToken cancellationToken)
     {
-        if (!settings.AxlEnabled) return AxlAttempt.Failed("AXL is disabled.");
-        if (string.IsNullOrWhiteSpace(settings.AxlHost)) return AxlAttempt.Failed("AXL host is not configured.");
+        if (!settings.AxlEnabled)
+            return AxlAttempt.Failed("Configuration", "AXL is disabled.");
+        if (string.IsNullOrWhiteSpace(settings.AxlHost))
+            return AxlAttempt.Failed("Configuration", "AXL host is not configured.");
 
-        var url = BuildAxlUrl(settings);
+        var requestUrl = BuildAxlUrl(settings);
+        var url = LogRedaction.Redact(requestUrl, settings);
         var soapAction = BuildSoapAction(settings);
 
         string requestBody;
@@ -65,8 +80,9 @@ public class CucmAxlClient
         }
         catch (ArgumentException ex)
         {
-            _logger.LogWarning("AXL query rejected: {Message}", ex.Message);
-            return AxlAttempt.Failed(ex.Message);
+            var message = LogRedaction.Redact(ex.Message, settings);
+            _logger.LogWarning("AXL query rejected: {Message}", message);
+            return AxlAttempt.Failed(nameof(ArgumentException), message, message);
         }
 
         try
@@ -87,32 +103,43 @@ public class CucmAxlClient
             }
 
             var content = new StringContent(requestBody, Encoding.UTF8, "text/xml");
-            var response = await client.PostAsync(url, content, cancellationToken);
+            var response = await client.PostAsync(requestUrl, content, cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             var status = $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd();
 
             if (!response.IsSuccessStatusCode)
             {
                 var fault = ParseFaultString(body);
-                _logger.LogWarning("AXL query to {Url} returned {Status}: {Body}", url, status, Truncate(body, 2000));
-                return AxlAttempt.Failed(fault is null
+                var safeFault = fault is null ? null : LogRedaction.Redact(fault, settings);
+                _logger.LogWarning("AXL query to {Url} returned {Status}: {Body}",
+                    url, status, LogRedaction.Redact(Truncate(body, 2000), settings));
+
+                var reasonPhrase = response.ReasonPhrase?.Trim() ?? string.Empty;
+                var errorText = safeFault is null
+                    ? (reasonPhrase.Length > 0 ? reasonPhrase : status)
+                    : (reasonPhrase.Length > 0 ? $"{reasonPhrase}: {safeFault}" : safeFault);
+                var message = safeFault is null
                     ? $"AXL query failed: {status} from {url}."
-                    : $"AXL query failed: {status} - {fault}");
+                    : $"AXL query failed: {status} - {safeFault}";
+                return AxlAttempt.Failed(errorType: null, errorText, message, (int)response.StatusCode);
             }
 
             var rows = ParseAxlResponse(body);
             _logger.LogInformation("AXL query to {Url} returned {Status} with {Rows} rows", url, status, rows.Count);
-            return new AxlAttempt(rows, $"{status} - {rows.Count} row(s) returned.");
+            return new AxlAttempt(rows, $"{status} - {rows.Count} row(s) returned.", (int)response.StatusCode, null, null);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "AXL query to {Url} timed out", url);
-            return AxlAttempt.Failed($"AXL query to {url} timed out after {settings.AxlTimeoutSeconds}s.");
+            _logger.LogWarning("AXL query to {Url} timed out: {Error}", url, LogRedaction.Redact(ex.Message, settings));
+            var message = $"AXL query to {url} timed out after {settings.AxlTimeoutSeconds}s.";
+            return AxlAttempt.Failed(nameof(TaskCanceledException), message, message);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "AXL query to {Url} failed", url);
-            return AxlAttempt.Failed($"AXL query to {url} failed: {ex.Message}");
+            var safeError = LogRedaction.Redact(ex.Message, settings);
+            _logger.LogWarning("AXL query to {Url} failed: {ErrorType}: {Error}", url, ex.GetType().Name, safeError);
+            var message = $"AXL query to {url} failed: {safeError}";
+            return AxlAttempt.Failed(ex.GetType().Name, message, message);
         }
     }
 
@@ -254,9 +281,15 @@ public class CucmAxlClient
         value?.Length <= maxLength ? value : value[..maxLength] + "…";
 
     /// <summary>Outcome of one AXL call, including the message the Test button shows.</summary>
-    private sealed record AxlAttempt(IReadOnlyList<AxlRow>? Rows, string Message)
+    private sealed record AxlAttempt(
+        IReadOnlyList<AxlRow>? Rows,
+        string Message,
+        int? HttpStatus = null,
+        string? ErrorType = null,
+        string? ErrorText = null)
     {
-        public static AxlAttempt Failed(string message) => new(null, message);
+        public static AxlAttempt Failed(string? errorType, string errorText, string? message = null, int? httpStatus = null) =>
+            new(null, message ?? errorText, httpStatus, errorType, errorText);
     }
 
     /// <summary>A single AXL row as an array of column values (in the query's column order).</summary>
@@ -277,3 +310,9 @@ public class CucmAxlClient
 
 /// <summary>Result of the AXL Test button: whether the call succeeded and what to show.</summary>
 public sealed record AxlTestResult(bool Ok, string Message);
+
+/// <summary>Outcome of one AXL query: the rows, or the HTTP status and error details.</summary>
+public sealed record AxlQueryResult(IReadOnlyList<CucmAxlClient.AxlRow>? Rows, int? HttpStatus, string? ErrorType, string? ErrorText)
+{
+    public bool Ok => Rows is not null;
+}

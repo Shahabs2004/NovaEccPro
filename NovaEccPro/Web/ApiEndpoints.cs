@@ -460,6 +460,9 @@ public static class ApiEndpoints
             var resolver = app.Services.GetRequiredService<CucmCalledNameResolver>();
             var result = await resolver.RefreshDirectoryAsync(settings, cancellationToken);
 
+            // A manual Refresh starts a new retry streak and wakes the background loop.
+            app.Services.GetRequiredService<CucmRefreshSignal>().Request();
+
             return Results.Ok(new { ok = result.Ok, rows = result.Rows, message = result.Message });
         });
 
