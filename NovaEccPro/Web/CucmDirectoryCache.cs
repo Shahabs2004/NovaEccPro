@@ -16,6 +16,7 @@ public sealed class CucmDirectoryCache
     private readonly Func<DateTimeOffset> _clock;
     private readonly object _gate = new();
     private readonly Dictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
+    private bool _hasSnapshot;
 
     public CucmDirectoryCache(ILogger<CucmDirectoryCache> logger)
         : this(logger, () => DateTimeOffset.UtcNow)
@@ -92,7 +93,17 @@ public sealed class CucmDirectoryCache
 
     public void Clear()
     {
-        lock (_gate) _entries.Clear();
+        lock (_gate)
+        {
+            _entries.Clear();
+            _hasSnapshot = false;
+        }
+    }
+
+    /// <summary>True when a successful AXL refresh has loaded a snapshot since start or the last clear.</summary>
+    public bool HasSnapshot
+    {
+        get { lock (_gate) return _hasSnapshot; }
     }
 
     /// <summary>
@@ -120,6 +131,7 @@ public sealed class CucmDirectoryCache
         {
             _entries.Clear();
             foreach (var entry in snapshot) _entries[entry.Key] = entry.Value;
+            _hasSnapshot = true;
         }
     }
 

@@ -53,7 +53,7 @@ public sealed class CucmCalledNameResolver
         catch (Exception ex)
         {
             sw.Stop();
-            _logger.LogWarning(ex, "Called-name resolution failed");
+            _logger.LogWarning("Called-name resolution failed: {Error}", LogRedaction.Redact(ex.Message, settings));
             return new CucmResolutionResult(
                 normalizedNumber: NormalizeForDisplay(calledNumber ?? transformedCalledNumber ?? string.Empty),
                 source: "Error",
@@ -207,13 +207,31 @@ public sealed class CucmCalledNameResolver
     public async Task<CucmRefreshResult> RefreshDirectoryAsync(CucmSettings settings, CancellationToken cancellationToken)
     {
         if (!settings.AxlEnabled || string.IsNullOrWhiteSpace(settings.AxlHost))
-            return new CucmRefreshResult(false, 0, "AXL is not enabled or the host is not configured.");
+        {
+            const string configError = "AXL is not enabled or the host is not configured.";
+            return new CucmRefreshResult(false, 0, configError, ErrorType: "Configuration", ErrorText: configError);
+        }
 
-        var rows = await _axl.QueryAsync(settings, cancellationToken);
-        if (rows is null || rows.Count == 0)
-            return new CucmRefreshResult(false, 0, "AXL refresh returned no rows; the previous directory snapshot is kept.");
+        var outcome = await _axl.QueryDetailedAsync(settings, cancellationToken);
+        if (!outcome.Ok || outcome.Rows is null)
+        {
+            var safeErrorText = outcome.ErrorText is null ? null : LogRedaction.Redact(outcome.ErrorText, settings);
+            var reason = AxlRetryPolicy.BuildReason(outcome.HttpStatus, outcome.ErrorType, safeErrorText);
+            return new CucmRefreshResult(false, 0, $"AXL refresh failed: {reason}", outcome.HttpStatus, outcome.ErrorType, safeErrorText);
+        }
+
+        var rows = outcome.Rows;
+        if (rows.Count == 0)
+            return new CucmRefreshResult(false, 0,
+                "AXL refresh returned no rows; the previous directory snapshot is kept.",
+                outcome.HttpStatus, "Empty", "0 rows");
 
         _cache.LoadFromAxl(rows, settings);
+        if (!_cache.HasSnapshot)
+            return new CucmRefreshResult(false, rows.Count,
+                "AXL refresh loaded no usable names; the previous directory snapshot is kept.",
+                outcome.HttpStatus, "Empty", "0 rows");
+
         return new CucmRefreshResult(true, rows.Count, $"Loaded {rows.Count} rows into the directory snapshot.");
     }
 
@@ -344,7 +362,17 @@ public sealed class CucmCalledNameResolver
 }
 
 /// <summary>Outcome of a directory refresh: whether the snapshot was replaced and what to show.</summary>
-public sealed record CucmRefreshResult(bool Ok, int Rows, string Message);
+public sealed record CucmRefreshResult(
+    bool Ok,
+    int Rows,
+    string Message,
+    int? HttpStatus = null,
+    string? ErrorType = null,
+    string? ErrorText = null)
+{
+    /// <summary>True for HTTP 401/403 or an AXL fault that says authentication failed.</summary>
+    public bool IsAuthFailure => AxlRetryPolicy.IsAuthFailure(HttpStatus, ErrorText);
+}
 
 /// <summary>The result of a called-name resolution.</summary>
 public sealed record CucmResolutionResult(

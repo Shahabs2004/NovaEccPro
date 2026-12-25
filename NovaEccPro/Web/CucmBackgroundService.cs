@@ -24,7 +24,8 @@ public sealed class CucmRefreshSignal
         }
     }
 
-    public Task WaitAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+    /// <summary>Waits for a request or for the timeout; returns true when a request woke the wait.</summary>
+    public Task<bool> WaitAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
         _signal.WaitAsync(timeout, cancellationToken);
 }
 
@@ -36,11 +37,25 @@ public sealed class CucmBackgroundService : BackgroundService
 {
     private readonly IServiceProvider _services;
     private readonly ILogger<CucmBackgroundService> _logger;
+    private readonly Func<TimeSpan, CancellationToken, Task<bool>> _wait;
+    private readonly Func<DateTimeOffset> _clock;
 
     public CucmBackgroundService(IServiceProvider services, ILogger<CucmBackgroundService> logger)
+        : this(services, logger, null, null)
+    {
+    }
+
+    /// <summary>Test seam: replaces the wait and the clock so backoff can be checked without waiting.</summary>
+    internal CucmBackgroundService(
+        IServiceProvider services,
+        ILogger<CucmBackgroundService> logger,
+        Func<TimeSpan, CancellationToken, Task<bool>>? wait,
+        Func<DateTimeOffset>? clock)
     {
         _services = services;
         _logger = logger;
+        _wait = wait ?? ((delay, token) => GetRequiredService<CucmRefreshSignal>().WaitAsync(delay, token));
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -48,46 +63,132 @@ public sealed class CucmBackgroundService : BackgroundService
         // Start the called-name resolution queue processor.
         _ = Task.Run(() => ProcessResolutionQueueAsync(stoppingToken), stoppingToken);
 
-        // Periodic AXL refresh.
+        // Periodic AXL refresh with startup retry.
+        await RunAxlLoopAsync(stoppingToken);
+    }
+
+    /// <summary>
+    /// Refreshes the AXL directory snapshot on a loop. Until the first snapshot loads, a failed or
+    /// empty refresh retries after 10 s, 30 s, then 60 s, capped at 10 fast attempts per failure streak
+    /// and at the normal interval. Authentication failures are never fast-retried. A settings save or
+    /// a manual Refresh signals the loop, which starts a new streak and refreshes right away.
+    /// </summary>
+    internal async Task RunAxlLoopAsync(CancellationToken stoppingToken)
+    {
+        var limiter = new WarningLimiter(_clock);
+        var attempts = 0;
+        var fastAttempts = 0;
+        var firstSuccessLogged = false;
+
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
+            var settings = GetCucmSettings();
+            var delay = AxlRetryPolicy.NormalDelay(settings);
+            var enabled = settings.AxlEnabled && !string.IsNullOrWhiteSpace(settings.AxlHost);
+
+            if (enabled)
             {
-                await RefreshAxlAsync(stoppingToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "AXL background refresh failed");
+                var cache = GetRequiredService<CucmDirectoryCache>();
+                var result = await TryRefreshAsync(settings, stoppingToken);
+                if (result is null) break;
+
+                var success = result.Ok && cache.HasSnapshot;
+                if (success)
+                {
+                    attempts++;
+                    if (!firstSuccessLogged)
+                    {
+                        firstSuccessLogged = true;
+                        _logger.LogInformation(
+                            "AXL refresh loaded {Rows} rows after {Attempts} attempt(s).",
+                            result.Rows, attempts);
+                    }
+                    else
+                    {
+                        _logger.LogInformation(
+                            "AXL refresh loaded {RowCount} rows into the directory snapshot",
+                            result.Rows);
+                    }
+
+                    attempts = 0;
+                    fastAttempts = 0;
+                    limiter.Reset();
+                }
+                else
+                {
+                    attempts++;
+                    var reason = LogRedaction.Redact(
+                        AxlRetryPolicy.BuildReason(result.HttpStatus, result.ErrorType, result.ErrorText),
+                        settings);
+                    var retryDelay = AxlRetryPolicy.NormalDelay(settings);
+
+                    if (!result.IsAuthFailure && !cache.HasSnapshot && fastAttempts < AxlRetryPolicy.MaxFastAttempts)
+                    {
+                        var step = AxlRetryPolicy.FastDelay(fastAttempts);
+                        retryDelay = step < retryDelay ? step : retryDelay;
+                        fastAttempts++;
+                    }
+
+                    if (limiter.ShouldLog())
+                    {
+                        if (!cache.HasSnapshot)
+                        {
+                            _logger.LogWarning(
+                                "AXL directory refresh failed before the first snapshot (attempt {Attempt}): {Reason}. Next retry in {DelaySeconds} s.",
+                                attempts, reason, (int)retryDelay.TotalSeconds);
+                        }
+                        else
+                        {
+                            _logger.LogWarning(
+                                "AXL directory refresh failed: {Reason}. The previous snapshot is kept.",
+                                reason);
+                        }
+                    }
+
+                    delay = retryDelay;
+                }
             }
 
-            // Wait for the refresh interval, or wake up early when settings are saved or the
+            // Wait for the next refresh, or wake up early when settings are saved or the
             // snapshot was refreshed manually.
+            bool signalled;
             try
             {
-                var settings = GetCucmSettings();
-                var delay = TimeSpan.FromSeconds(Math.Max(10, settings.AxlRefreshSeconds));
-                await GetRequiredService<CucmRefreshSignal>().WaitAsync(delay, stoppingToken);
+                signalled = await _wait(delay, stoppingToken);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
+
+            if (signalled)
+            {
+                // Settings save or manual Refresh: start a new failure streak.
+                attempts = 0;
+                fastAttempts = 0;
+                limiter.Reset();
+            }
         }
     }
 
-    private async Task RefreshAxlAsync(CancellationToken cancellationToken)
+    /// <summary>Runs one refresh; returns null when the service is stopping.</summary>
+    private async Task<CucmRefreshResult?> TryRefreshAsync(CucmSettings settings, CancellationToken cancellationToken)
     {
-        var settings = GetCucmSettings();
-        if (!settings.AxlEnabled || string.IsNullOrWhiteSpace(settings.AxlHost))
-            return;
-
-        var resolver = GetRequiredService<CucmCalledNameResolver>();
-        var result = await resolver.RefreshDirectoryAsync(settings, cancellationToken);
-
-        if (result.Ok)
-            _logger.LogInformation("AXL refresh loaded {RowCount} rows into the directory snapshot", result.Rows);
-        else
-            _logger.LogDebug("AXL refresh skipped or failed: {Message}", result.Message);
+        try
+        {
+            var resolver = GetRequiredService<CucmCalledNameResolver>();
+            return await resolver.RefreshDirectoryAsync(settings, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return new CucmRefreshResult(
+                false, 0, $"AXL refresh failed: {ex.GetType().Name}: {ex.Message}",
+                HttpStatus: null, ErrorType: ex.GetType().Name, ErrorText: ex.Message);
+        }
     }
 
     private async Task ProcessResolutionQueueAsync(CancellationToken cancellationToken)
