@@ -139,7 +139,8 @@ public sealed class SettingsDto
                 ApiKey = Security.ApiKey?.Trim() ?? string.Empty,
                 DashboardToken = Security.DashboardToken?.Trim() ?? string.Empty,
                 AllowedIpPatterns = Security.AllowedIpPatterns?.Trim() ?? string.Empty,
-                DashboardPasswordHash = dashboardPasswordHash ?? string.Empty
+                DashboardPasswordHash = dashboardPasswordHash ?? string.Empty,
+                PortalKeyHash = current.Security.PortalKeyHash ?? string.Empty
             },
             Routing = new RoutingSettings
             {

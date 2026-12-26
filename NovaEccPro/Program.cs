@@ -116,6 +116,7 @@ internal static class Program
         builder.Services.AddSingleton<CalledNameResolutionQueue>();
         builder.Services.AddHostedService<CucmBackgroundService>();
         builder.Services.AddMemoryCache();
+        builder.Services.AddSingleton<PortalKeyGate>();
 
         var app = builder.Build();
 
@@ -183,9 +184,9 @@ internal static class Program
     /// Gates the dashboard and every /api route behind the sign-in cookie. The CUCM endpoint
     /// path from settings and the sign-in page itself stay public.
     /// </summary>
-    private static async Task RequireDashboardLoginAsync(HttpContext context, Func<Task> next)
+    internal static async Task RequireDashboardLoginAsync(HttpContext context, Func<Task> next)
     {
-        if (IsPublicRequest(context) || DashboardAuth.HasSession(context.Request))
+        if (IsPortalAuthenticated(context) || IsPublicRequest(context) || DashboardAuth.HasSession(context.Request))
         {
             await next();
             return;
@@ -198,10 +199,10 @@ internal static class Program
             return;
         }
 
-        context.Response.Redirect("/login.html");
+        context.Response.Redirect("login.html");
     }
 
-    private static bool IsPublicRequest(HttpContext context)
+    internal static bool IsPublicRequest(HttpContext context)
     {
         var path = context.Request.Path;
 
@@ -224,8 +225,24 @@ internal static class Program
         return string.Equals(requestPath, eccPath, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task RequireDashboardTokenAsync(HttpContext context, Func<Task> next)
+    internal static bool IsPortalAuthenticated(HttpContext context)
     {
+        var gate = context.RequestServices.GetRequiredService<PortalKeyGate>();
+        var store = context.RequestServices.GetRequiredService<SettingsStore>();
+        var provided = context.Request.Headers.TryGetValue("X-Nova-Portal-Key", out var v)
+            ? v.ToString()
+            : null;
+        return gate.IsPortalAuthenticated(provided, store.Current.Security.PortalKeyHash, context.Connection.RemoteIpAddress);
+    }
+
+    internal static async Task RequireDashboardTokenAsync(HttpContext context, Func<Task> next)
+    {
+        if (IsPortalAuthenticated(context))
+        {
+            await next();
+            return;
+        }
+
         var store = context.RequestServices.GetRequiredService<SettingsStore>();
         var token = store.Current.Security.DashboardToken;
 

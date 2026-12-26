@@ -1,6 +1,8 @@
 (() => {
     'use strict';
 
+    const API_BASE = location.pathname.replace(/[^/]*$/, '');
+
     const state = {
         token: localStorage.getItem('nova.token') || '',
         tab: 'overview',
@@ -40,14 +42,15 @@
             init.method = options.method || 'POST';
         }
 
-        const response = await fetch(path, init);
+        const url = path.startsWith('http') ? path : API_BASE + String(path).replace(/^\/+/, '');
+        const response = await fetch(url, init);
         const type = response.headers.get('content-type') || '';
         const payload = type.includes('json') ? await response.json() : await response.text();
 
         if (response.status === 401) {
             // The sign-in cookie expired or was dropped: go back to the password page.
             if (payload && payload.error === 'Sign in required.') {
-                window.location.replace('/login.html');
+                window.location.replace(API_BASE + 'login.html');
                 throw new Error('unauthorized');
             }
 
@@ -81,6 +84,7 @@
         if (name === 'settings') {
             loadStatus();
             if (!state.settings) loadSettings();
+            loadPortalKeyStatus();
         }
         if (name === 'service') loadService();
         if (name === 'requests') loadRequests();
@@ -92,7 +96,7 @@
 
     async function loadStatus() {
         try {
-            const status = await api('/api/status');
+            const status = await api('api/status');
             const pill = $('#statusPill');
 
             pill.className = 'status-pill online';
@@ -154,7 +158,7 @@
 
     async function loadRequests() {
         try {
-            const payload = await api('/api/requests');
+            const payload = await api('api/requests');
             state.requests = (payload.items || []).filter(record => record?.callerNumber?.trim() && record.callerNumber.trim() !== '-');
             renderRequests();
 
@@ -282,7 +286,7 @@
             });
             if (contacts.search) query.set('search', contacts.search);
 
-            const payload = await api(`/api/contacts?${query}`);
+            const payload = await api(`api/contacts?${query}`);
 
             contacts.items = payload.items || [];
             contacts.total = payload.total || 0;
@@ -365,7 +369,7 @@
         button.disabled = true;
 
         try {
-            const path = contacts.editingId ? `/api/contacts/${contacts.editingId}` : '/api/contacts';
+            const path = contacts.editingId ? `api/contacts/${contacts.editingId}` : 'api/contacts';
             const method = contacts.editingId ? 'PUT' : 'POST';
             const result = await api(path, { method, json: { number, name } });
 
@@ -390,7 +394,7 @@
         if (!window.confirm(`Delete ${label}?`)) return;
 
         try {
-            const result = await api(`/api/contacts/${id}`, { method: 'DELETE' });
+            const result = await api(`api/contacts/${id}`, { method: 'DELETE' });
             toast(result.message, result.ok ? 'ok' : 'error');
 
             if (result.ok) {
@@ -407,7 +411,7 @@
 
     async function loadRules() {
         try {
-            const payload = await api('/api/rules');
+            const payload = await api('api/rules');
             state.rules.items = payload.items || [];
             state.rules.message = payload.message || null;
             renderRules();
@@ -510,7 +514,7 @@
 
         try {
             const editing = state.rules.editingId;
-            const result = await api(editing ? `/api/rules/${editing}` : '/api/rules', {
+            const result = await api(editing ? `api/rules/${editing}` : 'api/rules', {
                 method: editing ? 'PUT' : 'POST',
                 json: payload
             });
@@ -534,7 +538,7 @@
         if (!window.confirm(`Delete rule ${rule ? rule.name : '#' + id}?`)) return;
 
         try {
-            const result = await api(`/api/rules/${id}`, { method: 'DELETE' });
+            const result = await api(`api/rules/${id}`, { method: 'DELETE' });
             toast(result.message, result.ok ? 'ok' : 'error');
 
             if (result.ok) {
@@ -550,7 +554,7 @@
 
     async function loadSettings() {
         try {
-            state.settings = await api('/api/settings');
+            state.settings = await api('api/settings');
             fillForm(state.settings);
 
             const passwordSet = state.settings.sql.passwordSet;
@@ -620,6 +624,74 @@
         }
     }
 
+    async function loadPortalKeyStatus() {
+        const status = $('#portalKeyStatus');
+        const input = $('#portalKeyInput');
+        const note = $('#portalKeyNote');
+        const saveBtn = $('#btnPortalKeySave');
+        const clearBtn = $('#btnPortalKeyClear');
+
+        try {
+            const response = await fetch(API_BASE + 'api/portal/key', { credentials: 'same-origin' });
+            if (response.status === 401) {
+                // Not signed in; treat like the rest of the dashboard (redirect handled elsewhere).
+                if (status) status.textContent = 'Not set';
+                return;
+            }
+            if (response.status === 403) {
+                // Opened through the portal: keep controls disabled with the note.
+                if (status) status.textContent = 'Set';
+                if (input) { input.disabled = true; input.placeholder = 'Managed by ECC'; }
+                if (saveBtn) saveBtn.disabled = true;
+                if (clearBtn) clearBtn.disabled = true;
+                if (note) note.textContent = 'Opened through the portal. The portal key can only be changed from this ECC page with a real dashboard session.';
+                return;
+            }
+            if (!response.ok) throw new Error('failed');
+            const data = await response.json();
+            if (status) status.textContent = data.set ? 'Set' : 'Not set';
+            if (input) input.disabled = false;
+            if (saveBtn) saveBtn.disabled = false;
+            if (clearBtn) clearBtn.disabled = false;
+            if (note) note.textContent = 'Paste the key shown once on the Nova Portal page. ECC keeps only a hash. It can only be changed from this ECC page.';
+        } catch (error) {
+            if (note) note.textContent = 'Could not load portal key status.';
+        }
+    }
+
+    async function savePortalKey() {
+        const input = $('#portalKeyInput');
+        const value = input ? input.value.trim() : '';
+        try {
+            const response = await fetch(API_BASE + 'api/portal/key', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key: value })
+            });
+            if (!response.ok) {
+                const payload = await response.json().catch(() => ({}));
+                throw new Error(payload.message || 'Save failed');
+            }
+            if (input) input.value = '';
+            await loadPortalKeyStatus();
+            toast('Portal key saved.', 'ok');
+        } catch (error) {
+            toast(error.message || 'Save failed', 'error');
+        }
+    }
+
+    async function clearPortalKey() {
+        try {
+            const response = await fetch(API_BASE + 'api/portal/key', { method: 'DELETE', credentials: 'same-origin' });
+            if (!response.ok) throw new Error('Clear failed');
+            await loadPortalKeyStatus();
+            toast('Portal key cleared.', 'ok');
+        } catch (error) {
+            toast(error.message || 'Clear failed', 'error');
+        }
+    }
+
     function collectForm() {
         const dto = JSON.parse(JSON.stringify(state.settings || {}));
 
@@ -662,8 +734,8 @@
                 localStorage.setItem('nova.token', state.token);
             }
 
-            const result = await api('/api/settings', { json: dto });
-            state.settings = await api('/api/settings');
+            const result = await api('api/settings', { json: dto });
+            state.settings = await api('api/settings');
             fillForm(state.settings);
 
             $('#saveState').textContent = result.message;
@@ -681,7 +753,7 @@
         button.disabled = true;
 
         try {
-            const result = await api('/api/settings/test', { json: collectForm() });
+            const result = await api('api/settings/test', { json: collectForm() });
             toast(result.message, result.ok ? 'ok' : 'error');
         } catch (error) {
             toast(error.message, 'error');
@@ -692,7 +764,7 @@
 
     async function initDatabase() {
         try {
-            const result = await api('/api/database/initialize', { method: 'POST', json: {} });
+            const result = await api('api/database/initialize', { method: 'POST', json: {} });
             toast(result.message, result.ok ? 'ok' : 'error');
             loadStatus();
         } catch (error) {
@@ -713,7 +785,7 @@
         }
 
         try {
-            const result = await api('/api/lookup', { json: { number, called } });
+            const result = await api('api/lookup', { json: { number, called } });
             const isDeny = result.action === 'reject';
             const isDivert = result.action === 'divert';
 
@@ -756,7 +828,7 @@
         try {
             // The /api/cucm/resolve endpoint is MapGet and expects the number as a query
             // parameter, not a JSON body.  Pass it directly in the URL.
-            const result = await api(`/api/cucm/resolve?number=${encodeURIComponent(number)}`);
+            const result = await api(`api/cucm/resolve?number=${encodeURIComponent(number)}`);
 
             if (!result.ok) {
                 box.className = 'result-box bad';
@@ -809,7 +881,7 @@
             const form = new FormData();
             form.append('file', file);
 
-            const response = await fetch('/api/import', {
+            const response = await fetch(API_BASE + 'api/import', {
                 method: 'POST',
                 body: form,
                 headers: state.token ? { 'X-Dashboard-Token': state.token } : {}
@@ -839,7 +911,7 @@
 
     async function loadService() {
         try {
-            const info = await api('/api/service');
+            const info = await api('api/service');
             const chip = $('#serviceChip');
 
             chip.className = `chip ${info.installed ? (info.state === 'RUNNING' ? 'chip-ok' : 'chip-warn') : ''}`;
@@ -864,7 +936,7 @@
         box.textContent = 'Working…';
 
         try {
-            const result = await api(`/api/service/${action}`, { method: 'POST', json: {} });
+            const result = await api(`api/service/${action}`, { method: 'POST', json: {} });
             box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
             box.textContent = result.message || 'Done.';
             loadService();
@@ -914,12 +986,12 @@
         // Sign out: drop the server session cookie, then show the password page.
         $('#btnSignOut')?.addEventListener('click', async () => {
             try {
-                await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+                await fetch(API_BASE + 'api/logout', { method: 'POST', credentials: 'same-origin' });
             } catch (error) {
                 // The cookie is cleared server-side when the request lands; leave anyway.
             }
 
-            window.location.replace('/login.html');
+            window.location.replace(API_BASE + 'login.html');
         });
 
         $('#requestsBody').addEventListener('click', event => {
@@ -974,7 +1046,7 @@
         $('#btnContactRefresh').addEventListener('click', loadContacts);
         $('#btnContactNormalize').addEventListener('click', async () => {
             try {
-                const result = await api('/api/contacts/normalize', { method: 'POST', json: {} });
+                const result = await api('api/contacts/normalize', { method: 'POST', json: {} });
                 toast(result.message, 'ok');
                 if (state.contacts.dirty) loadContacts();
             } catch (error) {
@@ -1025,13 +1097,15 @@
 
         $('#btnReload').addEventListener('click', loadRequests);
         $('#btnClear').addEventListener('click', async () => {
-            await api('/api/requests/clear', { method: 'POST', json: {} });
+            await api('api/requests/clear', { method: 'POST', json: {} });
             state.expanded.clear();
             await loadRequests();
             toast('History cleared.', 'ok');
         });
 
         $('#btnSave').addEventListener('click', saveSettings);
+        $('#btnPortalKeySave')?.addEventListener('click', savePortalKey);
+        $('#btnPortalKeyClear')?.addEventListener('click', clearPortalKey);
         $('#btnTestConn').addEventListener('click', testConnection);
         $('#btnInitDb').addEventListener('click', initDatabase);
         $('#btnDbInit').addEventListener('click', initDatabase);
@@ -1066,7 +1140,7 @@
                     tlsValidateCertificates: form.cucm.tlsValidateCertificates,
                     tlsTrustedThumbprint: form.cucm.tlsTrustedThumbprint || ''
                 };
-                const result = await api('/api/cucm/axl/test', { json: dto });
+                const result = await api('api/cucm/axl/test', { json: dto });
                 box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
                 box.textContent = result.message || (result.ok ? 'AXL test passed.' : 'AXL test failed.');
             } catch (error) {
@@ -1087,7 +1161,7 @@
             box.textContent = 'Refreshing AXL directory…';
 
             try {
-                const result = await api('/api/cucm/axl/refresh', { method: 'POST', json: {} });
+                const result = await api('api/cucm/axl/refresh', { method: 'POST', json: {} });
                 box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
                 box.textContent = result.message || (result.ok ? 'AXL directory refreshed.' : 'Refresh failed.');
             } catch (error) {
@@ -1116,7 +1190,7 @@
                     tlsValidateCertificates: form.cucm.tlsValidateCertificates,
                     tlsTrustedThumbprint: form.cucm.tlsTrustedThumbprint || ''
                 };
-                const result = await api('/api/cucm/uds/test', { json: dto });
+                const result = await api('api/cucm/uds/test', { json: dto });
                 box.className = `result-box ${result.ok ? 'ok' : 'bad'}`;
                 box.textContent = result.message || (result.ok ? 'UDS test passed.' : 'UDS test failed.');
             } catch (error) {

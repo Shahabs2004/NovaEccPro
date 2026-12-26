@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>NOVA ECC Pro · CUCM Caller ID</title>
-    <link rel="icon" href="/logo.png">
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="icon" href="logo.png">
+    <link rel="stylesheet" href="styles.css">
     <script>
         try {
             // The server redirects signed-out visitors to /login.html; this only restores the theme.
@@ -22,7 +22,7 @@
 <body>
 <header class="topbar">
     <div class="brand">
-        <img src="/logo.png" alt="NOVA ECC Pro" class="logo">
+        <img src="logo.png" alt="NOVA ECC Pro" class="logo">
         <div class="brand-text">
             <h1>NOVA ECC <span>Pro</span></h1>
             <p>CUCM External Call Control · Caller Name Provider</p>
@@ -156,7 +156,7 @@
                     <input class="input input-sm" id="contactSearch" placeholder="Search number or name">
                     <button class="btn btn-ghost btn-sm" id="btnContactRefresh">Refresh</button>
                     <button class="btn btn-ghost btn-sm" id="btnContactNormalize">Normalize numbers</button>
-                    <a class="btn btn-ghost btn-sm" href="/api/contacts/export" download="contacts.csv">Export CSV</a>
+                    <a class="btn btn-ghost btn-sm" href="api/contacts/export" download="contacts.csv">Export CSV</a>
                     <button class="btn btn-primary btn-sm" id="btnContactNew">New contact</button>
                 </div>
             </div>
@@ -200,7 +200,7 @@
                 <h3>Routing rules</h3>
                 <div class="toolbar">
                     <button class="btn btn-ghost btn-sm" id="btnRuleRefresh">Refresh</button>
-                    <a class="btn btn-ghost btn-sm" href="/api/rules/export" download="rules.json">Export JSON</a>
+                    <a class="btn btn-ghost btn-sm" href="api/rules/export" download="rules.json">Export JSON</a>
                     <button class="btn btn-primary btn-sm" id="btnRuleNew">New rule</button>
                 </div>
             </div>
@@ -565,6 +565,22 @@
         </div>
 
         <div class="card">
+            <div class="card-head"><h3>Portal key</h3></div>
+            <p class="hint">Paste the key shown once on the Nova Portal page. ECC keeps only a hash. It can only be changed from this ECC page.</p>
+            <div class="form-grid">
+                <div class="field"><span>Status</span><strong id="portalKeyStatus">Not set</strong></div>
+                <label class="field"><span>Portal key</span>
+                    <input class="input" id="portalKeyInput" type="password" placeholder="Paste key (min 32 chars)" autocomplete="off">
+                </label>
+            </div>
+            <div class="toolbar">
+                <button class="btn btn-primary btn-sm" id="btnPortalKeySave">Save</button>
+                <button class="btn btn-ghost btn-sm" id="btnPortalKeyClear">Clear</button>
+            </div>
+            <p class="hint" id="portalKeyNote"></p>
+        </div>
+
+        <div class="card">
             <div class="card-head"><h3>TEST mode values</h3></div>
             <div class="form-grid">
                 <label class="field"><span>Test caller ID</span>
@@ -602,7 +618,7 @@
                 <input class="input" type="file" id="importFile" accept=".csv,.tsv,.txt">
                 <div class="row top-gap">
                     <button class="btn btn-primary" id="btnImport">Import</button>
-                    <a class="btn btn-ghost" href="/sample-contacts.csv" download>Download sample</a>
+                    <a class="btn btn-ghost" href="sample-contacts.csv" download>Download sample</a>
                 </div>
                 <div id="importResult" class="result-box muted">No file imported yet.</div>
             </div>
@@ -641,6 +657,6 @@
 </footer>
 
 <div class="toast" id="toast"></div>
-<script src="/app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

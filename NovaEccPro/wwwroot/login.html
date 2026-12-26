@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sign in · NOVA ECC Pro</title>
-    <link rel="icon" href="/logo.png">
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="icon" href="logo.png">
+    <link rel="stylesheet" href="styles.css">
     <script>
         // Match the saved day/night choice before the first paint.
         try {
@@ -17,7 +17,7 @@
 <body class="login">
 <main class="login-shell">
     <form class="card login-card" id="loginForm" autocomplete="off">
-        <img src="/logo.png" alt="NOVA ECC Pro" class="logo">
+        <img src="logo.png" alt="NOVA ECC Pro" class="logo">
         <h1>NOVA ECC <span>Pro</span></h1>
         <p class="sub">CUCM External Call Control · Caller Name Provider</p>
 
@@ -55,7 +55,7 @@
             button.disabled = true;
 
             try {
-                var response = await fetch('/api/login', {
+                var response = await fetch('api/login', {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
@@ -63,7 +63,7 @@
                 });
 
                 if (response.ok) {
-                    window.location.replace('/');
+                    window.location.replace('./');
                     return;
                 }
 

@@ -202,7 +202,7 @@ public class Database
         lock (_cacheGate) _cachedAt = DateTimeOffset.MinValue;
     }
 
-    public async Task<DbStatus> GetStatusAsync(bool force = false, CancellationToken cancellationToken = default)
+    public virtual async Task<DbStatus> GetStatusAsync(bool force = false, CancellationToken cancellationToken = default)
     {
         lock (_cacheGate)
         {

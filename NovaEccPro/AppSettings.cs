@@ -51,6 +51,9 @@ public sealed class SecuritySettings
 
     /// <summary>PBKDF2 hash of the dashboard password; empty means the built-in default.</summary>
     public string DashboardPasswordHash { get; set; } = string.Empty;
+
+    /// <summary>SHA-256 (hex) of the portal key. Empty means no portal key is configured.</summary>
+    public string PortalKeyHash { get; set; } = string.Empty;
 }
 
 public sealed class RoutingSettings

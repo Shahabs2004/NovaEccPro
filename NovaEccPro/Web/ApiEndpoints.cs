@@ -8,6 +8,7 @@ public static class ApiEndpoints
 {
     public sealed record LookupRequest(string? Number, string? Called);
     public sealed record LoginRequest(string? Password);
+    public sealed record PortalKeyRequest(string? Key);
     public sealed record ImportRequest(string? Csv);
     public sealed record ContactRequest(string? Number, string? Name);
 
@@ -75,6 +76,51 @@ public static class ApiEndpoints
         app.MapPost("/api/logout", (HttpContext context) =>
         {
             DashboardAuth.SignOut(context.Response);
+            return Results.Ok(new { ok = true });
+        });
+
+        app.MapGet("/api/portal/key", (HttpContext context) =>
+        {
+            if (!DashboardAuth.HasSession(context.Request))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var store = context.RequestServices.GetRequiredService<SettingsStore>();
+            return Results.Ok(new { set = !string.IsNullOrEmpty(store.Current.Security.PortalKeyHash) });
+        });
+
+        app.MapPost("/api/portal/key", (HttpContext context, PortalKeyRequest request) =>
+        {
+            if (!DashboardAuth.HasSession(context.Request))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var key = (request.Key ?? string.Empty).Trim();
+            if (key.Length < 32 || key.Length > 200 || key.Any(char.IsWhiteSpace))
+                return Results.BadRequest(new { ok = false, message = "Portal key must be 32 to 200 characters, with no whitespace." });
+
+            var store = context.RequestServices.GetRequiredService<SettingsStore>();
+            var settings = store.Current;
+            settings.Security.PortalKeyHash = PortalKeyGate.HashKey(key);
+            store.Save(settings);
+
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("NovaEccPro.PortalKey");
+            logger.LogInformation("Portal key set");
+
+            return Results.Ok(new { ok = true });
+        });
+
+        app.MapDelete("/api/portal/key", (HttpContext context) =>
+        {
+            if (!DashboardAuth.HasSession(context.Request))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var store = context.RequestServices.GetRequiredService<SettingsStore>();
+            var settings = store.Current;
+            settings.Security.PortalKeyHash = string.Empty;
+            store.Save(settings);
+
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("NovaEccPro.PortalKey");
+            logger.LogInformation("Portal key cleared");
+
             return Results.Ok(new { ok = true });
         });
 
