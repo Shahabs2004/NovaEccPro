@@ -29,6 +29,9 @@ jobs:
       - name: Build NOVA CDR
         run: dotnet build NovaCdr/NovaCdr.csproj -c Release
 
+      - name: Build NOVA Portal
+        run: dotnet build Nova.Portal/Nova.Portal.csproj -c Release
+
       - name: Start a LocalDB instance for the NOVA CDR tests
         run: |
           sqllocaldb create NovaCdrTest -s
@@ -63,6 +66,9 @@ jobs:
 
       - name: Test NOVA CDR web API
         run: dotnet test NovaCdr.WebTests -c Release
+
+      - name: Test NOVA Portal
+        run: dotnet test Nova.Portal.Tests -c Release
 
       - name: Test NOVA IVR telephony
         run: dotnet test NovaIvr.Telephony.Tests -c Release

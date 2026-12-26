@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOVA Portal</title>
+  <link rel="stylesheet" href="/portal.css">
+</head>
+<body>
+  <header>
+    <nav>
+      <span class="brand">NOVA</span>
+      <a href="/">ECC</a>
+      <a href="/">CDR</a>
+      <a href="/">IVR</a>
+      <a href="/" class="active">Global Settings</a>
+    </nav>
+    <div class="who">
+      <span id="who">-</span>
+      <button id="logout" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h1>Not moved here yet</h1>
+      <p>The ECC, CDR and IVR pages will move into this portal in a later step. Use the old pages until then.</p>
+    </section>
+
+    <section class="card">
+      <h2>Access</h2>
+      <p>Only members of these Windows groups can open the portal from the network. The SID is saved with each name.</p>
+      <table>
+        <thead>
+          <tr><th>Group</th><th>SID</th></tr>
+        </thead>
+        <tbody id="groups"></tbody>
+      </table>
+      <p id="no-groups" class="muted">No allowed group yet. While the list is empty, a local administrator can set it from the server itself.</p>
+
+      <form id="add" class="row">
+        <input id="new-group" type="text" placeholder="DOMAIN\NovaAdmins" autocomplete="off" required>
+        <button type="submit">Add group</button>
+      </form>
+
+      <h3>Emergency group</h3>
+      <p>A local group on this server. Its members can sign in from the server itself when the domain is down.</p>
+      <div class="row">
+        <input id="emergency-name" type="text" placeholder="NovaPortalAdmins" autocomplete="off">
+        <button id="save-emergency" type="button">Save emergency group</button>
+      </div>
+
+      <p id="message" class="muted" role="status"></p>
+      <button id="save" type="button" class="primary">Save changes</button>
+    </section>
+  </main>
+
+  <script src="/portal.js"></script>
+</body>
+</html>
