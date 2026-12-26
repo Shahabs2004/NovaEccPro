@@ -63,6 +63,7 @@ public class CucmStartupRetryTests
         public readonly CucmDirectoryCache Cache;
         public readonly SettingsStore Store;
         public readonly CucmRefreshSignal Signal = new();
+        public readonly CucmRefreshStatus RefreshStatus = new();
         public readonly ServiceProvider Services;
         public bool AdvanceClockOnWait;
 
@@ -91,6 +92,7 @@ public class CucmStartupRetryTests
             services.AddSingleton(Store);
             services.AddSingleton(Cache);
             services.AddSingleton(Signal);
+            services.AddSingleton(RefreshStatus);
             services.AddSingleton(resolver);
             Services = services.BuildServiceProvider();
         }
@@ -372,6 +374,38 @@ public class CucmStartupRetryTests
 
         Assert.Equal(expected, h.Waits);
         Assert.Equal(10, h.Waits.Count(w => w < Seconds(300)));
+    }
+
+    [Fact]
+    public async Task Loop_RecordsFailedRefreshStatus()
+    {
+        var h = new LoopHarness();
+        h.Axl.Setup(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HttpFailure(500, "Internal Server Error"));
+
+        await h.Run(1);
+
+        var snapshot = h.RefreshStatus.Snapshot();
+        Assert.Equal("failed", snapshot.Result);
+        Assert.Equal(0, snapshot.Rows);
+        Assert.Equal(h.Clock.Now, snapshot.LastRefreshUtc);
+        Assert.Contains("Internal Server Error", snapshot.Reason);
+    }
+
+    [Fact]
+    public async Task Loop_RecordsSuccessfulRefreshStatus()
+    {
+        var h = new LoopHarness();
+        h.Axl.Setup(a => a.QueryDetailedAsync(It.IsAny<CucmSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Rows(Row("400", "Sara", "Ahmadi")));
+
+        await h.Run(1);
+
+        var snapshot = h.RefreshStatus.Snapshot();
+        Assert.Equal("ok", snapshot.Result);
+        Assert.Equal(1, snapshot.Rows);
+        Assert.Equal(h.Clock.Now, snapshot.LastRefreshUtc);
+        Assert.Equal(string.Empty, snapshot.Reason);
     }
 
     [Fact]

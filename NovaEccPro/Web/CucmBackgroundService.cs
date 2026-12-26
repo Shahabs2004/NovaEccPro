@@ -92,6 +92,8 @@ public sealed class CucmBackgroundService : BackgroundService
                 var result = await TryRefreshAsync(settings, stoppingToken);
                 if (result is null) break;
 
+                GetRequiredService<CucmRefreshStatus>().Record(result, settings, _clock());
+
                 var success = result.Ok && cache.HasSnapshot;
                 if (success)
                 {

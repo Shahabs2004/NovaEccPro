@@ -309,8 +309,11 @@ public class CucmUdsClient
             .FirstOrDefault(e => string.Equals(e.Name.LocalName, localName, StringComparison.OrdinalIgnoreCase))
             ?.Value;
 
-    private static string Truncate(string value, int maxLength) =>
-        value?.Length <= maxLength ? value : value[..maxLength] + "…";
+    internal static string Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        return value.Length <= maxLength ? value : value[..maxLength] + "…";
+    }
 
     /// <summary>Outcome of one UDS call: the name, the HTTP status, or the connection error.</summary>
     private sealed record UdsAttempt(string? Name, string? Status, string? Error)

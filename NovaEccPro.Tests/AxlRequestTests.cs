@@ -170,4 +170,15 @@ public class AxlRequestTests
         Assert.Null(rows);
         Assert.Equal(0, capture.Calls);
     }
+
+    [Theory]
+    [InlineData(null, 10, "")]
+    [InlineData("", 10, "")]
+    [InlineData("abc", 10, "abc")]
+    [InlineData("abcde", 5, "abcde")]
+    [InlineData("abcdef", 3, "abc…")]
+    public void Truncate_HandlesNullEmptyAndLongValues(string? value, int maxLength, string expected)
+    {
+        Assert.Equal(expected, CucmAxlClient.Truncate(value, maxLength));
+    }
 }
