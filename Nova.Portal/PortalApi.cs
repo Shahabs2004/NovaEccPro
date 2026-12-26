@@ -1,0 +1,304 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Negotiate;
+
+namespace Nova.Portal;
+
+/// <summary>Everything the web part needs, in one place so tests can swap the pieces.</summary>
+public sealed record PortalServices(
+    PortalSettingsStore Settings,
+    PortalSessions Sessions,
+    PortalAuditService Audit,
+    TimeProvider Clock,
+    IGroupResolver Groups,
+    string AuthScheme = NegotiateDefaults.AuthenticationScheme,
+    Func<HttpContext, PortalAddresses>? Addresses = null);
+
+public sealed record AccessPutGroup(string? Name);
+
+public sealed record AccessPutRequest(string? EmergencyGroupName, List<AccessPutGroup>? AllowedDomainGroups);
+
+public static class PortalApi
+{
+    public const string HeaderName = "X-Nova-Portal";
+    public const string DeniedMessage = "You are not a member of an allowed group.";
+    public const string SignInMessage = "Sign in with your Windows account.";
+
+    private const string ContentSecurityPolicy =
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+    private sealed record Gate(PortalSession? Session, AccessDecision Decision, AccessContext Context);
+
+    public static void Configure(WebApplicationBuilder builder, PortalServices services)
+    {
+        builder.Services.AddSingleton(services);
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            k.AddServerHeader = false;
+            k.Limits.MaxRequestBodySize = PortalLimits.MaxBodyBytes;
+        });
+    }
+
+    public static void Map(WebApplication app)
+    {
+        var services = app.Services.GetRequiredService<PortalServices>();
+
+        app.UseExceptionHandler(handler => handler.Run(async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            await context.Response.WriteAsJsonAsync(new { error = "Unexpected error. See the service log." });
+        }));
+
+        app.Use(async (context, next) =>
+        {
+            var headers = context.Response.Headers;
+            headers["Content-Security-Policy"] = ContentSecurityPolicy;
+            headers["X-Content-Type-Options"] = "nosniff";
+            headers["X-Frame-Options"] = "DENY";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers["Cache-Control"] = "no-store";
+            await next();
+        });
+
+        app.UseAuthentication();
+
+        // ---- helpers ----
+
+        PortalAddresses AddressesFor(HttpContext context) =>
+            services.Addresses?.Invoke(context)
+            ?? new PortalAddresses(context.Connection.RemoteIpAddress, context.Connection.LocalIpAddress);
+
+        static IResult Error(int status, string message) =>
+            Results.Json(new { error = message }, statusCode: status);
+
+        static string Version() => typeof(PortalApi).Assembly.GetName().Version?.ToString() ?? "0.0.0";
+
+        static object StateOf(PortalSettings settings) => new
+        {
+            emergencyGroupName = settings.EmergencyGroupName,
+            emergencyGroupSid = settings.EmergencyGroupSid,
+            allowedDomainGroups = settings.AllowedDomainGroups.Select(g => new { name = g.Name, sid = g.Sid })
+        };
+
+        static IResult? BadHeader(HttpContext context)
+        {
+            if (!context.Request.Headers.TryGetValue(HeaderName, out var value) || value.ToString() != "1")
+                return Error(StatusCodes.Status403Forbidden, "The request is missing the " + HeaderName + " header.");
+            return null;
+        }
+
+        static async Task<T?> ReadBodyAsync<T>(HttpContext context) where T : class
+        {
+            try { return await context.Request.ReadFromJsonAsync<T>(context.RequestAborted); }
+            catch (JsonException) { return null; }
+            catch (BadHttpRequestException) { return null; }
+        }
+
+        async Task<bool> ServeAsync(HttpContext context, string name)
+        {
+            var assembly = typeof(PortalApi).Assembly;
+            await using var stream = assembly.GetManifestResourceStream("Nova.Portal.wwwroot." + name);
+            if (stream is null) return false;
+
+            context.Response.ContentType = name.EndsWith(".css", StringComparison.Ordinal)
+                ? "text/css; charset=utf-8"
+                : name.EndsWith(".js", StringComparison.Ordinal)
+                    ? "text/javascript; charset=utf-8"
+                    : "text/html; charset=utf-8";
+            await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
+            return true;
+        }
+
+        async Task<Gate> EnterAsync(HttpContext context)
+        {
+            var addresses = AddressesFor(context);
+            var principal = PortalPrincipal.Build(context, addresses);
+            var settings = services.Settings.Current;
+            var cookie = context.Request.Cookies[PortalSessions.CookieName];
+
+            // A session is only accepted from a connection that Windows sign-in has authenticated.
+            var session = principal.IsAuthenticated ? services.Sessions.Touch(cookie) : null;
+            if (session is not null && !string.Equals(session.UserName, principal.UserName, StringComparison.OrdinalIgnoreCase))
+            {
+                services.Sessions.End(cookie);
+                session = null;
+            }
+
+            if (!principal.IsAuthenticated)
+                await context.ChallengeAsync(services.AuthScheme);
+
+            var accessContext = session is null
+                ? principal
+                : principal with { UserName = session.UserName, GroupSids = session.Sids };
+
+            var decision = AccessEvaluator.Evaluate(accessContext, AccessSettings.From(settings));
+
+            if (session is null && principal.IsAuthenticated && decision.Allowed)
+            {
+                var token = services.Sessions.Start(accessContext.UserName, accessContext.GroupSids);
+                context.Response.Cookies.Append(PortalSessions.CookieName, token, PortalCookies.Options(context.Request.IsHttps));
+                services.Audit.Signin(accessContext.UserName, decision.Kind, addresses.Remote);
+                session = new PortalSession(token, accessContext.UserName, accessContext.GroupSids.ToList());
+            }
+
+            if (!decision.Allowed && principal.IsAuthenticated)
+                services.Audit.Refused(accessContext.UserName, decision.Kind, addresses.Remote);
+
+            return new Gate(session, decision, accessContext);
+        }
+
+        static IResult ApiRefuse(Gate gate) =>
+            gate.Context.IsAuthenticated
+                ? Error(StatusCodes.Status403Forbidden, DeniedMessage)
+                : Error(StatusCodes.Status401Unauthorized, SignInMessage);
+
+        async Task PublicPageAsync(HttpContext context, string name)
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            if (!await ServeAsync(context, name)) context.Response.StatusCode = StatusCodes.Status404NotFound;
+        }
+
+        async Task ProtectedPageAsync(HttpContext context)
+        {
+            var gate = await EnterAsync(context);
+            if (gate.Decision.Allowed)
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                if (!await ServeAsync(context, "index.html")) context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            context.Response.StatusCode = gate.Context.IsAuthenticated
+                ? StatusCodes.Status403Forbidden
+                : StatusCodes.Status401Unauthorized;
+            await ServeAsync(context, "denied.html");
+        }
+
+        // ---- pages ----
+
+        app.MapGet("/favicon.ico", () => Results.NoContent());
+        app.MapGet("/login.html", (HttpContext context) => PublicPageAsync(context, "login.html"));
+        app.MapGet("/denied.html", (HttpContext context) => PublicPageAsync(context, "denied.html"));
+        app.MapGet("/portal.css", (HttpContext context) => PublicPageAsync(context, "portal.css"));
+        app.MapGet("/portal.js", (HttpContext context) => PublicPageAsync(context, "portal.js"));
+        app.MapGet("/", (HttpContext context) => ProtectedPageAsync(context));
+        app.MapGet("/index.html", (HttpContext context) => ProtectedPageAsync(context));
+
+        // ---- api ----
+
+        app.MapGet("/api/portal/state", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+
+            return Results.Json(new
+            {
+                user = gate.Context.UserName,
+                kind = PortalAudit.KindName(gate.Decision.Kind),
+                version = Version()
+            });
+        });
+
+        app.MapPost("/api/portal/logout", (HttpContext context) =>
+        {
+            if (BadHeader(context) is { } bad) return bad;
+
+            var addresses = AddressesFor(context);
+            var cookie = context.Request.Cookies[PortalSessions.CookieName];
+            var session = services.Sessions.Touch(cookie);
+            if (session is not null)
+            {
+                var decision = AccessEvaluator.Evaluate(
+                    new AccessContext(true, session.UserName, session.Sids, addresses.Remote, addresses.Local),
+                    AccessSettings.From(services.Settings.Current));
+                services.Audit.Signout(session.UserName, decision.Kind, addresses.Remote);
+                services.Sessions.End(cookie);
+            }
+
+            context.Response.Cookies.Delete(PortalSessions.CookieName, new CookieOptions
+            {
+                Path = "/",
+                HttpOnly = true,
+                Secure = context.Request.IsHttps,
+                SameSite = SameSiteMode.Strict
+            });
+            return Results.NoContent();
+        });
+
+        app.MapGet("/api/portal/access", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+
+            return Results.Json(StateOf(services.Settings.Current));
+        });
+
+        app.MapPut("/api/portal/access", async (HttpContext context) =>
+        {
+            if (BadHeader(context) is { } bad) return bad;
+            if (!context.Request.HasJsonContentType()) return Error(StatusCodes.Status415UnsupportedMediaType, "Send JSON.");
+
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+
+            var body = await ReadBodyAsync<AccessPutRequest>(context);
+            if (body is null) return Error(StatusCodes.Status400BadRequest, "The request is not valid JSON.");
+
+            var current = services.Settings.Current;
+            var candidate = new PortalSettings
+            {
+                Port = current.Port,
+                ListenAddress = current.ListenAddress,
+                CertificateThumbprint = current.CertificateThumbprint,
+                EmergencyGroupName = (body.EmergencyGroupName ?? current.EmergencyGroupName).Trim(),
+                EmergencyGroupSid = current.EmergencyGroupSid,
+                AllowedDomainGroups = new List<GroupEntry>()
+            };
+
+            if (candidate.EmergencyGroupName.Length == 0)
+                return Error(StatusCodes.Status400BadRequest, "Enter the emergency group name.");
+
+            var emergency = await services.Groups.ResolveAsync(candidate.EmergencyGroupName, context.RequestAborted);
+            if (!emergency.Ok)
+                return Error(StatusCodes.Status400BadRequest, emergency.Error ?? "The emergency group was not found.");
+            candidate.EmergencyGroupSid = emergency.Sid!;
+
+            var names = (body.AllowedDomainGroups ?? new List<AccessPutGroup>())
+                .Select(g => (g?.Name ?? "").Trim())
+                .Where(n => n.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (names.Count > PortalLimits.MaxGroups)
+                return Error(StatusCodes.Status400BadRequest, $"At most {PortalLimits.MaxGroups} groups can be allowed.");
+
+            foreach (var name in names)
+            {
+                var resolution = await services.Groups.ResolveAsync(name, context.RequestAborted);
+                if (!resolution.Ok)
+                    return Error(StatusCodes.Status400BadRequest, resolution.Error ?? $"The name '{name}' was not found.");
+                if (candidate.AllowedDomainGroups.Any(g => string.Equals(g.Sid, resolution.Sid, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                candidate.AllowedDomainGroups.Add(new GroupEntry(name, resolution.Sid!));
+            }
+
+            var guard = AccessChangeGuard.Check(gate.Context, AccessSettings.From(current), AccessSettings.From(candidate));
+            if (!guard.Allowed) return Error(StatusCodes.Status409Conflict, guard.Message ?? AccessChangeGuard.LockOutMessage);
+
+            try
+            {
+                services.Settings.Save(candidate);
+            }
+            catch (InvalidDataException e)
+            {
+                return Error(StatusCodes.Status400BadRequest, e.Message);
+            }
+
+            services.Audit.AccessChanged(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote,
+                current.AllowedDomainGroups.Select(g => g.Name).ToList(),
+                candidate.AllowedDomainGroups.Select(g => g.Name).ToList());
+
+            return Results.Json(StateOf(candidate));
+        });
+    }
+}
