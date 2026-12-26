@@ -103,7 +103,8 @@ public class PortalEndpointTests
 
         var response = await host.Client().GetAsync("/");
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("Negotiate", response.Headers.GetValues("WWW-Authenticate").Single());
         Assert.Contains(PortalApi.DeniedMessage, await response.Content.ReadAsStringAsync());
     }
 

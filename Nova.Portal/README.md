@@ -26,6 +26,13 @@ connection was made to. Forwarded headers are never trusted.
 Everyone else gets 403 with the message `You are not a member of an allowed group.` Browsers
 see the denied page. API calls get JSON.
 
+## Windows sign-in (Negotiate challenge)
+
+An unauthenticated request gets `401 Unauthorized` with `WWW-Authenticate: Negotiate`. The
+browser answers with the user's Windows token. Authenticated users who are not members of an
+allowed group get `403` and are never challenged again. Public pages (`login.html`,
+`denied.html`, `portal.css`, `portal.js`) are never challenged.
+
 The emergency account must be a **local** account on the server. A domain account may need a
 domain controller, so it is not reliable when the domain is down.
 

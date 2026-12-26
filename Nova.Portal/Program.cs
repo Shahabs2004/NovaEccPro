@@ -1,5 +1,4 @@
 using System.Net;
-using Microsoft.AspNetCore.Authentication.Negotiate;
 using Nova.Portal;
 
 // NOVAPORTAL_DATA_DIR lets a test run keep everything away from the real data folder.
@@ -41,7 +40,7 @@ builder.WebHost.ConfigureKestrel(k =>
     });
 });
 
-builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
+PortalAuth.AddPortalAuthentication(builder.Services);
 
 var clock = TimeProvider.System;
 var services = new PortalServices(

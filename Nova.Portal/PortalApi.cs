@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Negotiate;
 
 namespace Nova.Portal;
 
@@ -9,7 +11,7 @@ public sealed record PortalServices(
     PortalAuditService Audit,
     TimeProvider Clock,
     IGroupResolver Groups,
-    string AuthScheme = "Negotiate",
+    string AuthScheme = NegotiateDefaults.AuthenticationScheme,
     Func<HttpContext, PortalAddresses>? Addresses = null);
 
 public sealed record AccessPutGroup(string? Name);
@@ -122,6 +124,9 @@ public static class PortalApi
                 session = null;
             }
 
+            if (!principal.IsAuthenticated)
+                await context.ChallengeAsync(services.AuthScheme);
+
             var accessContext = session is null
                 ? principal
                 : principal with { UserName = session.UserName, GroupSids = session.Sids };
@@ -163,7 +168,9 @@ public static class PortalApi
                 return;
             }
 
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.StatusCode = gate.Context.IsAuthenticated
+                ? StatusCodes.Status403Forbidden
+                : StatusCodes.Status401Unauthorized;
             await ServeAsync(context, "denied.html");
         }
 
