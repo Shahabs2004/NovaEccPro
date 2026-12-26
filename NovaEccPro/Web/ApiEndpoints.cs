@@ -59,6 +59,7 @@ public static class ApiEndpoints
         var ecc = app.Services.GetRequiredService<EccHandler>();
         var ruleStore = app.Services.GetRequiredService<CallRuleStore>();
         var runtime = app.Services.GetRequiredService<AppRuntime>();
+        var refreshStatus = app.Services.GetRequiredService<CucmRefreshStatus>();
 
         app.MapPost("/api/login", (HttpContext context, LoginRequest request) =>
         {
@@ -89,6 +90,7 @@ public static class ApiEndpoints
         {
             var settings = store.Current;
             var dbStatus = await database.GetStatusAsync(cancellationToken: cancellationToken);
+            var directoryRefresh = refreshStatus.Snapshot();
             var uptime = DateTime.UtcNow - runtime.StartedUtc;
 
             return Results.Ok(new
@@ -124,6 +126,16 @@ public static class ApiEndpoints
                     message = dbStatus.Message,
                     serverVersion = dbStatus.ServerVersion,
                     checkedAt = dbStatus.CheckedAt
+                },
+                cucm = new
+                {
+                    directory = new
+                    {
+                        lastRefreshUtc = directoryRefresh.LastRefreshUtc,
+                        result = directoryRefresh.Result,
+                        rows = directoryRefresh.Rows,
+                        reason = directoryRefresh.Reason
+                    }
                 },
                 stats = requestLog.GetStats()
             });
@@ -459,6 +471,7 @@ public static class ApiEndpoints
             var settings = store.Current.Cucm;
             var resolver = app.Services.GetRequiredService<CucmCalledNameResolver>();
             var result = await resolver.RefreshDirectoryAsync(settings, cancellationToken);
+            refreshStatus.Record(result, settings, DateTimeOffset.UtcNow);
 
             // A manual Refresh starts a new retry streak and wakes the background loop.
             app.Services.GetRequiredService<CucmRefreshSignal>().Request();

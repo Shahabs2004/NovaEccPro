@@ -208,6 +208,7 @@ Source priority is configurable: the first source that returns a name wins. With
   "Test AXL". Lookups always read the in-memory cache.
 - The "Test AXL" button uses the freshly typed password and reports the real CUCM error.
 - "Reset to default" restores the default AXL query.
+- The **CUCM Directory** card shows one line for the last directory refresh: local time (stored as UTC), result (`ok`, `failed` or `empty`), row count and a short redacted reason. The same data is in `/api/status` under `cucm.directory` (`lastRefreshUtc`, `result`, `rows`, `reason`). It is kept in memory only and resets on restart.
 
 ### UDS
 

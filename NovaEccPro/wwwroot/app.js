@@ -78,7 +78,10 @@
         $$('.tab').forEach(tab => tab.classList.toggle('active', tab.dataset.tab === name));
         $$('.panel').forEach(panel => panel.classList.toggle('active', panel.id === `panel-${name}`));
 
-        if (name === 'settings' && !state.settings) loadSettings();
+        if (name === 'settings') {
+            loadStatus();
+            if (!state.settings) loadSettings();
+        }
         if (name === 'service') loadService();
         if (name === 'requests') loadRequests();
         if (name === 'numbers') loadContacts();
@@ -125,6 +128,20 @@
             dbChip.className = `chip ${status.database.online ? 'chip-ok' : 'chip-error'}`;
             dbChip.textContent = status.database.online ? 'online' : 'offline';
             dbChip.title = status.database.message || '';
+
+            const refresh = (status.cucm && status.cucm.directory) || {};
+            const refreshLine = $('#cucmRefreshStatus');
+            if (refreshLine) {
+                if (!refresh.lastRefreshUtc) {
+                    refreshLine.textContent = '—';
+                    refreshLine.title = '';
+                } else {
+                    const parts = [time(refresh.lastRefreshUtc), refresh.result || '—', `${refresh.rows ?? 0} row(s)`];
+                    if (refresh.reason) parts.push(refresh.reason);
+                    refreshLine.textContent = parts.join(' · ');
+                    refreshLine.title = refresh.reason || '';
+                }
+            }
 
             renderRecent();
         } catch (error) {
@@ -1077,6 +1094,8 @@
                 box.className = 'result-box bad';
                 box.textContent = error.message;
             }
+
+            loadStatus();
         });
 
         $('#btnUdsTest').addEventListener('click', async () => {
