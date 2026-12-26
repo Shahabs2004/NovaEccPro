@@ -277,8 +277,11 @@ public class CucmAxlClient
         };
     }
 
-    private static string Truncate(string value, int maxLength) =>
-        value?.Length <= maxLength ? value : value[..maxLength] + "…";
+    internal static string Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        return value.Length <= maxLength ? value : value[..maxLength] + "…";
+    }
 
     /// <summary>Outcome of one AXL call, including the message the Test button shows.</summary>
     private sealed record AxlAttempt(

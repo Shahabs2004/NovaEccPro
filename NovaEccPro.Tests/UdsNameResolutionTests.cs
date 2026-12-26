@@ -130,4 +130,15 @@ public class UdsNameResolutionTests
     //   → returns "Shahab Sadeghi" (fallback to displayName when firstname/lastname absent)
     //
     // These are verified in CucmUdsClient.TryParseUdsJson and TryParseUdsXml.
+
+    [Theory]
+    [InlineData(null, 10, "")]
+    [InlineData("", 10, "")]
+    [InlineData("abc", 10, "abc")]
+    [InlineData("abcde", 5, "abcde")]
+    [InlineData("abcdef", 3, "abc…")]
+    public void Truncate_HandlesNullEmptyAndLongValues(string? value, int maxLength, string expected)
+    {
+        Assert.Equal(expected, CucmUdsClient.Truncate(value, maxLength));
+    }
 }
