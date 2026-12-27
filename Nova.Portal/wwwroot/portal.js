@@ -114,6 +114,7 @@ $("logout").addEventListener("click", async () => {
 
 // ---- routing + ECC connection card ----
 function showView(name) {
+  document.body.classList.toggle('ecc-active', name === 'ecc');
   document.querySelectorAll('.view').forEach(v => { v.hidden = (v.id !== 'view-' + name); });
   document.querySelectorAll('nav a[data-route]').forEach(a => a.classList.toggle('active', a.dataset.route === name));
 }
