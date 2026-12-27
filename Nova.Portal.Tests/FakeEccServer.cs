@@ -30,7 +30,7 @@ public sealed class FakeEccServer : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         var app = builder.Build();
-        app.MapFallback(async ctx =>
+        app.Map("/{**path}", async ctx =>
         {
             var rec = new RequestRecord
             {

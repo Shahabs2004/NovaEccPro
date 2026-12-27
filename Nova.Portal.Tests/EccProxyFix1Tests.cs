@@ -269,7 +269,14 @@ public class EccProxyFix1Tests
 
         var logDir = Path.Combine(host.Folder, "logs");
         var file = Directory.GetFiles(logDir).First();
-        var auditText = File.ReadAllText(Path.Combine(logDir, file));
+        // The client can get the complete response before the portal writes the audit line.
+        var auditText = "";
+        for (var i = 0; i < 100 && !auditText.Contains("/api/Some/Mixed/Case"); i++)
+        {
+            try { auditText = File.ReadAllText(Path.Combine(logDir, file)); }
+            catch (IOException) { }
+            if (!auditText.Contains("/api/Some/Mixed/Case")) await Task.Delay(20);
+        }
         Assert.Contains("/api/Some/Mixed/Case", auditText);
     }
 
