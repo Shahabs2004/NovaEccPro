@@ -116,7 +116,9 @@ A DN with no associated user still resolves through **Alerting name**, **Display
 ## 5. Configuring NOVA
 
 All settings are on the **SQL & Settings** page of the dashboard. Saving applies immediately
-(port, bind address and ECC path need a restart).
+(port and ECC path need a restart). The bind address field is saved but does not change the
+listen address: the listen address comes from the registration code, and ECC also listens on
+`127.0.0.1` for the Nova portal.
 
 ### 5.1 SQL Server
 

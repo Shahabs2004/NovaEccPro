@@ -99,7 +99,7 @@ internal static class Program
             settings.Lookup.TrunkPrefix, settings.Lookup.InternationalPrefix);
 
         var bindAddress = ResolveBindAddress(settings);
-        builder.WebHost.UseUrls($"http://{bindAddress}:{settings.Http.Port}");
+        builder.WebHost.UseUrls(BuildListenUrls(bindAddress, settings.Http.Port));
 
         builder.Services.AddSingleton(settingsStore);
         builder.Services.AddSingleton<AppRuntime>();
@@ -314,18 +314,37 @@ internal static class Program
         return endpoints.ToArray();
     }
 
-    private static string ResolveBindAddress(AppSettings settings)
+    internal static string ResolveBindAddress(AppSettings settings)
+        => ResolveBindAddress(settings, GetLocalIPv4Addresses());
+
+    internal static string ResolveBindAddress(AppSettings settings, IEnumerable<string> localAddresses)
     {
         var code = settings.Registration.Code?.Trim();
         if (string.IsNullOrWhiteSpace(code)) return "127.0.0.1";
 
         const string salt = "NovaEccPro";
-        foreach (var ip in GetLocalIPv4Addresses())
+        foreach (var ip in localAddresses)
         {
             if (MatchesRegistrationCode(ip, code, salt)) return ip;
         }
 
         return "127.0.0.1";
+    }
+
+    /// <summary>
+    /// The listen urls for the resolved address. A non-loopback address also listens on
+    /// 127.0.0.1 on the same port, so the Nova portal can reach ECC over loopback.
+    /// </summary>
+    internal static string BuildListenUrls(string resolvedAddress, int port)
+    {
+        if (IPAddress.TryParse(resolvedAddress, out var ip) &&
+            ip.AddressFamily == AddressFamily.InterNetwork &&
+            !IPAddress.IsLoopback(ip))
+        {
+            return $"http://{resolvedAddress}:{port};http://127.0.0.1:{port}";
+        }
+
+        return $"http://{resolvedAddress}:{port}";
     }
 
     private static bool MatchesRegistrationCode(string ip, string code, string salt)
@@ -340,7 +359,7 @@ internal static class Program
         return false;
     }
 
-    private static IEnumerable<string> GetLocalIPv4Addresses()
+    internal static IEnumerable<string> GetLocalIPv4Addresses()
     {
         var result = new List<string>();
         try
@@ -376,7 +395,7 @@ internal static class Program
         Console.WriteLine($"  SQL Server    : {settings.Sql.Server} / {settings.Sql.Database}");
         if (!string.IsNullOrEmpty(suiteDefaultsPath))
             Console.WriteLine($"  Defaults from suite.json ({suiteDefaultsPath})");
-        Console.WriteLine($"  Listening     : http://{runtime.BindAddress}:{settings.Http.Port}");
+        Console.WriteLine($"  Listening     : {BuildListenUrls(runtime.BindAddress, settings.Http.Port)}");
         Console.WriteLine($"  Dashboard     : http://localhost:{settings.Http.Port}/");
 
         foreach (var endpoint in runtime.Endpoints)
