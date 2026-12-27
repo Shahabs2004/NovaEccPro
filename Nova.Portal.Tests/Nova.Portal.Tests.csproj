@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Nova.Portal\Nova.Portal.csproj" />
+    <ProjectReference Include="..\NovaEccPro\NovaEccPro.csproj" />
   </ItemGroup>
 
 </Project>

@@ -112,4 +112,68 @@ $("logout").addEventListener("click", async () => {
   window.location.reload();
 });
 
+// ---- routing + ECC connection card ----
+function showView(name) {
+  document.querySelectorAll('.view').forEach(v => { v.hidden = (v.id !== 'view-' + name); });
+  document.querySelectorAll('nav a[data-route]').forEach(a => a.classList.toggle('active', a.dataset.route === name));
+}
+function route() {
+  const name = (location.hash || '#settings').replace('#', '');
+  const allowed = ['ecc', 'cdr', 'ivr', 'settings'];
+  showView(allowed.includes(name) ? name : 'settings');
+}
+window.addEventListener('hashchange', route);
+route();
+
+async function refreshEccStatus() {
+  try {
+    const r = await fetch('/api/portal/ecc/status');
+    const d = await r.json();
+    const el = document.getElementById('ecc-status');
+    if (el) el.textContent = d.state + (d.product ? ' ' + d.product + ' ' + (d.version || '') : '');
+  } catch (e) { const el = document.getElementById('ecc-status'); if (el) el.textContent = 'error'; }
+}
+async function saveEccUrl() {
+  const url = document.getElementById('ecc-url').value.trim();
+  const r = await fetch('/api/portal/ecc/settings', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, header), body: JSON.stringify({ eccBaseUrl: url }) });
+  const d = await r.json().catch(() => ({}));
+  const note = document.getElementById('ecc-note');
+  if (note) note.textContent = r.ok ? 'Saved.' : (d.error || 'Save failed.');
+  if (r.ok) document.getElementById('ecc-url').value = d.eccBaseUrl;
+}
+async function generateEccKey() {
+  if (!window.confirm('This replaces the current key. ECC must be updated with the new key or the portal loses its ECC connection.')) return;
+  const r = await fetch('/api/portal/ecc/key', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, header), body: '{}' });
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) {
+    const box = document.getElementById('ecc-key-box');
+    if (box) box.hidden = false;
+    const v = document.getElementById('ecc-key-value');
+    if (v) v.value = d.key;
+  } else {
+    const note = document.getElementById('ecc-note');
+    if (note) note.textContent = d.error || 'Generate failed.';
+  }
+}
+function copyEccKey() {
+  const v = document.getElementById('ecc-key-value');
+  if (v && navigator.clipboard) navigator.clipboard.writeText(v.value);
+}
+const rbtn = document.getElementById('ecc-status-refresh');
+if (rbtn) rbtn.addEventListener('click', refreshEccStatus);
+const sbtn = document.getElementById('ecc-url-save');
+if (sbtn) sbtn.addEventListener('click', saveEccUrl);
+const gbtn = document.getElementById('ecc-generate-key');
+if (gbtn) gbtn.addEventListener('click', generateEccKey);
+const cbtn = document.getElementById('ecc-key-copy');
+if (cbtn) cbtn.addEventListener('click', copyEccKey);
+setInterval(() => { const vs = document.getElementById('view-settings'); if (vs && !vs.hidden) refreshEccStatus(); }, 30000);
+refreshEccStatus();
+window.addEventListener('hashchange', () => {
+  const box = document.getElementById('ecc-key-box');
+  if (box) box.hidden = true;
+  const v = document.getElementById('ecc-key-value');
+  if (v) v.value = '';
+});
+
 load();

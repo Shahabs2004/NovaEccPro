@@ -107,7 +107,7 @@ public class PortalChallengeTests
         var sessions = new PortalSessions(clock);
         var audit = new PortalAuditService(folder, clock);
         var resolver = new FakeGroupResolver();
-        PortalApi.Configure(builder, new PortalServices(store, sessions, audit, clock, resolver));
+        PortalApi.Configure(builder, new PortalServices(store, sessions, audit, clock, resolver, new EccKeyStore(folder)));
 
         var app = builder.Build();
         PortalApi.Map(app);
@@ -139,7 +139,8 @@ public class PortalChallengeTests
             new PortalSessions(TimeProvider.System),
             new PortalAuditService(folder, TimeProvider.System),
             TimeProvider.System,
-            new FakeGroupResolver());
+            new FakeGroupResolver(),
+            new EccKeyStore(folder));
 
         Assert.Equal(Microsoft.AspNetCore.Authentication.Negotiate.NegotiateDefaults.AuthenticationScheme, services.AuthScheme);
     }

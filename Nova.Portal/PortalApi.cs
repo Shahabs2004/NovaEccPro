@@ -1,5 +1,8 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
+using System.Net;
+using Yarp.ReverseProxy;
+using Yarp.ReverseProxy.Forwarder;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 
 namespace Nova.Portal;
@@ -11,8 +14,11 @@ public sealed record PortalServices(
     PortalAuditService Audit,
     TimeProvider Clock,
     IGroupResolver Groups,
+    IEccKeyStore KeyStore,
     string AuthScheme = NegotiateDefaults.AuthenticationScheme,
-    Func<HttpContext, PortalAddresses>? Addresses = null);
+    Func<HttpContext, PortalAddresses>? Addresses = null,
+    TimeSpan? EccProxyActivityTimeout = null,
+    Func<HttpMessageInvoker>? EccProxyInvokerFactory = null);
 
 public sealed record AccessPutGroup(string? Name);
 
@@ -21,6 +27,7 @@ public sealed record AccessPutRequest(string? EmergencyGroupName, List<AccessPut
 public static class PortalApi
 {
     public const string HeaderName = "X-Nova-Portal";
+    public const string EccKeyHeaderName = "X-Nova-Portal-Key";
     public const string DeniedMessage = "You are not a member of an allowed group.";
     public const string SignInMessage = "Sign in with your Windows account.";
 
@@ -32,6 +39,8 @@ public static class PortalApi
     public static void Configure(WebApplicationBuilder builder, PortalServices services)
     {
         builder.Services.AddSingleton(services);
+        builder.Services.AddSingleton<HttpMessageInvoker>(_ => EccProxy.CreateInvoker());
+        builder.Services.AddReverseProxy();
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
@@ -61,6 +70,17 @@ public static class PortalApi
         });
 
         app.UseAuthentication();
+
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.Value == "/ecc-ui")
+            {
+                var query = context.Request.QueryString.Value ?? "";
+                context.Response.Redirect("/ecc-ui/" + query, permanent: false);
+                return;
+            }
+            await next();
+        });
 
         // ---- helpers ----
 
@@ -184,6 +204,29 @@ public static class PortalApi
         app.MapGet("/", (HttpContext context) => ProtectedPageAsync(context));
         app.MapGet("/index.html", (HttpContext context) => ProtectedPageAsync(context));
 
+        // ---- ecc proxy ----
+
+        app.Map("/ecc-ui/{**path}", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed)
+            {
+                if (!gate.Context.IsAuthenticated)
+                {
+                    await context.ChallengeAsync(services.AuthScheme);
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await ServeAsync(context, "denied.html");
+                return;
+            }
+
+            var timeout = services.EccProxyActivityTimeout ?? TimeSpan.FromSeconds(130);
+            await EccProxy.ForwardAsync(context, services, timeout,
+                gate.Context.UserName, gate.Decision.Kind);
+        });
+
         // ---- api ----
 
         app.MapGet("/api/portal/state", async (HttpContext context) =>
@@ -299,6 +342,93 @@ public static class PortalApi
                 candidate.AllowedDomainGroups.Select(g => g.Name).ToList());
 
             return Results.Json(StateOf(candidate));
+        });
+
+        // ---- ecc key / status / settings ----
+
+        app.MapPost("/api/portal/ecc/key", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+            if (BadHeader(context) is { } bad) return bad;
+            if (!context.Request.HasJsonContentType()) return Error(StatusCodes.Status415UnsupportedMediaType, "Send JSON.");
+
+            var key = EccKeyStore.GenerateKey();
+            services.KeyStore.SetKey(key);
+
+            services.Audit.EccKeyGenerated(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote);
+
+            context.Response.Headers["Cache-Control"] = "no-store";
+            return Results.Json(new { key });
+        });
+
+        app.MapGet("/api/portal/ecc/status", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+
+            var key = services.KeyStore.GetKey();
+            if (string.IsNullOrEmpty(key))
+                return Results.Json(new { state = "no-key" });
+
+            // call ECC /api/ping with key, 3s timeout
+            var settings = services.Settings.Current;
+            if (PortalSettingsStore.ValidateEccBaseUrl(settings.EccBaseUrl, out var normalized) is not null)
+                return Results.Json(new { state = "unreachable" });
+
+            var eccBase = normalized!;
+            try
+            {
+                var invoker = EccProxy.GetOrCreateInvoker(services, context);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                cts.CancelAfter(TimeSpan.FromSeconds(3));
+                var req = new HttpRequestMessage(HttpMethod.Get, eccBase.TrimEnd('/') + "/api/ping");
+                req.Headers.TryAddWithoutValidation(PortalApi.EccKeyHeaderName, key);
+                using var resp = await invoker.SendAsync(req, cts.Token);
+                if (resp.StatusCode == HttpStatusCode.Unauthorized ||
+                    resp.StatusCode == HttpStatusCode.Forbidden ||
+                    EccProxy.IsLoginRedirect(resp))
+                    return Results.Json(new { state = "key-rejected" });
+                if (!resp.IsSuccessStatusCode)
+                    return Results.Json(new { state = "unreachable" });
+                using var doc = await System.Text.Json.JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(cts.Token), cancellationToken: cts.Token);
+                var root = doc.RootElement;
+                var product = root.TryGetProperty("product", out var p) ? p.GetString() : null;
+                var version = root.TryGetProperty("version", out var v) ? v.GetString() : null;
+                return Results.Json(new { state = "connected", product, version });
+            }
+            catch
+            {
+                return Results.Json(new { state = "unreachable" });
+            }
+        });
+
+        app.MapGet("/api/portal/ecc/settings", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+            return Results.Json(new { eccBaseUrl = services.Settings.Current.EccBaseUrl });
+        });
+
+        app.MapPut("/api/portal/ecc/settings", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+            if (BadHeader(context) is { } bad) return bad;
+            if (!context.Request.HasJsonContentType()) return Error(StatusCodes.Status415UnsupportedMediaType, "Send JSON.");
+
+            using var doc = await System.Text.Json.JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            var url = doc.RootElement.TryGetProperty("eccBaseUrl", out var u) ? u.GetString() : null;
+
+            if (PortalSettingsStore.ValidateEccBaseUrl(url, out var normalized) is string err)
+                return Error(StatusCodes.Status400BadRequest, err);
+
+            var current = services.Settings.Current;
+            var oldUrl = current.EccBaseUrl;
+            services.Settings.Update(s => s.EccBaseUrl = normalized!);
+            services.Audit.EccSettingsChanged(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote, oldUrl, normalized!);
+
+            return Results.Json(new { eccBaseUrl = normalized });
         });
     }
 }

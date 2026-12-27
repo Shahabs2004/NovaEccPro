@@ -19,14 +19,17 @@ public sealed class PortalSettingsStore
     private readonly string _path;
     private readonly Action<string>? _log;
     private PortalSettings _current;
+    private string? _eccProblem;
 
     public PortalSettingsStore(string folder, Action<string>? log = null)
     {
         _path = System.IO.Path.Combine(folder, "settings.json");
         _log = log;
-        _current = Load(out var problem);
+        _current = Load(out var problem, out var eccProblem);
         Problem = problem;
+        _eccProblem = eccProblem;
         if (problem is not null) _log?.Invoke(problem);
+        if (eccProblem is not null) _log?.Invoke("ECC disabled: " + eccProblem);
     }
 
     /// <summary>A copy: callers cannot change the live settings by accident.</summary>
@@ -39,6 +42,12 @@ public sealed class PortalSettingsStore
 
     /// <summary>Null when the file loaded cleanly. Bootstrap-only access is used while it is set.</summary>
     public string? Problem { get; }
+
+    /// <summary>Null when EccBaseUrl is usable; otherwise the ECC feature is disabled and the message is logged.</summary>
+    public string? EccProblem => _eccProblem;
+
+    /// <summary>True when the ECC feature is disabled due to a bad EccBaseUrl.</summary>
+    public bool EccDisabled => _eccProblem is not null;
 
     public void Save(PortalSettings settings)
     {
@@ -67,6 +76,7 @@ public sealed class PortalSettingsStore
         File.WriteAllText(temp, JsonSerializer.Serialize(settings, Json));
         File.Move(temp, _path, overwrite: true);
         _current = settings.Clone();
+        _eccProblem = ValidateEccBaseUrl(settings.EccBaseUrl, out _) is string err ? err : null;
     }
 
     private static void ValidateOrThrow(PortalSettings settings)
@@ -104,9 +114,10 @@ public sealed class PortalSettingsStore
         return null;
     }
 
-    private PortalSettings Load(out string? problem)
+    private PortalSettings Load(out string? problem, out string? eccProblem)
     {
         problem = null;
+        eccProblem = null;
         if (!File.Exists(_path)) return new PortalSettings();
 
         PortalSettings? loaded;
@@ -137,6 +148,41 @@ public sealed class PortalSettingsStore
             return new PortalSettings();
         }
 
+        // EccBaseUrl is validated separately: a bad value disables only the ECC feature.
+        if (ValidateEccBaseUrl(loaded.EccBaseUrl, out _) is string eccInvalid)
+        {
+            eccProblem = eccInvalid;
+        }
+
         return loaded;
+    }
+
+    public static string? ValidateEccBaseUrl(string? value, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(value)) return "The ECC base URL is required.";
+        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri))
+            return "The ECC base URL is not a valid URL.";
+        if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase))
+            return "The ECC base URL must use http.";
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+            return "The ECC base URL must not contain user info.";
+        if (!IsLoopbackHost(uri.Host))
+            return "The ECC base URL host must be loopback (127.0.0.1, ::1, or localhost).";
+        var port = uri.Port;
+        if (port < 1 || port > 65535)
+            return "The ECC base URL port must be between 1 and 65535.";
+
+        var builder = new UriBuilder(uri) { Path = string.Empty, Query = string.Empty };
+        normalized = builder.Uri.ToString().TrimEnd('/');
+        return null;
+    }
+
+    public static bool IsLoopbackHost(string host)
+    {
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(host, "127.0.0.1", StringComparison.Ordinal)) return true;
+        if (string.Equals(host, "::1", StringComparison.Ordinal)) return true;
+        return false;
     }
 }

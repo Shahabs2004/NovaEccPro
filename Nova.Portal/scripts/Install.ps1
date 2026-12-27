@@ -145,9 +145,15 @@ if ($PSCmdlet.ShouldProcess($serviceName, "Set failure recovery")) {
     Write-Info "Recovery set: restart/60000, restart/60000, restart/300000."
 }
 
-if ($PSCmdlet.ShouldProcess($DataFolder, "Grant the service account access to the data folder")) {
+if ($PSCmdlet.ShouldProcess($DataFolder, "Restrict the data folder ACL")) {
+    # Grant explicit entries FIRST, then remove inherited Users/Authenticated Users,
+    # so the service never loses access while inheritance is being removed.
+    & icacls $DataFolder /grant "SYSTEM:(OI)(CI)F" | Out-Null
+    & icacls $DataFolder /grant "Administrators:(OI)(CI)F" | Out-Null
     & icacls $DataFolder /grant "${account}:(OI)(CI)M" | Out-Null
-    Write-Info "Granted Modify on $DataFolder to $account."
+    & icacls $DataFolder /inheritance:r | Out-Null
+    & icacls $DataFolder /remove "Users" "Authenticated Users" 2>$null | Out-Null
+    Write-Info "Data folder restricted: SYSTEM and Administrators full control, $account Modify, no Users/Authenticated Users."
 }
 
 if ($WhatIfPreference) {
