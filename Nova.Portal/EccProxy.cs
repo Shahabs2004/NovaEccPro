@@ -343,15 +343,16 @@ public static class EccProxy
         public override async ValueTask<bool> TransformResponseAsync(HttpContext context, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)
         {
             if (proxyResponse is null) return true;
-            proxyResponse.Headers.Remove("Set-Cookie");
-            context.Response.Headers.Remove("Set-Cookie");
 
+            // Work out the Location rewrite and the reject check BEFORE any upstream header
+            // is copied. ECC headers (Content-Type, Set-Cookie, WWW-Authenticate, ...) must
+            // never reach the portal's own problem page or JSON 502.
+            Uri? newLoc = null;
+            var bad = false;
             if (proxyResponse.Headers.Location is not null)
             {
                 var loc = proxyResponse.Headers.Location;
                 var eccBaseUri = new Uri(_eccBase);
-                Uri? newLoc = null;
-                bool bad = false;
                 if (!loc.IsAbsoluteUri)
                 {
                     if (loc.OriginalString.StartsWith("/"))
@@ -376,17 +377,12 @@ public static class EccProxy
                         bad = true;
                     }
                 }
+            }
 
-                if (bad)
-                {
-                    context.Items["EccBadLocation"] = true;
-                    return false;
-                }
-                if (newLoc is not null)
-                {
-                    proxyResponse.Headers.Location = newLoc;
-                    context.Response.Headers["Location"] = newLoc.ToString();
-                }
+            if (bad)
+            {
+                context.Items["EccBadLocation"] = true;
+                return false;
             }
 
             var rejected = proxyResponse.StatusCode == HttpStatusCode.Unauthorized ||
@@ -399,10 +395,31 @@ public static class EccProxy
                 return false;
             }
 
+            // Do not forward cookies or the upstream Location and security headers to the base copy.
+            proxyResponse.Headers.Remove("Set-Cookie");
             proxyResponse.Headers.Remove("Content-Security-Policy");
             proxyResponse.Headers.Remove("X-Frame-Options");
-            proxyResponse.Headers.TryAddWithoutValidation("Content-Security-Policy", EccAreaCsp);
-            proxyResponse.Headers.TryAddWithoutValidation("X-Frame-Options", "SAMEORIGIN");
+            if (newLoc is not null)
+            {
+                proxyResponse.Headers.Location = newLoc;
+            }
+
+            // Copy all upstream response and content headers (Content-Type, Cache-Control, ETag, ...).
+            if (!await base.TransformResponseAsync(context, proxyResponse, cancellationToken))
+                return false;
+
+            // Portal overrides, applied after the copy.
+            if (proxyResponse.Headers.TryGetValues("Cache-Control", out var upstreamCache))
+            {
+                context.Response.Headers.Remove("Cache-Control");
+                context.Response.Headers["Cache-Control"] = upstreamCache.ToArray();
+            }
+            context.Response.Headers.Remove("Set-Cookie");
+            context.Response.Headers.Remove("Location");
+            if (newLoc is not null)
+            {
+                context.Response.Headers["Location"] = newLoc.ToString();
+            }
             context.Response.Headers.Remove("Content-Security-Policy");
             context.Response.Headers.Remove("X-Frame-Options");
             context.Response.Headers["Content-Security-Policy"] = EccAreaCsp;
