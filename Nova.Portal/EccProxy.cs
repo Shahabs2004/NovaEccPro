@@ -414,7 +414,10 @@ public static class EccProxy
                 context.Response.Headers.Remove("Cache-Control");
                 context.Response.Headers["Cache-Control"] = upstreamCache.ToArray();
             }
-            context.Response.Headers.Remove("Set-Cookie");
+            // Do NOT remove Set-Cookie here: the portal's own session cookie was added to
+            // context.Response by the sign-in code before forwarding, and removing it here
+            // would drop it. Upstream cookies were already stripped from proxyResponse above,
+            // so the base copy cannot leak them.
             context.Response.Headers.Remove("Location");
             if (newLoc is not null)
             {
