@@ -75,7 +75,7 @@ Programmer: Shahab Sadeghi
 ------------------------------------------------------------------------
   Mode          : SQL
   SQL Server    : localhost / PhoneBook
-  Listening     : http://0.0.0.0:8080
+  Listening     : http://192.0.2.10:8080;http://127.0.0.1:8080
   Dashboard     : http://localhost:8080/
   CUCM endpoint : http://<server-name>:8080/ecc
 ```
@@ -93,8 +93,9 @@ Programmer: Shahab Sadeghi
    The SQL login needs `CREATE DATABASE` once (dbcreator), or create the database yourself
    in advance and the app will only create the tables.
 
-4. **Listening port & endpoint** — set the port and, for a network server, bind address `0.0.0.0`.
-   Save, then restart the app for a port change to take effect.
+4. **Listening port & endpoint** — set the port and CUCM path. The listen address comes from the
+   registration code, not from the bind address field. ECC also listens on `127.0.0.1` for the
+   Nova portal. Save, then restart the app for a port change to take effect.
 
 5. **Numbers DB** — add contacts, or **Import & Test → Import** a CSV with two columns
    `Number,Name` (a header row is optional; `Name,Number` is detected too).

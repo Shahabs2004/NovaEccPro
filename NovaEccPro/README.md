@@ -34,9 +34,17 @@ XACML 2.0 route requests (`urn:oasis:names:tc:xacml:2.0:context:schema:os`) carr
 - The External Call Control Profile accepts two URIs (active/standby) — point one at each server for redundancy.
 - `HEAD` is answered with `200 OK` for CUCM health checks; `POST` is the route request.
 
-## Listening port
+## Listening address and port
 
-Set it in **SQL & Settings → Listening port & endpoint** (port, bind address, CUCM path), or override a
+The listen address comes from the registration code, not from the **Bind address** field.
+ECC checks each local IPv4 address against the code (MD5 of the address with the `NovaEccPro`
+salt) and listens on the matching address. When no address matches, it listens on `127.0.0.1`.
+When the matching address is not loopback, ECC also listens on `127.0.0.1` on the same port,
+so the Nova portal can reach ECC over loopback. The **Bind address** field in
+**SQL & Settings → Listening port & endpoint** and the `--bind` console option are saved,
+but they do not change the listen address.
+
+Set the port in **SQL & Settings → Listening port & endpoint** (port, CUCM path), or override a
 console run with `--port 8443`. Saving a new port shows "restart required": restart the service
 (`--stop`, `--start`) or close and reopen the console app to apply it. The dashboard header always shows
 the port the process is actually bound to.
@@ -57,7 +65,8 @@ NovaEccPro.exe
 ```
 
 Console mode prints the CUCM endpoint(s) it is serving and keeps the dashboard on
-`http://localhost:8080/`. Use `--port` and `--bind` to override the port/bind address for one run.
+`http://localhost:8080/`. Use `--port` to override the port for one run. `--bind` is accepted and
+saved, but it does not change the listen address.
 
 Publish a self-contained, dependency-free folder:
 
@@ -87,11 +96,11 @@ Windows DPAPI (machine scope), never in plain text. All settings can be edited f
 |---|---|
 | SQL Server | server, database, Windows/SQL auth, user, password, encrypt, trust certificate, connect timeout |
 | Lookup | parameterised statement (`@number`), cache seconds, command timeout, SQL/TEST mode |
-| Endpoint | HTTP port, bind address, ECC path |
+| Endpoint | HTTP port, bind address (saved only, does not set the listen address), ECC path |
 | Security | ECC API key (`X-Api-Key`), dashboard token, CUCM address allow list (`10.7.7.*` supported) |
 | TEST mode | test caller ID + display name |
 
-`Port`, `BindAddress` and `EccPath` changes need a restart; everything else applies immediately.
+`Port` and `EccPath` changes need a restart; everything else applies immediately. The listen address comes from the registration code, and ECC also listens on `127.0.0.1` for the Nova portal.
 
 ## First run: database creation
 
