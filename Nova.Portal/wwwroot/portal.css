@@ -119,3 +119,30 @@ button.primary, button[type="submit"] {
   cursor: pointer;
   padding: 2px 6px;
 }
+
+.ecc-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+body.ecc-active {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+body.ecc-active main {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+body.ecc-active #view-ecc {
+  height: 100%;
+}
