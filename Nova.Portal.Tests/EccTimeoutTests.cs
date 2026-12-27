@@ -37,6 +37,13 @@ public class EccTimeoutTests
             var client = host.Client(TestData.UserName, TestData.GroupSid);
             var r = await client.GetAsync("/ecc-ui/api/ping");
             Assert.Equal(HttpStatusCode.BadGateway, r.StatusCode);
+            var body = await r.Content.ReadAsStringAsync();
+            Assert.Contains(EccProxy.DidNotAnswerMessage, body);
+            var logDir = Path.Combine(host.Folder, "logs");
+            var file = Directory.GetFiles(logDir).First();
+            var auditText = File.ReadAllText(Path.Combine(logDir, file));
+            Assert.Contains("\"ecc-request\"", auditText);
+            Assert.Contains("\"upstreamStatus\":502", auditText);
         }
     }
 

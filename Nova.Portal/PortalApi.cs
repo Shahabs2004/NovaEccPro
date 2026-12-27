@@ -17,7 +17,8 @@ public sealed record PortalServices(
     IEccKeyStore KeyStore,
     string AuthScheme = NegotiateDefaults.AuthenticationScheme,
     Func<HttpContext, PortalAddresses>? Addresses = null,
-    TimeSpan? EccProxyActivityTimeout = null);
+    TimeSpan? EccProxyActivityTimeout = null,
+    Func<HttpMessageInvoker>? EccProxyInvokerFactory = null);
 
 public sealed record AccessPutGroup(string? Name);
 
@@ -38,6 +39,7 @@ public static class PortalApi
     public static void Configure(WebApplicationBuilder builder, PortalServices services)
     {
         builder.Services.AddSingleton(services);
+        builder.Services.AddSingleton<HttpMessageInvoker>(_ => EccProxy.CreateInvoker());
         builder.Services.AddReverseProxy();
         builder.WebHost.ConfigureKestrel(k =>
         {
@@ -216,7 +218,6 @@ public static class PortalApi
                     return;
                 }
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                EccProxy.SetEccHeaders(context);
                 await ServeAsync(context, "denied.html");
                 return;
             }
@@ -378,17 +379,19 @@ public static class PortalApi
             var eccBase = normalized!;
             try
             {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+                var invoker = EccProxy.GetOrCreateInvoker(services, context);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                cts.CancelAfter(TimeSpan.FromSeconds(3));
                 var req = new HttpRequestMessage(HttpMethod.Get, eccBase.TrimEnd('/') + "/api/ping");
                 req.Headers.TryAddWithoutValidation(PortalApi.EccKeyHeaderName, key);
-                var resp = await http.SendAsync(req, context.RequestAborted);
+                using var resp = await invoker.SendAsync(req, cts.Token);
                 if (resp.StatusCode == HttpStatusCode.Unauthorized ||
                     resp.StatusCode == HttpStatusCode.Forbidden ||
                     EccProxy.IsLoginRedirect(resp))
                     return Results.Json(new { state = "key-rejected" });
                 if (!resp.IsSuccessStatusCode)
                     return Results.Json(new { state = "unreachable" });
-                using var doc = await System.Text.Json.JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(context.RequestAborted), cancellationToken: context.RequestAborted);
+                using var doc = await System.Text.Json.JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(cts.Token), cancellationToken: cts.Token);
                 var root = doc.RootElement;
                 var product = root.TryGetProperty("product", out var p) ? p.GetString() : null;
                 var version = root.TryGetProperty("version", out var v) ? v.GetString() : null;
@@ -423,11 +426,6 @@ public static class PortalApi
             var current = services.Settings.Current;
             var oldUrl = current.EccBaseUrl;
             services.Settings.Update(s => s.EccBaseUrl = normalized!);
-            // audit with old/new URL.
-            // We'll log via a generic audit line. PortalAudit has no dedicated kind. Add AuditEventKind.EccSettingsChanged?
-            // Simpler: reuse EccRequest audit with method PUT, path /api/portal/ecc/settings. But requirement wants old/new URL.
-            // PortalAudit.ToJsonLine doesn't include old/new for ecc-request. Add fields? 
-            // For now, audit as access-changed-like? No. Let me add a new audit kind EccSettingsChanged with old/new.
             services.Audit.EccSettingsChanged(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote, oldUrl, normalized!);
 
             return Results.Json(new { eccBaseUrl = normalized });

@@ -35,6 +35,8 @@ public sealed class EccKeyStore : IEccKeyStore
     private readonly IKeyProtector _protector;
     private readonly Action<string>? _log;
     private readonly object _gate = new();
+    private string? _cachedKey;
+    private bool _loaded;
 
     public EccKeyStore(string dataFolder, IKeyProtector? protector = null, Action<string>? log = null)
     {
@@ -49,18 +51,26 @@ public sealed class EccKeyStore : IEccKeyStore
     {
         lock (_gate)
         {
-            if (!System.IO.File.Exists(_path)) return null;
+            if (_loaded) return _cachedKey;
+            if (!System.IO.File.Exists(_path))
+            {
+                _cachedKey = null;
+                _loaded = true;
+                return null;
+            }
             try
             {
                 var bytes = System.IO.File.ReadAllBytes(_path);
                 var plain = _protector.Unprotect(bytes);
-                return Encoding.UTF8.GetString(plain);
+                _cachedKey = Encoding.UTF8.GetString(plain);
             }
             catch (Exception e)
             {
                 _log?.Invoke("ecc.key could not be read: " + e.Message);
-                return null;
+                _cachedKey = null;
             }
+            _loaded = true;
+            return _cachedKey;
         }
     }
 
@@ -78,6 +88,8 @@ public sealed class EccKeyStore : IEccKeyStore
             var temp = _path + ".tmp";
             System.IO.File.WriteAllBytes(temp, protectedBytes);
             System.IO.File.Move(temp, _path, overwrite: true);
+            _cachedKey = key;
+            _loaded = true;
         }
     }
 
@@ -93,6 +105,8 @@ public sealed class EccKeyStore : IEccKeyStore
             {
                 _log?.Invoke("ecc.key could not be cleared: " + e.Message);
             }
+            _cachedKey = null;
+            _loaded = true;
         }
     }
 
