@@ -48,7 +48,8 @@ var services = new PortalServices(
     new PortalSessions(clock),
     new PortalAuditService(dataFolder, clock, message => Console.Error.WriteLine("Nova.Portal audit: " + message)),
     clock,
-    new NtAccountGroupResolver());
+    new NtAccountGroupResolver(),
+    new EccKeyStore(dataFolder, log: message => Console.Error.WriteLine("Nova.Portal ecc key: " + message)));
 
 PortalApi.Configure(builder, services);
 

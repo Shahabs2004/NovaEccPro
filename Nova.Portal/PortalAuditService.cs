@@ -65,6 +65,20 @@ public sealed class PortalAuditService
     public void Signout(string user, AccessKind kind, IPAddress? remote) =>
         Write(Entry(AuditEventKind.Signout, user, kind, remote));
 
+    public void EccKeyGenerated(string user, AccessKind kind, IPAddress? remote) =>
+        Write(Entry(AuditEventKind.EccKeyGenerated, user, kind, remote));
+
+    public void EccSettingsChanged(string user, AccessKind kind, IPAddress? remote, string oldValue, string newValue) =>
+        Write(new AuditEntry(_clock.GetUtcNow(), PortalAudit.EventName(AuditEventKind.EccSettingsChanged),
+            user, PortalAudit.KindName(kind), PortalAudit.Address(remote),
+            OldValue: oldValue, NewValue: newValue));
+
+    public void EccRequest(string user, AccessKind kind, IPAddress? remote,
+        string method, string path, int upstreamStatus, long durationMs) =>
+        Write(new AuditEntry(_clock.GetUtcNow(), PortalAudit.EventName(AuditEventKind.EccRequest),
+            user, PortalAudit.KindName(kind), PortalAudit.Address(remote),
+            Method: method, Path: path, UpstreamStatus: upstreamStatus, DurationMs: durationMs));
+
     /// <summary>Deletes audit files older than the retention period.</summary>
     public void Cleanup()
     {

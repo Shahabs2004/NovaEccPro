@@ -10,10 +10,10 @@
   <header>
     <nav>
       <span class="brand">NOVA</span>
-      <a href="/">ECC</a>
-      <a href="/">CDR</a>
-      <a href="/">IVR</a>
-      <a href="/" class="active">Global Settings</a>
+      <a href="#ecc" data-route="ecc">ECC</a>
+      <a href="#cdr" data-route="cdr" class="disabled" aria-disabled="true">CDR (coming soon)</a>
+      <a href="#ivr" data-route="ivr" class="disabled" aria-disabled="true">IVR (coming soon)</a>
+      <a href="#settings" data-route="settings" class="active">Global Settings</a>
     </nav>
     <div class="who">
       <span id="who">-</span>
@@ -22,11 +22,19 @@
   </header>
 
   <main>
-    <section class="card">
-      <h1>Not moved here yet</h1>
-      <p>The ECC, CDR and IVR pages will move into this portal in a later step. Use the old pages until then.</p>
+    <section class="view" id="view-ecc" hidden>
+      <iframe id="ecc-frame" src="/ecc-ui/" title="ECC" style="width:100%;height:calc(100vh - 120px);border:0"></iframe>
     </section>
 
+    <section class="view" id="view-cdr" hidden>
+      <div class="card"><h1>CDR</h1><p>Coming soon.</p></div>
+    </section>
+
+    <section class="view" id="view-ivr" hidden>
+      <div class="card"><h1>IVR</h1><p>Coming soon.</p></div>
+    </section>
+
+    <section class="view" id="view-settings" >
     <section class="card">
       <h2>Access</h2>
       <p>Only members of these Windows groups can open the portal from the network. The SID is saved with each name.</p>
@@ -52,6 +60,26 @@
 
       <p id="message" class="muted" role="status"></p>
       <button id="save" type="button" class="primary">Save changes</button>
+    </section>
+
+    <section class="card">
+      <h2>ECC connection</h2>
+      <p>Status: <strong id="ecc-status">unknown</strong> <button id="ecc-status-refresh" type="button">Refresh</button></p>
+      <div class="row">
+        <label>ECC base URL <input id="ecc-url" type="text" placeholder="http://127.0.0.1:8080"></label>
+        <button id="ecc-url-save" type="button">Save</button>
+      </div>
+      <div class="row">
+        <button id="ecc-generate-key" type="button">Generate key</button>
+      </div>
+      <div id="ecc-key-box" hidden>
+        <p>One-time key (copy now, clears when you leave):</p>
+        <input id="ecc-key-value" type="text" readonly>
+        <button id="ecc-key-copy" type="button">Copy</button>
+      </div>
+      <p class="muted">Open ECC at its own address, Settings tab, Portal key, paste, Save.</p>
+      <p id="ecc-note" class="muted" role="status"></p>
+    </section>
     </section>
   </main>
 

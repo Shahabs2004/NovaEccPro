@@ -26,6 +26,7 @@ public sealed class TestHost : IAsyncDisposable
     public PortalAuditService Audit { get; }
     public FakeGroupResolver Groups { get; }
     public ManualClock Clock { get; }
+    public EccKeyStore KeyStore { get; set; } = null!;
     public Uri Address { get; private set; } = new("http://127.0.0.1/");
 
     /// <summary>The address the server believes the next request came from.</summary>
@@ -54,7 +55,7 @@ public sealed class TestHost : IAsyncDisposable
     }
 
     public static async Task<TestHost> StartAsync(Action<PortalSettings>? configure = null,
-        Action<FakeGroupResolver>? groups = null)
+        Action<FakeGroupResolver>? groups = null, TimeSpan? eccTimeout = null)
     {
         var folder = Path.Combine(Path.GetTempPath(), "novaportal-web-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -78,10 +79,12 @@ public sealed class TestHost : IAsyncDisposable
         var audit = new PortalAuditService(folder, clock);
         var resolver = new FakeGroupResolver();
         groups?.Invoke(resolver);
+        var keyStore = new EccKeyStore(folder);
 
         var host = new TestHost(folder, store, sessions, audit, resolver, clock);
+        host.KeyStore = keyStore;
         PortalApi.Configure(builder, new PortalServices(store, sessions, audit, clock, resolver,
-            TestAuthHandler.SchemeName, _ => new PortalAddresses(host.Remote, host.Local)));
+            keyStore, TestAuthHandler.SchemeName, _ => new PortalAddresses(host.Remote, host.Local), eccTimeout));
 
         var app = builder.Build();
         PortalApi.Map(app);

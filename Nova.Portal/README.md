@@ -50,6 +50,7 @@ code; the file may be missing.
 | `EmergencyGroupName` | `NovaPortalAdmins` | local group name |
 | `EmergencyGroupSid` | `""` | SID of that group, set when the Access page is saved |
 | `AllowedDomainGroups` | `[]` | list of `{ "Name": "...", "Sid": "..." }` |
+| `EccBaseUrl` | `http://127.0.0.1:8080` | ECC base URL (http, loopback host only) |
 
 If `settings.json` is invalid, the portal logs a clear error and uses bootstrap-only access. It
 never opens access.
@@ -119,6 +120,12 @@ setspn -A HTTP/<alias> <service-account>
 ```
 
 Do not add an SPN for a name that another service already uses.
+
+## ECC connection
+
+The portal proxies ECC at `/ecc-ui/`. Generate a key under Global Settings, then paste it into the ECC page (Settings tab, Portal key). Sign in is Windows sign-in; the ECC key is stored with machine-scope DPAPI and protected by the data folder ACL; anyone who can read that folder as an administrator can use the key.
+
+ECC pages contain inline scripts, so the ECC area uses `script-src 'self' 'unsafe-inline'`. The rest of the portal keeps the strict policy (`frame-ancestors 'none'`). Moving ECC scripts into app.js is a possible later ECC change.
 
 ## First run
 
