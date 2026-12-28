@@ -129,7 +129,7 @@ ECC pages contain inline scripts, so the ECC area uses `script-src 'self' 'unsaf
 
 ## First run
 
-1. On the server console, sign in as a local administrator at `https://localhost:8443`.
+1. On the server console, sign in as a local administrator at `http://127.0.0.1:8443` (or `https://localhost:8443` when a certificate is configured).
 2. The portal uses bootstrap access. Add the first allowed domain group and the emergency
    group, then save.
 3. Bootstrap access closes as soon as one group exists.

@@ -55,7 +55,7 @@ else {
 
 Write-Host ""
 Write-Host "To remove the firewall rule by hand:"
-Write-Host "  netsh advfirewall firewall delete rule name=\"NovaPortal-HTTPS\""
+Write-Host "  netsh advfirewall firewall delete rule name=`"NovaPortal-HTTPS`""
 Write-Host "To remove the local group by hand (after you remove its members):"
 Write-Host "  net localgroup NovaPortalAdmins /delete"
 Write-Host ""

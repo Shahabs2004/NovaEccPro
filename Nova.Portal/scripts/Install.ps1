@@ -174,7 +174,7 @@ if ($CertificateThumbprint -ne "") {
 Write-Host ""
 Write-Host "Manual steps for the owner (this script does not do them):"
 Write-Host "  1. Firewall rule:"
-Write-Host "       netsh advfirewall firewall add rule name=\"NovaPortal-HTTPS\" dir=in action=allow protocol=TCP localport=8443"
+Write-Host "       netsh advfirewall firewall add rule name=`"NovaPortal-HTTPS`" dir=in action=allow protocol=TCP localport=8443"
 Write-Host "  2. Local emergency group:"
 Write-Host "       net localgroup NovaPortalAdmins /add"
 Write-Host "  3. Local emergency account (you are asked for its password):"
@@ -192,6 +192,8 @@ if ($Start) {
     }
 }
 
-Write-Host ""
-Write-Host "Install complete."
+if (-not $WhatIfPreference) {
+    Write-Host ""
+    Write-Host "Install complete."
+}
 exit 0

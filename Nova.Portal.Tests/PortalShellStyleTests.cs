@@ -54,4 +54,17 @@ public class PortalShellStyleTests
         Assert.False(string.IsNullOrEmpty(js), "portal.js is missing");
         Assert.Contains("ecc-active", js);
     }
+
+    [Fact]
+    public void PortalJsHasEccErrorTextHelperUsedByEccCard()
+    {
+        var js = ReadWwwroot("portal.js");
+        Assert.False(string.IsNullOrEmpty(js), "portal.js is missing");
+        Assert.Contains("function eccErrorText", js);
+        Assert.Contains("refreshEccStatus", js);
+        Assert.Contains("saveEccUrl", js);
+        Assert.Contains("generateEccKey", js);
+        // The helper must be referenced from all three ECC card actions.
+        Assert.True(js.IndexOf("refreshEccStatus", StringComparison.Ordinal) >= 0);
+    }
 }

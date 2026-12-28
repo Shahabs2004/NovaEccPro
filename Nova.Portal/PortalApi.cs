@@ -22,7 +22,10 @@ public sealed record PortalServices(
 
 public sealed record AccessPutGroup(string? Name);
 
-public sealed record AccessPutRequest(string? EmergencyGroupName, List<AccessPutGroup>? AllowedDomainGroups);
+public sealed record AccessPutRequest(
+    string? EmergencyGroupName,
+    List<AccessPutGroup>? AllowedDomainGroups,
+    [property: System.Text.Json.Serialization.JsonPropertyName("confirmLockout")] bool ConfirmLockout = false);
 
 public static class PortalApi
 {
@@ -325,7 +328,7 @@ public static class PortalApi
                 candidate.AllowedDomainGroups.Add(new GroupEntry(name, resolution.Sid!));
             }
 
-            var guard = AccessChangeGuard.Check(gate.Context, AccessSettings.From(current), AccessSettings.From(candidate));
+            var guard = AccessChangeGuard.CheckWithConfirmation(gate.Context, AccessSettings.From(current), AccessSettings.From(candidate), body.ConfirmLockout);
             if (!guard.Allowed) return Error(StatusCodes.Status409Conflict, guard.Message ?? AccessChangeGuard.LockOutMessage);
 
             try

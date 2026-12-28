@@ -60,5 +60,18 @@ if (!plan.UseHttps)
     app.Logger.LogWarning("No certificate is configured. The portal listens on loopback over HTTP only.");
 
 PortalApi.Map(app);
-app.Run();
-return 0;
+try
+{
+    app.Run();
+    return 0;
+}
+catch (Exception ex)
+{
+    var message = PortalPortInUse.GetMessage(ex);
+    if (message is not null)
+    {
+        Console.Error.WriteLine(message);
+        return 1;
+    }
+    throw;
+}
