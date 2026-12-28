@@ -209,7 +209,7 @@ public class PortalEndpointTests
         Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("/api/portal/access")).StatusCode);
 
         var emergency = host.Client(TestData.UserName, TestData.EmergencySid);
-        var cleared = await emergency.SendAsync(Put("/api/portal/access", new { emergencyGroupName = TestData.EmergencyGroupName, allowedDomainGroups = Array.Empty<object>(), confirmLockout = true }));
+        var cleared = await emergency.SendAsync(Put("/api/portal/access", AccessBody()));
         Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/portal/access")).StatusCode);
     }
@@ -246,7 +246,7 @@ public class PortalEndpointTests
         await using var host = await HostAsync();
 
         var response = await host.Client(TestData.UserName, TestData.EmergencySid)
-            .SendAsync(Put("/api/portal/access", new { emergencyGroupName = TestData.EmergencyGroupName, allowedDomainGroups = Array.Empty<object>(), confirmLockout = true }));
+            .SendAsync(Put("/api/portal/access", AccessBody()));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Empty(host.Settings.Current.AllowedDomainGroups);

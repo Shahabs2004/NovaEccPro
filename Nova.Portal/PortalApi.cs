@@ -329,7 +329,12 @@ public static class PortalApi
             }
 
             var guard = AccessChangeGuard.CheckWithConfirmation(gate.Context, AccessSettings.From(current), AccessSettings.From(candidate), body.ConfirmLockout);
-            if (!guard.Allowed) return Error(StatusCodes.Status409Conflict, guard.Message ?? AccessChangeGuard.LockOutMessage);
+            if (!guard.Allowed)
+            {
+                if (guard.Confirmable)
+                    return Results.Json(new { error = guard.Message, confirmable = true }, statusCode: StatusCodes.Status409Conflict);
+                return Error(StatusCodes.Status409Conflict, guard.Message ?? AccessChangeGuard.LockOutMessage);
+            }
 
             try
             {

@@ -70,6 +70,7 @@ catch (Exception ex)
     var message = PortalPortInUse.GetMessage(ex);
     if (message is not null)
     {
+        app.Logger.LogCritical("{Message}", message);
         Console.Error.WriteLine(message);
         return 1;
     }

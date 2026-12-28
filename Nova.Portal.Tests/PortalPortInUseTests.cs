@@ -20,10 +20,19 @@ public class PortalPortInUseTests
         Assert.NotNull(PortalPortInUse.GetMessage(ex));
     }
 
-    [Fact]
-    public void ReturnsMessageForIOExceptionWrappingSocketException()
+    [Theory]
+    [InlineData(10013)]
+    [InlineData(10048)]
+    public void ReturnsMessageForIOExceptionWrappingSocketException(int code)
     {
-        var ex = new IOException("bind failed", new SocketException(10048));
+        var ex = new IOException("bind failed", new SocketException(code));
+        Assert.NotNull(PortalPortInUse.GetMessage(ex));
+    }
+
+    [Fact]
+    public void ReturnsMessageForNestedIOExceptionWrappingSocketException()
+    {
+        var ex = new IOException("outer", new IOException("inner", new SocketException(10013)));
         Assert.NotNull(PortalPortInUse.GetMessage(ex));
     }
 

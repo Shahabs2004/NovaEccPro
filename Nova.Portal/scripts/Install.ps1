@@ -183,7 +183,7 @@ Write-Host "       net localgroup NovaPortalAdmins <emergency-account> /add"
 Write-Host "  4. SPN: the machine account registers HTTP/<computer-name> automatically."
 Write-Host "     Check it with: setspn -Q HTTP/<computer-name>"
 Write-Host "     Add a DNS alias SPN only when one is missing: setspn -A HTTP/<alias> <service-account>"
-Write-Host "  5. First run: sign in on the server console at https://localhost:8443 as a local administrator."
+Write-Host "  5. First run: on the server console, sign in at http://localhost:8443 as a local administrator (https when a certificate is configured)."
 
 if ($Start) {
     if ($PSCmdlet.ShouldProcess($serviceName, "Start the service")) {

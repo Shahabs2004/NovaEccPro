@@ -1,6 +1,6 @@
 namespace Nova.Portal;
 
-public sealed record GuardResult(bool Allowed, string? Message)
+public sealed record GuardResult(bool Allowed, string? Message, bool Confirmable = false)
 {
     public static readonly GuardResult Ok = new(true, null);
     public static GuardResult Refuse(string message) => new(false, message);
@@ -11,6 +11,9 @@ public static class AccessChangeGuard
 {
     public const string LockOutMessage =
         "Saving this list would remove your own access. Add a group you are a member of, or ask an emergency administrator.";
+
+    public const string ConfirmLockoutMessage =
+        "Saving this list will lock you out of the portal. Confirm to apply it anyway.";
 
     public static GuardResult Check(AccessContext saver, AccessSettings current, AccessSettings candidate)
     {
@@ -32,26 +35,8 @@ public static class AccessChangeGuard
             return after.Allowed ? GuardResult.Ok : GuardResult.Refuse(LockOutMessage);
         }
 
-        // Bootstrap or emergency saver: warn when the new allowed list contains none of
-        // the saver's own session SIDs, unless the saver explicitly confirms the lock-out.
-        var saverSids = new HashSet<string>(
-            (saver.GroupSids ?? Array.Empty<string>()).Where(SidFormat.IsValid),
-            StringComparer.OrdinalIgnoreCase);
-        var overlap = (candidate.AllowedDomainGroups ?? Array.Empty<GroupEntry>())
-            .Any(g => g is not null && SidFormat.IsValid(g.Sid) && saverSids.Contains(g.Sid!));
-
-        if (!overlap && !confirmed)
-            return GuardResult.Refuse(LockOutMessage);
-
-        return GuardResult.Ok;
+        // Emergency or bootstrap saver: a real lock-out needs explicit confirmation.
+        if (AccessEvaluator.Evaluate(saver, candidate).Allowed) return GuardResult.Ok;
+        return confirmed ? GuardResult.Ok : new GuardResult(false, ConfirmLockoutMessage, true);
     }
-
-    public static GuardResult Check(AccessContext saver, AccessSettings current, AccessSettings candidate, bool confirmed) =>
-        CheckWithConfirmation(saver, current, candidate, confirmed);
-
-    public static GuardResult CheckConfirmed(AccessContext saver, AccessSettings current, AccessSettings candidate, bool confirmed = true) =>
-        CheckWithConfirmation(saver, current, candidate, confirmed);
-
-    public static GuardResult CheckWithConfirm(AccessContext saver, AccessSettings current, AccessSettings candidate, bool confirmed = false) =>
-        CheckWithConfirmation(saver, current, candidate, confirmed);
 }

@@ -36,6 +36,18 @@ allowed group get `403` and are never challenged again. Public pages (`login.htm
 The emergency account must be a **local** account on the server. A domain account may need a
 domain controller, so it is not reliable when the domain is down.
 
+## Emergency sign-in
+
+1. Create a local group on the server (default `NovaPortalAdmins`): `net localgroup NovaPortalAdmins /add`.
+2. Create a dedicated local account and add it to the group:
+   `net user <emergency-account> * /add` and `net localgroup NovaPortalAdmins <emergency-account> /add`.
+3. Set the account to never expire and keep the password in a password safe.
+4. Sign in to the portal and SAVE the group under Global Settings > Emergency group. This
+   stores the group SID. Until then the emergency path is inactive.
+5. Use it by logging on to the server itself in a real session (console or RDP) and open
+   `http://localhost:<Port>`. A browser started with `runas` may not send Windows credentials
+   and is not a valid test.
+
 ## Settings
 
 `%ProgramData%\NovaPortal\settings.json`. No secrets are stored in it. Writes use a temporary
@@ -127,12 +139,25 @@ The portal proxies ECC at `/ecc-ui/`. Generate a key under Global Settings, then
 
 ECC pages contain inline scripts, so the ECC area uses `script-src 'self' 'unsafe-inline'`. The rest of the portal keeps the strict policy (`frame-ancestors 'none'`). Moving ECC scripts into app.js is a possible later ECC change.
 
+When ECC does not answer, the ECC area shows "ECC did not answer" and retries every 10 seconds.
+
 ## First run
 
-1. On the server console, sign in as a local administrator at `http://127.0.0.1:8443` (or `https://localhost:8443` when a certificate is configured).
+With no certificate the portal listens on `http://localhost:<Port>` (loopback only). The default `Port` is `8443`. If the port is taken (for example by HTTP.sys), set `{ "Port": 8444 }` in `%ProgramData%\NovaPortal\settings.json` and restart the service.
+
+1. On the server console, sign in as a local administrator at `http://localhost:8443` (`https://localhost:8443` when a certificate is configured).
 2. The portal uses bootstrap access. Add the first allowed domain group and the emergency
    group, then save.
 3. Bootstrap access closes as soon as one group exists.
+
+## Update to a new package
+
+1. Stop the service: `sc.exe stop NovaPortal`.
+2. Wait until the service is stopped (`sc.exe query NovaPortal`).
+3. Copy the new package: `robocopy <package> <install folder> /E`. Never use `/MIR`.
+4. Start the service: `sc.exe start NovaPortal`.
+
+Settings in `%ProgramData%` are kept. In PowerShell use `sc.exe`, not `sc`.
 
 ## Uninstall
 

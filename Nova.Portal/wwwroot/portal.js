@@ -44,9 +44,9 @@ function updateEmergencyStatus() {
   const el = $("emergency-status");
   if (!el) return;
   if (!emergencySid) {
-    el.textContent = "Emergency group: inactive";
+    el.textContent = "Emergency sign-in is not active: save the emergency group first.";
   } else {
-    el.textContent = "Emergency group: active (" + (emergencyName || "") + ")";
+    el.textContent = "Emergency sign-in is active for group " + (emergencyName || "") + ".";
   }
 }
 
@@ -89,7 +89,7 @@ async function save(confirmed) {
   if (!response.ok) {
     const problem = await response.json().catch(() => ({ error: "The save did not work." }));
     const text = problem.error || "The save did not work.";
-    if (response.status === 409 && window.confirm(text)) {
+    if (response.status === 409 && problem.confirmable === true && window.confirm(text)) {
       return save(true);
     }
     message(text, true);
@@ -151,9 +151,6 @@ function eccErrorText(response, data) {
   if (response && response.status) return 'HTTP ' + response.status + '.';
   return 'Network error.';
 }
-function eccErrorMessage(response, data) { return eccErrorText(response, data); }
-function errorText(response, data) { return eccErrorText(response, data); }
-function toEccError(response, data) { return eccErrorText(response, data); }
 
 async function refreshEccStatus() {
   try {

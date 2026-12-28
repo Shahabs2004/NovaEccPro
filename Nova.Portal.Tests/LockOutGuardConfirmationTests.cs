@@ -10,10 +10,8 @@ public class LockOutGuardConfirmationTests
     private static AccessSettings Settings(params string[] sids) => new(
         sids.Select(sid => new GroupEntry(TestData.GroupName, sid)).ToList(), TestData.EmergencySid);
 
-    private static AccessSettings Empty() => new(Array.Empty<GroupEntry>(), "");
-
     [Fact]
-    public void BootstrapSaverLockoutRequiresConfirmation()
+    public void BootstrapSaverRealLockoutIsConfirmable()
     {
         var current = new AccessSettings(Array.Empty<GroupEntry>(), "");
         var candidate = Settings(TestData.OtherGroupSid);
@@ -22,11 +20,13 @@ public class LockOutGuardConfirmationTests
             Saver(TestData.LocalAdminsSid), current, candidate, confirmed: false);
 
         Assert.False(result.Allowed);
-        Assert.Equal(AccessChangeGuard.LockOutMessage, result.Message);
+        Assert.True(result.Confirmable);
+        Assert.Equal(AccessChangeGuard.ConfirmLockoutMessage, result.Message);
+        Assert.NotEqual(AccessChangeGuard.LockOutMessage, result.Message);
     }
 
     [Fact]
-    public void BootstrapSaverLockoutAllowedWhenConfirmed()
+    public void BootstrapSaverRealLockoutAllowedWhenConfirmed()
     {
         var current = new AccessSettings(Array.Empty<GroupEntry>(), "");
         var candidate = Settings(TestData.OtherGroupSid);
@@ -35,29 +35,70 @@ public class LockOutGuardConfirmationTests
             Saver(TestData.LocalAdminsSid), current, candidate, confirmed: true);
 
         Assert.True(result.Allowed);
+        Assert.False(result.Confirmable);
     }
 
     [Fact]
-    public void EmergencySaverLockoutRequiresConfirmation()
+    public void EmergencySaverRealLockoutIsConfirmable()
+    {
+        var current = new AccessSettings(Array.Empty<GroupEntry>(), TestData.EmergencySid);
+        var candidate = new AccessSettings(Array.Empty<GroupEntry>(), TestData.OtherGroupSid);
+
+        var result = AccessChangeGuard.CheckWithConfirmation(
+            Saver(TestData.EmergencySid), current, candidate, confirmed: false);
+
+        Assert.False(result.Allowed);
+        Assert.True(result.Confirmable);
+        Assert.Equal(AccessChangeGuard.ConfirmLockoutMessage, result.Message);
+    }
+
+    [Fact]
+    public void EmergencySaverAllowedAfterSaveNeedsNoConfirmation()
     {
         var current = Settings(TestData.GroupSid);
-        var candidate = Empty();
+        var candidate = new AccessSettings(Array.Empty<GroupEntry>(), TestData.EmergencySid);
 
         var result = AccessChangeGuard.CheckWithConfirmation(
             Saver(TestData.GroupSid, TestData.EmergencySid), current, candidate, confirmed: false);
 
-        // Emergency saver clearing the domain list loses domain access; confirm required.
-        Assert.False(result.Allowed);
+        Assert.True(result.Allowed);
+        Assert.False(result.Confirmable);
     }
 
     [Fact]
-    public void DomainSaverRefusedEvenWithConfirmation()
+    public void BootstrapSaverStillAllowedAfterClearingListNeedsNoConfirmation()
+    {
+        var empty = new AccessSettings(Array.Empty<GroupEntry>(), "");
+
+        var result = AccessChangeGuard.CheckWithConfirmation(
+            Saver(TestData.LocalAdminsSid), empty, empty, confirmed: false);
+
+        Assert.True(result.Allowed);
+        Assert.False(result.Confirmable);
+    }
+
+    [Fact]
+    public void BootstrapSaverStillAllowedThroughEmergencyGroupNeedsNoConfirmation()
+    {
+        var current = new AccessSettings(Array.Empty<GroupEntry>(), "");
+        var candidate = Settings(TestData.OtherGroupSid);
+
+        var result = AccessChangeGuard.CheckWithConfirmation(
+            Saver(TestData.LocalAdminsSid, TestData.EmergencySid), current, candidate, confirmed: false);
+
+        Assert.True(result.Allowed);
+        Assert.False(result.Confirmable);
+    }
+
+    [Fact]
+    public void DomainSaverRefusedEvenWithConfirmationAndNotConfirmable()
     {
         var result = AccessChangeGuard.CheckWithConfirmation(
             Saver(TestData.GroupSid), Settings(TestData.GroupSid),
             Settings(TestData.OtherGroupSid), confirmed: true);
 
         Assert.False(result.Allowed);
+        Assert.False(result.Confirmable);
         Assert.Equal(AccessChangeGuard.LockOutMessage, result.Message);
     }
 }
