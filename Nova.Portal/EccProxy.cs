@@ -131,6 +131,15 @@ public static class EccProxy
         "<!doctype html><html><head><meta charset=utf-8><title>ECC not connected</title></head>" +
         "<body><h1>ECC is not connected</h1><p>Generate the key under Global Settings, then paste it into the ECC page.</p></body></html>";
 
+    public static string DidNotAnswerPageHtml =>
+        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv=\"refresh\" content=\"10\"><title>ECC did not answer</title></head>" +
+        "<body><h1>ECC did not answer</h1><p>" + System.Net.WebUtility.HtmlEncode(DidNotAnswerMessage) + "</p>" +
+        "<p><a href=\"\">Try again</a></p></body></html>";
+
+    public static string RejectedPageHtml =>
+        "<!doctype html><html><head><meta charset=utf-8><title>ECC rejected the portal key</title></head>" +
+        "<body><h1>ECC rejected the portal key</h1><p>" + System.Net.WebUtility.HtmlEncode(RejectedKeyMessage) + "</p></body></html>";
+
     public static async Task ForwardAsync(HttpContext context, PortalServices services, TimeSpan activityTimeout, string userName, AccessKind accessKind)
     {
         var addresses = services.Addresses?.Invoke(context)
@@ -220,7 +229,10 @@ public static class EccProxy
                 if (isApi)
                     await context.Response.WriteAsJsonAsync(new { error = DidNotAnswerMessage });
                 else
-                    await context.Response.WriteAsync(ProblemPageHtml);
+                {
+                    context.Response.ContentType = "text/html; charset=utf-8";
+                    await context.Response.WriteAsync(DidNotAnswerPageHtml);
+                }
             }
             services.Audit.EccRequest(userName, accessKind, addresses.Remote, method, normalized, 502, sw.ElapsedMilliseconds);
             if (hasStarted)
@@ -241,7 +253,8 @@ public static class EccProxy
             }
             else
             {
-                await context.Response.WriteAsync(ProblemPageHtml);
+                context.Response.ContentType = "text/html; charset=utf-8";
+                await context.Response.WriteAsync(RejectedPageHtml);
             }
             var upstreamStatus = context.Items.TryGetValue("EccUpstreamStatus", out var us) && us is int i ? i : 502;
             services.Audit.EccRequest(userName, accessKind, addresses.Remote, method, normalized, 502, sw.ElapsedMilliseconds);
@@ -256,7 +269,10 @@ public static class EccProxy
             if (isApi)
                 await context.Response.WriteAsJsonAsync(new { error = DidNotAnswerMessage });
             else
-                await context.Response.WriteAsync(ProblemPageHtml);
+            {
+                context.Response.ContentType = "text/html; charset=utf-8";
+                await context.Response.WriteAsync(DidNotAnswerPageHtml);
+            }
             services.Audit.EccRequest(userName, accessKind, addresses.Remote, method, normalized, 502, sw.ElapsedMilliseconds);
             return;
         }
@@ -294,7 +310,10 @@ public static class EccProxy
         if (isApi)
             await context.Response.WriteAsJsonAsync(new { error = "ECC is not connected. Generate the key under Global Settings, then paste it into the ECC page." });
         else
+        {
+            context.Response.ContentType = "text/html; charset=utf-8";
             await context.Response.WriteAsync(ProblemPageHtml);
+        }
     }
 
     public class EccTransformer : HttpTransformer

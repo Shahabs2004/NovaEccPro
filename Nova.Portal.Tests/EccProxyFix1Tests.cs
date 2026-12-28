@@ -41,7 +41,7 @@ public class EccProxyFix1Tests
         var r = await client.GetAsync("/ecc-ui/");
         var body = await r.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.BadGateway, r.StatusCode);
-        Assert.Contains("ECC is not connected", body);
+        Assert.Contains(EccProxy.RejectedKeyMessage, body);
         Assert.DoesNotContain("UNIQUE_LOGIN_MARKER_XYZ", body);
         Assert.Single(ecc.Requests);
     }
@@ -138,7 +138,7 @@ public class EccProxyFix1Tests
         var rPage = await client.GetAsync("/ecc-ui/");
         var bodyPage = await rPage.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.BadGateway, rPage.StatusCode);
-        Assert.Contains("ECC is not connected", bodyPage);
+        Assert.Contains(EccProxy.DidNotAnswerMessage, bodyPage);
 
         var req = new HttpRequestMessage(HttpMethod.Get, "/ecc-ui/api/ping");
         var rApi = await client.SendAsync(req);

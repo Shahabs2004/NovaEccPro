@@ -176,7 +176,7 @@ public class EccProxyHeaderTests
         var page = await client.GetAsync("/ecc-ui/");
         var pageBody = await page.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.BadGateway, page.StatusCode);
-        Assert.Contains("ECC is not connected", pageBody);
+        Assert.Contains(EccProxy.RejectedKeyMessage, pageBody);
         Assert.DoesNotContain("UPSTREAM_LOGIN_MARKER", pageBody);
         Assert.DoesNotContain("x-ecc-login", page.Content.Headers.ContentType?.ToString() ?? "");
         Assert.False(page.Headers.Contains("Set-Cookie"));
