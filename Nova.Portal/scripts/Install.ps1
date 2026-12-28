@@ -174,7 +174,7 @@ if ($CertificateThumbprint -ne "") {
 Write-Host ""
 Write-Host "Manual steps for the owner (this script does not do them):"
 Write-Host "  1. Firewall rule:"
-Write-Host "       netsh advfirewall firewall add rule name=\"NovaPortal-HTTPS\" dir=in action=allow protocol=TCP localport=8443"
+Write-Host "       netsh advfirewall firewall add rule name=`"NovaPortal-HTTPS`" dir=in action=allow protocol=TCP localport=8443"
 Write-Host "  2. Local emergency group:"
 Write-Host "       net localgroup NovaPortalAdmins /add"
 Write-Host "  3. Local emergency account (you are asked for its password):"
@@ -183,7 +183,7 @@ Write-Host "       net localgroup NovaPortalAdmins <emergency-account> /add"
 Write-Host "  4. SPN: the machine account registers HTTP/<computer-name> automatically."
 Write-Host "     Check it with: setspn -Q HTTP/<computer-name>"
 Write-Host "     Add a DNS alias SPN only when one is missing: setspn -A HTTP/<alias> <service-account>"
-Write-Host "  5. First run: sign in on the server console at https://localhost:8443 as a local administrator."
+Write-Host "  5. First run: on the server console, sign in at http://localhost:8443 as a local administrator (https when a certificate is configured)."
 
 if ($Start) {
     if ($PSCmdlet.ShouldProcess($serviceName, "Start the service")) {
@@ -192,6 +192,8 @@ if ($Start) {
     }
 }
 
-Write-Host ""
-Write-Host "Install complete."
+if (-not $WhatIfPreference) {
+    Write-Host ""
+    Write-Host "Install complete."
+}
 exit 0

@@ -204,7 +204,7 @@ public class PortalEndpointTests
 
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/portal/access")).StatusCode);
 
-        var saved = await admin.SendAsync(Put("/api/portal/access", AccessBody(TestData.GroupName)));
+        var saved = await admin.SendAsync(Put("/api/portal/access", new { emergencyGroupName = TestData.EmergencyGroupName, allowedDomainGroups = new[] { new { name = TestData.GroupName } }, confirmLockout = true }));
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("/api/portal/access")).StatusCode);
 

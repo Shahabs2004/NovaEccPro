@@ -40,6 +40,16 @@ function render() {
   $("no-groups").hidden = groups.length > 0;
 }
 
+function updateEmergencyStatus() {
+  const el = $("emergency-status");
+  if (!el) return;
+  if (!emergencySid) {
+    el.textContent = "Emergency sign-in is not active: save the emergency group first.";
+  } else {
+    el.textContent = "Emergency sign-in is active for group " + (emergencyName || "") + ".";
+  }
+}
+
 async function load() {
   const state = await fetch("/api/portal/state");
   if (state.ok) {
@@ -59,13 +69,15 @@ async function load() {
   emergencySid = data.emergencyGroupSid || "";
   $("emergency-name").value = emergencyName;
   render();
+  updateEmergencyStatus();
 }
 
-async function save() {
+async function save(confirmed) {
   message("Saving...", false);
   const body = {
     emergencyGroupName: $("emergency-name").value.trim(),
-    allowedDomainGroups: groups.map((g) => ({ name: g.name }))
+    allowedDomainGroups: groups.map((g) => ({ name: g.name })),
+    confirmLockout: !!confirmed
   };
 
   const response = await fetch("/api/portal/access", {
@@ -76,7 +88,11 @@ async function save() {
 
   if (!response.ok) {
     const problem = await response.json().catch(() => ({ error: "The save did not work." }));
-    message(problem.error || "The save did not work.", true);
+    const text = problem.error || "The save did not work.";
+    if (response.status === 409 && problem.confirmable === true && window.confirm(text)) {
+      return save(true);
+    }
+    message(text, true);
     return;
   }
 
@@ -85,6 +101,7 @@ async function save() {
   emergencyName = data.emergencyGroupName || "";
   emergencySid = data.emergencyGroupSid || "";
   render();
+  updateEmergencyStatus();
   message("Saved. The new list is in force now.", false);
 }
 
@@ -126,20 +143,32 @@ function route() {
 window.addEventListener('hashchange', route);
 route();
 
+function eccErrorText(response, data) {
+  if (data && data.error) return data.error;
+  if (response && response.status === 401) return 'Sign in required.';
+  if (response && response.status === 403) return 'Access denied.';
+  if (response && response.status === 502) return 'ECC did not answer.';
+  if (response && response.status) return 'HTTP ' + response.status + '.';
+  return 'Network error.';
+}
+
 async function refreshEccStatus() {
   try {
     const r = await fetch('/api/portal/ecc/status');
-    const d = await r.json();
+    const d = await r.json().catch(() => ({}));
     const el = document.getElementById('ecc-status');
-    if (el) el.textContent = d.state + (d.product ? ' ' + d.product + ' ' + (d.version || '') : '');
-  } catch (e) { const el = document.getElementById('ecc-status'); if (el) el.textContent = 'error'; }
+    if (el) {
+      if (!r.ok) el.textContent = eccErrorText(r, d);
+      else el.textContent = d.state + (d.product ? ' ' + d.product + ' ' + (d.version || '') : '');
+    }
+  } catch (e) { const el = document.getElementById('ecc-status'); if (el) el.textContent = eccErrorText(null, null); }
 }
 async function saveEccUrl() {
   const url = document.getElementById('ecc-url').value.trim();
   const r = await fetch('/api/portal/ecc/settings', { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, header), body: JSON.stringify({ eccBaseUrl: url }) });
   const d = await r.json().catch(() => ({}));
   const note = document.getElementById('ecc-note');
-  if (note) note.textContent = r.ok ? 'Saved.' : (d.error || 'Save failed.');
+  if (note) note.textContent = r.ok ? 'Saved.' : eccErrorText(r, d);
   if (r.ok) document.getElementById('ecc-url').value = d.eccBaseUrl;
 }
 async function generateEccKey() {
@@ -153,7 +182,7 @@ async function generateEccKey() {
     if (v) v.value = d.key;
   } else {
     const note = document.getElementById('ecc-note');
-    if (note) note.textContent = d.error || 'Generate failed.';
+    if (note) note.textContent = eccErrorText(r, d);
   }
 }
 function copyEccKey() {

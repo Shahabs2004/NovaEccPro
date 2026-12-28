@@ -1,0 +1,59 @@
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Connections;
+
+namespace Nova.Portal;
+
+/// <summary>Maps a bind failure to one clear message when the port is in use or blocked.</summary>
+public static class PortalPortInUse
+{
+    private const int ErrorAddressAlreadyInUse = 10048;
+    private const int ErrorAccessDenied = 10013;
+
+    public static string? GetMessage(Exception? exception)
+    {
+        if (exception is null) return null;
+
+        foreach (var current in Enumerate(exception))
+        {
+            if (current is AddressInUseException)
+                return Message();
+
+            if (current is SocketException socket)
+            {
+                if (socket.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+                    return Message();
+                if (socket.ErrorCode is ErrorAddressAlreadyInUse or ErrorAccessDenied)
+                    return Message();
+            }
+
+            var name = current.GetType().FullName ?? current.GetType().Name;
+            if (name.IndexOf("AddressInUse", StringComparison.OrdinalIgnoreCase) >= 0)
+                return Message();
+
+            var text = current.Message ?? "";
+            if (text.Contains("address already in use", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("Only one usage of each socket address", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("permission denied", StringComparison.OrdinalIgnoreCase)
+                && text.Contains("bind", StringComparison.OrdinalIgnoreCase))
+                return Message();
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<Exception> Enumerate(Exception exception)
+    {
+        if (exception is AggregateException aggregate)
+        {
+            foreach (var inner in aggregate.InnerExceptions)
+                foreach (var nested in Enumerate(inner))
+                    yield return nested;
+        }
+
+        for (var current = exception; current is not null; current = current.InnerException)
+            yield return current;
+    }
+
+    private static string Message() =>
+        "The portal could not start because the port is already in use or blocked (Windows socket error 10013 or 10048).";
+}
