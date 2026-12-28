@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Connections;
+using Microsoft.Extensions.Logging;
 
 namespace Nova.Portal;
 
@@ -52,6 +53,36 @@ public static class PortalPortInUse
 
         for (var current = exception; current is not null; current = current.InnerException)
             yield return current;
+    }
+
+    /// <summary>
+    /// Reports a startup failure that is caused by the port. Returns the exit code (1) when the
+    /// exception is a port-in-use error, otherwise null so the caller can rethrow.
+    /// </summary>
+    public static int? ReportStartupFailure(Exception exception, ILogger logger, TextWriter output)
+    {
+        var message = GetMessage(exception);
+        if (message is null) return null;
+
+        try
+        {
+            logger.LogCritical("{Message}", message);
+        }
+        catch
+        {
+            // A logging provider may already be disposed when startup fails.
+        }
+
+        try
+        {
+            output.WriteLine(message);
+        }
+        catch
+        {
+            // Reporting must never throw.
+        }
+
+        return 1;
     }
 
     private static string Message() =>

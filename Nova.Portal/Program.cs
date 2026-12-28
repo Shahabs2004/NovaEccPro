@@ -62,17 +62,13 @@ if (!plan.UseHttps)
 PortalApi.Map(app);
 try
 {
-    app.Run();
+    app.Start();
+    app.WaitForShutdown();
     return 0;
 }
 catch (Exception ex)
 {
-    var message = PortalPortInUse.GetMessage(ex);
-    if (message is not null)
-    {
-        app.Logger.LogCritical("{Message}", message);
-        Console.Error.WriteLine(message);
-        return 1;
-    }
+    if (PortalPortInUse.ReportStartupFailure(ex, app.Logger, Console.Error) is int exitCode)
+        return exitCode;
     throw;
 }
