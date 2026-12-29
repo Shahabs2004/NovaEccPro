@@ -1,0 +1,30 @@
+/* CDR-specific rules. Shared tokens and base components come from nova.css. */
+
+[hidden] { display: none !important; }
+
+/* Keep the existing party-name look, now using shared tokens. */
+.party-name {
+    font-size: .75rem;
+    color: var(--muted, #666);
+    unicode-bidi: plaintext;
+    direction: rtl;
+    text-align: start;
+}
+
+/* Direction toggle button (existing behaviour, restyled to the shared tab look). */
+#direction-toggle { cursor: pointer; }
+
+/* Tables: keep sticky/nowrap behaviour from the old CDR sheet. */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; inline-size: 100%; }
+th, td { text-align: start; padding: .3rem .5rem; border-block-end: 1px solid var(--line); white-space: nowrap; }
+td.num { unicode-bidi: plaintext; direction: ltr; text-align: start; }
+tr.alt { background: #8881; }
+tr.system { opacity: .6; }
+.tag { display: inline-block; padding: 0 .35rem; margin-inline-end: .25rem; border: 1px solid var(--line); border-radius: 3px; font-size: .75rem; }
+.hint { opacity: .65; }
+#message { min-block-size: 1.4rem; margin: 0 0 .6rem; }
+#message.error { color: #c0392b; }
+#pager { display: flex; gap: .8rem; align-items: center; margin-block: .8rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
+dt { opacity: .7; } dd { margin: 0; }
