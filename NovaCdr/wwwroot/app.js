@@ -1,7 +1,6 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const setupConnectionDefault = $("setup-connection").value;
 let state = { setupRequired: false, signedIn: false, calendar: "Gregorian", today: "" };
 let currentPage = 1;
 let lastTotal = 0;
@@ -49,10 +48,10 @@ function show(which) {
 
 async function prefillSetupConnection() {
   const field = $("setup-connection");
-  if (field.value !== "" && field.value !== setupConnectionDefault) return;
+  if (field.value !== "") return;
   try {
     const data = await api("/api/setup");
-    if (data.connectionString && (field.value === "" || field.value === setupConnectionDefault)) {
+    if (data.connectionString && field.value === "") {
       field.value = data.connectionString;
     }
   } catch (e) { /* keep the current value */ }
