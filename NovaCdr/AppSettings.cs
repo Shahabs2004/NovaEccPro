@@ -20,6 +20,7 @@ public sealed class AppSettings
     public CalendarKind Calendar { get; set; } = CalendarKind.Gregorian;
     public NumberingSettings Numbering { get; set; } = new();
     public AxlConfig Axl { get; set; } = new();
+    public SecuritySettings Security { get; set; } = new();
 
     /// <summary>The SQL connection string, protected for this machine. Never stored in clear.</summary>
     public string ConnectionStringProtected { get; set; } = "";
@@ -32,6 +33,13 @@ public sealed class AppSettings
 
     public AppSettings Clone() => JsonSerializer.Deserialize<AppSettings>(
         JsonSerializer.Serialize(this, SettingsStore.Json), SettingsStore.Json)!;
+}
+
+/// <summary>Values that control access to this service.</summary>
+public sealed class SecuritySettings
+{
+    /// <summary>SHA-256 (hex) of the portal key. Empty means no portal key is configured.</summary>
+    public string PortalKeyHash { get; set; } = string.Empty;
 }
 
 /// <summary>How to reach the CUCM AXL service that supplies names. The password is stored protected, never in clear.</summary>
@@ -174,6 +182,8 @@ public sealed class SettingsStore
         if (string.IsNullOrWhiteSpace(s.FailedFolder)) s.FailedFolder = Path.Combine(_dataFolder, "Failed");
         s.Numbering ??= new NumberingSettings();
         s.Axl ??= new AxlConfig();
+        s.Security ??= new SecuritySettings();
+        s.Security.PortalKeyHash ??= string.Empty;
         if (s.Port is < 1 or > 65535) s.Port = 8090;
     }
 }

@@ -1,5 +1,7 @@
 "use strict";
 
+// The page can be shown under a sub-path (the Nova Portal CDR tab), so every URL is relative.
+const API_BASE = location.pathname.replace(/[^/]*$/, "");
 const $ = (id) => document.getElementById(id);
 let state = { setupRequired: false, signedIn: false, calendar: "Gregorian", today: "" };
 let currentPage = 1;
@@ -21,7 +23,7 @@ async function api(path, options) {
   }
   let response;
   try {
-    response = await fetch(path, init);
+    response = await fetch(API_BASE + String(path).replace(/^\/+/, ""), init);
   } catch (e) {
     throw new Error("Cannot reach the service.");
   }
@@ -50,7 +52,7 @@ async function prefillSetupConnection() {
   const field = $("setup-connection");
   if (field.value !== "") return;
   try {
-    const data = await api("/api/setup");
+    const data = await api("api/setup");
     if (data.connectionString && field.value === "") {
       field.value = data.connectionString;
     }
@@ -58,7 +60,7 @@ async function prefillSetupConnection() {
 }
 
 async function refreshState() {
-  state = await api("/api/state");
+  state = await api("api/state");
   $("date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
   $("rank-date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
   if (!$("f-from").value) {
@@ -99,7 +101,7 @@ function partyCell(row, number, name, department) {
 
 async function loadDepartments() {
   try {
-    const list = await api("/api/departments");
+    const list = await api("api/departments");
     const select = $("f-department");
     const chosen = select.value;
     select.replaceChildren(new Option("All", ""));
@@ -181,7 +183,7 @@ async function search(page) {
 
   say("Searching...");
   try {
-    render(await api("/api/calls?" + q.toString()));
+    render(await api("api/calls?" + q.toString()));
     say("");
   } catch (e) {
     handleError(e);
@@ -198,7 +200,7 @@ async function downloadExcel() {
   const q = filterQuery();
   say("Preparing the Excel file...");
   try {
-    const response = await fetch("/api/calls/export.xlsx?" + q.toString(), { credentials: "same-origin" });
+    const response = await fetch(API_BASE + "api/calls/export.xlsx?" + q.toString(), { credentials: "same-origin" });
     if (!response.ok) {
       let data = null;
       try { data = await response.json(); } catch (e) { /* no body */ }
@@ -251,7 +253,7 @@ function fill(listId, items, empty) {
 
 async function loadStatus() {
   try {
-    const s = await api("/api/status");
+    const s = await api("api/status");
     const list = $("status-list");
     list.replaceChildren();
     addStatus(list, "Last scan", s.lastScan || "never");
@@ -264,15 +266,62 @@ async function loadStatus() {
     fill("warnings", s.warnings, "none");
     show("status");
     say("");
+    await loadPortalKeyStatus();
   } catch (e) {
     handleError(e);
   }
 }
 
+async function loadPortalKeyStatus() {
+  const status = $("portal-key-status");
+  const input = $("portal-key-input");
+  const note = $("portal-key-note");
+  const save = $("portal-key-save");
+  const clear = $("portal-key-clear");
+  try {
+    const data = await api("api/portal/key");
+    status.textContent = data.set ? "Set" : "Not set";
+    input.disabled = false;
+    save.disabled = false;
+    clear.disabled = false;
+    note.textContent = "The key can only be changed from this page with a real sign-in.";
+  } catch (e) {
+    if (e.status === 403) {
+      // Opened through the portal: the portal key cannot be changed from here.
+      status.textContent = "Set";
+      input.disabled = true;
+      save.disabled = true;
+      clear.disabled = true;
+      note.textContent = "Opened through the portal. The portal key can only be changed from the CDR page with a real sign-in.";
+      return;
+    }
+    if (e.status === 401) return;
+    note.textContent = "Could not load portal key status.";
+  }
+}
+
+$("portal-key-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("api/portal/key", { body: { key: $("portal-key-input").value } });
+    $("portal-key-input").value = "";
+    await loadPortalKeyStatus();
+    say("Portal key saved.");
+  } catch (e) { say(e.message, true); }
+});
+
+$("portal-key-clear").addEventListener("click", async () => {
+  try {
+    await api("api/portal/key", { method: "DELETE" });
+    await loadPortalKeyStatus();
+    say("Portal key cleared.");
+  } catch (e) { handleError(e); }
+});
+
 $("setup-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("/api/setup", { body: { password: $("setup-password").value, connectionString: $("setup-connection").value } });
+    await api("api/setup", { body: { password: $("setup-password").value, connectionString: $("setup-connection").value } });
     $("setup-password").value = "";
     say("Saved.");
     await refreshState();
@@ -282,7 +331,7 @@ $("setup-form").addEventListener("submit", async (ev) => {
 $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("/api/login", { body: { password: $("login-password").value } });
+    await api("api/login", { body: { password: $("login-password").value } });
     $("login-password").value = "";
     say("");
     await refreshState();
@@ -292,7 +341,7 @@ $("login-form").addEventListener("submit", async (ev) => {
 $("connection-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("/api/connection", { body: { connectionString: $("new-connection").value } });
+    await api("api/connection", { body: { connectionString: $("new-connection").value } });
     $("new-connection").value = "";
     say("Connection saved. The next scan uses it.");
   } catch (e) { handleError(e); }
@@ -316,7 +365,7 @@ async function loadExtensions(page) {
     if ($(id).value.trim()) q.set(param, $(id).value.trim());
   }
   try {
-    const result = await api("/api/extensions?" + q);
+    const result = await api("api/extensions?" + q);
     extPage = result.page;
     extPages = Math.max(1, Math.ceil(result.total / result.pageSize));
     $("ext-summary").textContent = result.total + " numbers";
@@ -357,7 +406,7 @@ async function openExtensions() {
   fillKinds();
   show("extensions");
   try {
-    const list = await api("/api/departments");
+    const list = await api("api/departments");
     const select = $("x-department");
     const chosen = select.value;
     select.replaceChildren(new Option("All", ""));
@@ -384,7 +433,7 @@ function showAxlStatus(s) {
 
 async function loadAxl() {
   try {
-    const a = await api("/api/axl");
+    const a = await api("api/axl");
     $("a-host").value = a.host;
     $("a-port").value = a.port;
     $("a-version").value = a.version;
@@ -400,21 +449,21 @@ async function loadAxl() {
 $("axl-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("/api/axl", { method: "PUT", body: axlBody() });
+    await api("api/axl", { method: "PUT", body: axlBody() });
     await loadAxl();
     say("Saved.");
   } catch (e) { handleError(e); }
 });
 $("axl-test").addEventListener("click", async () => {
   try {
-    const r = await api("/api/axl/test", { body: axlBody() });
+    const r = await api("api/axl/test", { body: axlBody() });
     say(r.message, !r.ok);
   } catch (e) { handleError(e); }
 });
 $("axl-sync").addEventListener("click", async () => {
   try {
     say("Syncing...");
-    const r = await api("/api/axl/sync", { method: "POST", body: {} });
+    const r = await api("api/axl/sync", { method: "POST", body: {} });
     say(r.message, !r.ok);
     await loadAxl();
     await loadExtensions(1);
@@ -434,7 +483,7 @@ function editExtension(r) {
 async function deleteExtension(r) {
   if (!window.confirm("Delete " + r.dn + (r.name ? " (" + r.name + ")" : "") + "?")) return;
   try {
-    await api("/api/extensions/" + encodeURIComponent(r.dn), { method: "DELETE" });
+    await api("api/extensions/" + encodeURIComponent(r.dn), { method: "DELETE" });
     await loadExtensions(extPage);
   } catch (e) { handleError(e); }
 }
@@ -446,7 +495,7 @@ $("tab-extensions").addEventListener("click", openExtensions);
 $("ext-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("/api/extensions/" + encodeURIComponent($("e-dn").value.trim()), {
+    await api("api/extensions/" + encodeURIComponent($("e-dn").value.trim()), {
       method: "PUT",
       body: {
         name: $("e-name").value, department: $("e-department").value, kind: $("e-kind").value,
@@ -463,7 +512,7 @@ $("ext-import").addEventListener("click", async () => {
   if (!file) { say("Choose a CSV file first.", true); return; }
   if (file.size > 5 * 1024 * 1024) { say("The file is larger than 5 MB.", true); return; }
   try {
-    const response = await fetch("/api/extensions/import", {
+    const response = await fetch(API_BASE + "api/extensions/import", {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "text/csv" }, body: file
     });
     let data = null;
@@ -568,7 +617,7 @@ async function showRankings() {
   rankHeadings(mode);
   say("Loading...");
   try {
-    const data = await api("/api/reports/rankings?" + q.toString());
+    const data = await api("api/reports/rankings?" + q.toString());
     const body = $("rank-rows");
     if (!data.rows || data.rows.length === 0) {
       $("rank-summary").textContent = "No calls match.";
@@ -596,7 +645,7 @@ $("next").addEventListener("click", () => search(currentPage + 1));
 $("tab-calls").addEventListener("click", () => show("calls"));
 $("tab-status").addEventListener("click", loadStatus);
 $("logout").addEventListener("click", async () => {
-  try { await api("/api/logout", { method: "POST" }); } catch (e) { /* signing out anyway */ }
+  try { await api("api/logout", { method: "POST" }); } catch (e) { /* signing out anyway */ }
   await refreshState();
 });
 
