@@ -27,6 +27,7 @@ public sealed class TestHost : IAsyncDisposable
     public FakeGroupResolver Groups { get; }
     public ManualClock Clock { get; }
     public EccKeyStore KeyStore { get; set; } = null!;
+    public CdrKeyStore CdrKeyStore { get; set; } = null!;
     public HttpMessageInvoker? ProxyInvoker { get; private set; }
     public Uri Address { get; private set; } = new("http://127.0.0.1/");
 
@@ -82,9 +83,11 @@ public sealed class TestHost : IAsyncDisposable
         var resolver = new FakeGroupResolver();
         groups?.Invoke(resolver);
         var keyStore = new EccKeyStore(folder);
+        var cdrKeyStore = new CdrKeyStore(folder);
 
         var host = new TestHost(folder, store, sessions, audit, resolver, clock);
         host.KeyStore = keyStore;
+        host.CdrKeyStore = cdrKeyStore;
 
         Func<HttpMessageInvoker> invokerFactory;
         if (eccProxyInvokerFactory is not null)
@@ -98,7 +101,8 @@ public sealed class TestHost : IAsyncDisposable
             invokerFactory = () => created;
         }
         PortalApi.Configure(builder, new PortalServices(store, sessions, audit, clock, resolver,
-            keyStore, TestAuthHandler.SchemeName, _ => new PortalAddresses(host.Remote, host.Local), eccTimeout, invokerFactory));
+            keyStore, TestAuthHandler.SchemeName, _ => new PortalAddresses(host.Remote, host.Local), eccTimeout, invokerFactory,
+            cdrKeyStore));
 
         var app = builder.Build();
         PortalApi.Map(app);

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Nova.Portal;
 
-public enum AuditEventKind { Signin, Refused, AccessChanged, Signout, EccRequest, EccKeyGenerated, EccSettingsChanged }
+public enum AuditEventKind { Signin, Refused, AccessChanged, Signout, EccRequest, EccKeyGenerated, EccSettingsChanged, CdrRequest, CdrKeyGenerated, CdrSettingsChanged }
 
 public sealed record AuditEntry(
     DateTimeOffset TimeUtc,
@@ -53,6 +53,9 @@ public static class PortalAudit
         AuditEventKind.EccRequest => "ecc-request",
         AuditEventKind.EccKeyGenerated => "ecc-key-generated",
         AuditEventKind.EccSettingsChanged => "ecc-settings-changed",
+        AuditEventKind.CdrRequest => "cdr-request",
+        AuditEventKind.CdrKeyGenerated => "cdr-key-generated",
+        AuditEventKind.CdrSettingsChanged => "cdr-settings-changed",
         _ => "signout"
     };
 

@@ -63,6 +63,7 @@ code; the file may be missing.
 | `EmergencyGroupSid` | `""` | SID of that group, set when the Access page is saved |
 | `AllowedDomainGroups` | `[]` | list of `{ "Name": "...", "Sid": "..." }` |
 | `EccBaseUrl` | `http://127.0.0.1:8080` | ECC base URL (http, loopback host only) |
+| `CdrBaseUrl` | `http://127.0.0.1:8090` | CDR base URL (http, loopback host only) |
 
 If `settings.json` is invalid, the portal logs a clear error and uses bootstrap-only access. It
 never opens access.
@@ -82,7 +83,8 @@ The portal speaks HTTP/1.1 only: Windows sign-in cannot send its challenge over 
 
 `%ProgramData%\NovaPortal\logs\audit-YYYYMMDD.log`, one JSON object per line, kept 90 days.
 
-Fields: `timeUtc`, `event` (`signin`, `refused`, `access-changed`, `signout`), `user`, `kind`
+Fields: `timeUtc`, `event` (`signin`, `refused`, `access-changed`, `signout`, `ecc-key-generated`,
+`ecc-settings-changed`, `ecc-request`, `cdr-key-generated`, `cdr-settings-changed`, `cdr-request`), `user`, `kind`
 (`domain`, `emergency`, `bootstrap`, `none`), `remote`, and for `access-changed` the
 `oldGroups` and `newGroups` names. Refusals from one user and address are written at most once
 per minute; the number of suppressed repeats goes into the next line as `suppressed`. No
@@ -140,6 +142,27 @@ The portal proxies ECC at `/ecc-ui/`. Generate a key under Global Settings, then
 ECC pages contain inline scripts, so the ECC area uses `script-src 'self' 'unsafe-inline'`. The rest of the portal keeps the strict policy (`frame-ancestors 'none'`). Moving ECC scripts into app.js is a possible later ECC change.
 
 When ECC does not answer, the ECC area shows "ECC did not answer" and retries every 10 seconds.
+
+## CDR connection
+
+The portal proxies CDR at `/cdr-ui/`. Use the same steps as for ECC: generate a key under Global
+Settings (CDR connection card), then paste it into the CDR page (Import status tab, Portal key).
+The key is kept in a separate file, `cdr.key`, protected with machine-scope DPAPI. The ECC key and
+the CDR key are not the same: each product needs its own key.
+
+The CDR page has no inline scripts or styles, so the CDR area keeps a strict policy
+(`script-src 'self'`, `frame-ancestors 'self'`, no `unsafe-inline`). CDR sends `X-Frame-Options:
+DENY`; the portal replaces that header so the page can sit in the portal frame.
+
+These CDR paths are never proxied, with any method, and never answer a portal-authenticated
+request: `/api/setup`, `/api/portal/key`, `/api/connection`. They exist only on the CDR page
+itself.
+
+A request body over 1 MB is refused, except the CSV import `/api/extensions/import`, which
+allows up to 32 MB. Downloads (`/api/calls/export.xlsx`, `/api/extensions.csv`) are streamed, and
+their `Content-Type` and `Content-Disposition` are kept.
+
+When CDR does not answer, the CDR area shows "CDR did not answer" and retries every 10 seconds.
 
 ## First run
 

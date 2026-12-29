@@ -20,16 +20,19 @@ public sealed class PortalSettingsStore
     private readonly Action<string>? _log;
     private PortalSettings _current;
     private string? _eccProblem;
+    private string? _cdrProblem;
 
     public PortalSettingsStore(string folder, Action<string>? log = null)
     {
         _path = System.IO.Path.Combine(folder, "settings.json");
         _log = log;
-        _current = Load(out var problem, out var eccProblem);
+        _current = Load(out var problem, out var eccProblem, out var cdrProblem);
         Problem = problem;
         _eccProblem = eccProblem;
+        _cdrProblem = cdrProblem;
         if (problem is not null) _log?.Invoke(problem);
         if (eccProblem is not null) _log?.Invoke("ECC disabled: " + eccProblem);
+        if (cdrProblem is not null) _log?.Invoke("CDR disabled: " + cdrProblem);
     }
 
     /// <summary>A copy: callers cannot change the live settings by accident.</summary>
@@ -48,6 +51,12 @@ public sealed class PortalSettingsStore
 
     /// <summary>True when the ECC feature is disabled due to a bad EccBaseUrl.</summary>
     public bool EccDisabled => _eccProblem is not null;
+
+    /// <summary>Null when CdrBaseUrl is usable; otherwise the CDR feature is disabled and the message is logged.</summary>
+    public string? CdrProblem => _cdrProblem;
+
+    /// <summary>True when the CDR feature is disabled due to a bad CdrBaseUrl.</summary>
+    public bool CdrDisabled => _cdrProblem is not null;
 
     public void Save(PortalSettings settings)
     {
@@ -77,6 +86,7 @@ public sealed class PortalSettingsStore
         File.Move(temp, _path, overwrite: true);
         _current = settings.Clone();
         _eccProblem = ValidateEccBaseUrl(settings.EccBaseUrl, out _) is string err ? err : null;
+        _cdrProblem = ValidateCdrBaseUrl(settings.CdrBaseUrl, out _) is string cdrErr ? cdrErr : null;
     }
 
     private static void ValidateOrThrow(PortalSettings settings)
@@ -114,10 +124,11 @@ public sealed class PortalSettingsStore
         return null;
     }
 
-    private PortalSettings Load(out string? problem, out string? eccProblem)
+    private PortalSettings Load(out string? problem, out string? eccProblem, out string? cdrProblem)
     {
         problem = null;
         eccProblem = null;
+        cdrProblem = null;
         if (!File.Exists(_path)) return new PortalSettings();
 
         PortalSettings? loaded;
@@ -148,30 +159,40 @@ public sealed class PortalSettingsStore
             return new PortalSettings();
         }
 
-        // EccBaseUrl is validated separately: a bad value disables only the ECC feature.
+        // EccBaseUrl and CdrBaseUrl are validated separately: a bad value disables only that feature.
         if (ValidateEccBaseUrl(loaded.EccBaseUrl, out _) is string eccInvalid)
         {
             eccProblem = eccInvalid;
+        }
+        if (ValidateCdrBaseUrl(loaded.CdrBaseUrl, out _) is string cdrInvalid)
+        {
+            cdrProblem = cdrInvalid;
         }
 
         return loaded;
     }
 
-    public static string? ValidateEccBaseUrl(string? value, out string? normalized)
+    public static string? ValidateEccBaseUrl(string? value, out string? normalized) =>
+        ValidateLoopbackHttpUrl(value, "ECC", out normalized);
+
+    public static string? ValidateCdrBaseUrl(string? value, out string? normalized) =>
+        ValidateLoopbackHttpUrl(value, "CDR", out normalized);
+
+    private static string? ValidateLoopbackHttpUrl(string? value, string label, out string? normalized)
     {
         normalized = null;
-        if (string.IsNullOrWhiteSpace(value)) return "The ECC base URL is required.";
+        if (string.IsNullOrWhiteSpace(value)) return $"The {label} base URL is required.";
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri))
-            return "The ECC base URL is not a valid URL.";
+            return $"The {label} base URL is not a valid URL.";
         if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase))
-            return "The ECC base URL must use http.";
+            return $"The {label} base URL must use http.";
         if (!string.IsNullOrEmpty(uri.UserInfo))
-            return "The ECC base URL must not contain user info.";
+            return $"The {label} base URL must not contain user info.";
         if (!IsLoopbackHost(uri.Host))
-            return "The ECC base URL host must be loopback (127.0.0.1, ::1, or localhost).";
+            return $"The {label} base URL host must be loopback (127.0.0.1, ::1, or localhost).";
         var port = uri.Port;
         if (port < 1 || port > 65535)
-            return "The ECC base URL port must be between 1 and 65535.";
+            return $"The {label} base URL port must be between 1 and 65535.";
 
         var builder = new UriBuilder(uri) { Path = string.Empty, Query = string.Empty };
         normalized = builder.Uri.ToString().TrimEnd('/');

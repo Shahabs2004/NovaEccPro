@@ -11,7 +11,7 @@
     <nav>
       <span class="brand">NOVA</span>
       <a href="#ecc" data-route="ecc">ECC</a>
-      <a href="#cdr" data-route="cdr" class="disabled" aria-disabled="true">CDR (coming soon)</a>
+      <a href="#cdr" data-route="cdr">CDR</a>
       <a href="#ivr" data-route="ivr" class="disabled" aria-disabled="true">IVR (coming soon)</a>
       <a href="#settings" data-route="settings" class="active">Global Settings</a>
     </nav>
@@ -27,7 +27,7 @@
     </section>
 
     <section class="view" id="view-cdr" hidden>
-      <div class="card"><h1>CDR</h1><p>Coming soon.</p></div>
+      <iframe id="cdr-frame" class="cdr-frame" src="/cdr-ui/" title="CDR"></iframe>
     </section>
 
     <section class="view" id="view-ivr" hidden>
@@ -80,6 +80,25 @@
       </div>
       <p class="muted">Open ECC at its own address, Settings tab, Portal key, paste, Save.</p>
       <p id="ecc-note" class="muted" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2>CDR connection</h2>
+      <p>Status: <strong id="cdr-status">unknown</strong> <button id="cdr-status-refresh" type="button">Refresh</button></p>
+      <div class="row">
+        <label>CDR base URL <input id="cdr-url" type="text" placeholder="http://127.0.0.1:8090"></label>
+        <button id="cdr-url-save" type="button">Save</button>
+      </div>
+      <div class="row">
+        <button id="cdr-generate-key" type="button">Generate key</button>
+      </div>
+      <div id="cdr-key-box" hidden>
+        <p>One-time key (copy now, clears when you leave):</p>
+        <input id="cdr-key-value" type="text" readonly>
+        <button id="cdr-key-copy" type="button">Copy</button>
+      </div>
+      <p class="muted">Open CDR at its own address, Import status tab, Portal key, paste, Save.</p>
+      <p id="cdr-note" class="muted" role="status"></p>
     </section>
     </section>
   </main>

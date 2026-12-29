@@ -79,6 +79,20 @@ public sealed class PortalAuditService
             user, PortalAudit.KindName(kind), PortalAudit.Address(remote),
             Method: method, Path: path, UpstreamStatus: upstreamStatus, DurationMs: durationMs));
 
+    public void CdrKeyGenerated(string user, AccessKind kind, IPAddress? remote) =>
+        Write(Entry(AuditEventKind.CdrKeyGenerated, user, kind, remote));
+
+    public void CdrSettingsChanged(string user, AccessKind kind, IPAddress? remote, string oldValue, string newValue) =>
+        Write(new AuditEntry(_clock.GetUtcNow(), PortalAudit.EventName(AuditEventKind.CdrSettingsChanged),
+            user, PortalAudit.KindName(kind), PortalAudit.Address(remote),
+            OldValue: oldValue, NewValue: newValue));
+
+    public void CdrRequest(string user, AccessKind kind, IPAddress? remote,
+        string method, string path, int upstreamStatus, long durationMs) =>
+        Write(new AuditEntry(_clock.GetUtcNow(), PortalAudit.EventName(AuditEventKind.CdrRequest),
+            user, PortalAudit.KindName(kind), PortalAudit.Address(remote),
+            Method: method, Path: path, UpstreamStatus: upstreamStatus, DurationMs: durationMs));
+
     /// <summary>Deletes audit files older than the retention period.</summary>
     public void Cleanup()
     {
