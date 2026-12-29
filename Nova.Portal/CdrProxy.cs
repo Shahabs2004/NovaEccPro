@@ -36,6 +36,7 @@ public static class CdrProxy
         ("/api/setup", new[] { "*" }),
         ("/api/portal/key", new[] { "*" }),
         ("/api/connection", new[] { "*" }),
+        ("/api/password", new[] { "*" }),
     };
 
     public static string NormalizePath(string rawPath)

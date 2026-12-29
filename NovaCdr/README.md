@@ -38,7 +38,9 @@ Rankings and usage reports come later.
      [SQL accounts for NOVA ECC Pro and NOVA CDR](../NovaIvr.Engine/README.md#sql-accounts-for-nova-ecc-pro-and-nova-cdr).
 
    Setup is refused from any other computer and when a reverse proxy sits in front of it. Later, the
-   connection string can be replaced from the **Import status** tab after signing in.
+   connection string can be replaced from the **Import status** tab after signing in. The admin password
+   can also be changed there. The admin password
+   can also be changed there.
 
 The service speaks plain HTTP. If people other than you use it, publish it through an HTTPS reverse proxy.
 

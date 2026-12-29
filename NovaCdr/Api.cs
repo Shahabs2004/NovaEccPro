@@ -24,6 +24,7 @@ public sealed record SetupRequest(string? Password, string? ConnectionString);
 public sealed record LoginRequest(string? Password);
 public sealed record ConnectionRequest(string? ConnectionString);
 public sealed record PortalKeyRequest(string? Key);
+public sealed record PasswordChangeRequest(string? CurrentPassword, string? NewPassword);
 
 public sealed record CallRow(
     string Time, string Calling, string OriginalCalled, string FinalCalled, string LastRedirect,
@@ -242,6 +243,53 @@ public static class Api
 
             services.Settings.Update(s => s.Security.PortalKeyHash = string.Empty);
             log.LogInformation("Portal key cleared");
+            return Results.Json(new { ok = true });
+        });
+
+        app.MapPost("/api/password", async (HttpContext ctx) =>
+        {
+            if (!sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName]))
+            {
+                if (ctx.Request.Headers.ContainsKey(PortalKeyGate.HeaderName))
+                    return Error(403, "Sign in on the CDR page to change the password.");
+                return Error(401, "Sign in first.");
+            }
+
+            if (!ctx.Request.HasJsonContentType()) return Error(415, "Send JSON.");
+
+            var remoteKey = LoginLimiter.KeyFor(Remote(ctx));
+            if (limiter.WaitFor(remoteKey) is TimeSpan wait)
+            {
+                ctx.Response.Headers.RetryAfter = ((int)Math.Ceiling(wait.TotalSeconds)).ToString();
+                return Error(429, "Too many wrong passwords. Wait a few minutes and try again.");
+            }
+
+            var body = await ReadBody<PasswordChangeRequest>(ctx);
+            if (body is null) return Error(400, "The request is not valid JSON.");
+
+            var currentPassword = body.CurrentPassword ?? "";
+            if (!PasswordHasher.Verify(currentPassword, services.Settings.Current.PasswordHash))
+            {
+                limiter.Failed(remoteKey);
+                return Error(403, "Wrong password.");
+            }
+
+            var newPassword = body.NewPassword ?? "";
+            if (newPassword.Length < PasswordHasher.MinLength)
+                return Error(400, $"The password needs at least {PasswordHasher.MinLength} characters.");
+            if (newPassword.Length > PasswordHasher.MaxLength)
+                return Error(400, $"The password can have at most {PasswordHasher.MaxLength} characters.");
+            if (newPassword == currentPassword)
+                return Error(400, "The new password must differ from the current one.");
+            if (newPassword == PasswordHasher.DefaultPassword)
+                return Error(400, "The new password cannot be the built-in default password.");
+
+            limiter.Succeeded(remoteKey);
+            var hash = PasswordHasher.Hash(newPassword);
+            services.Settings.Update(s => s.PasswordHash = hash);
+            sessions.EndAll();
+            SignIn(ctx, sessions);
+            log.LogInformation("Admin password changed");
             return Results.Json(new { ok = true });
         });
 
