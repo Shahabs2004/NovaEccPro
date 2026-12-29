@@ -12,6 +12,7 @@ public sealed class PortalSettings
     public string ListenAddress { get; set; } = "";
     public string CertificateThumbprint { get; set; } = "";
     public string EccBaseUrl { get; set; } = "http://127.0.0.1:8080";
+    public string CdrBaseUrl { get; set; } = "http://127.0.0.1:8090";
     public string EmergencyGroupName { get; set; } = "NovaPortalAdmins";
     public string EmergencyGroupSid { get; set; } = "";
     public List<GroupEntry> AllowedDomainGroups { get; set; } = new();

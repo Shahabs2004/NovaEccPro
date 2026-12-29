@@ -16,6 +16,9 @@ publish/
 # Local data
 numbers.csv
 
+# Portal keys (DPAPI-protected, machine specific)
+cdr.key
+
 # Logs
 *.log
 

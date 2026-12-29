@@ -18,7 +18,8 @@ public sealed record PortalServices(
     string AuthScheme = NegotiateDefaults.AuthenticationScheme,
     Func<HttpContext, PortalAddresses>? Addresses = null,
     TimeSpan? EccProxyActivityTimeout = null,
-    Func<HttpMessageInvoker>? EccProxyInvokerFactory = null);
+    Func<HttpMessageInvoker>? EccProxyInvokerFactory = null,
+    ICdrKeyStore? CdrKeyStore = null);
 
 public sealed record AccessPutGroup(string? Name);
 
@@ -80,6 +81,12 @@ public static class PortalApi
             {
                 var query = context.Request.QueryString.Value ?? "";
                 context.Response.Redirect("/ecc-ui/" + query, permanent: false);
+                return;
+            }
+            if (context.Request.Path.Value == "/cdr-ui")
+            {
+                var query = context.Request.QueryString.Value ?? "";
+                context.Response.Redirect("/cdr-ui/" + query, permanent: false);
                 return;
             }
             await next();
@@ -227,6 +234,29 @@ public static class PortalApi
 
             var timeout = services.EccProxyActivityTimeout ?? TimeSpan.FromSeconds(130);
             await EccProxy.ForwardAsync(context, services, timeout,
+                gate.Context.UserName, gate.Decision.Kind);
+        });
+
+        // ---- cdr proxy ----
+
+        app.Map("/cdr-ui/{**path}", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed)
+            {
+                if (!gate.Context.IsAuthenticated)
+                {
+                    await context.ChallengeAsync(services.AuthScheme);
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await ServeAsync(context, "denied.html");
+                return;
+            }
+
+            var timeout = services.EccProxyActivityTimeout ?? TimeSpan.FromSeconds(130);
+            await CdrProxy.ForwardAsync(context, services, timeout,
                 gate.Context.UserName, gate.Decision.Kind);
         });
 
@@ -437,6 +467,94 @@ public static class PortalApi
             services.Audit.EccSettingsChanged(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote, oldUrl, normalized!);
 
             return Results.Json(new { eccBaseUrl = normalized });
+        });
+
+        // ---- cdr key / status / settings ----
+
+        app.MapPost("/api/portal/cdr/key", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+            if (BadHeader(context) is { } bad) return bad;
+            if (!context.Request.HasJsonContentType()) return Error(StatusCodes.Status415UnsupportedMediaType, "Send JSON.");
+            if (services.CdrKeyStore is null) return Error(StatusCodes.Status503ServiceUnavailable, CdrProxy.NotConnectedMessage);
+
+            var key = CdrKeyStore.GenerateKey();
+            services.CdrKeyStore.SetKey(key);
+
+            services.Audit.CdrKeyGenerated(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote);
+
+            context.Response.Headers["Cache-Control"] = "no-store";
+            return Results.Json(new { key });
+        });
+
+        app.MapGet("/api/portal/cdr/status", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+
+            var key = services.CdrKeyStore?.GetKey();
+            if (string.IsNullOrEmpty(key))
+                return Results.Json(new { state = "no-key" });
+
+            var settings = services.Settings.Current;
+            if (PortalSettingsStore.ValidateCdrBaseUrl(settings.CdrBaseUrl, out var normalized) is not null)
+                return Results.Json(new { state = "unreachable" });
+
+            var cdrBase = normalized!;
+            try
+            {
+                var invoker = EccProxy.GetOrCreateInvoker(services, context);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                cts.CancelAfter(TimeSpan.FromSeconds(3));
+                var req = new HttpRequestMessage(HttpMethod.Get, cdrBase.TrimEnd('/') + "/api/state");
+                req.Headers.TryAddWithoutValidation(EccKeyHeaderName, key);
+                using var resp = await invoker.SendAsync(req, cts.Token);
+                if (resp.StatusCode == HttpStatusCode.Unauthorized ||
+                    resp.StatusCode == HttpStatusCode.Forbidden)
+                    return Results.Json(new { state = "key-rejected" });
+                if (!resp.IsSuccessStatusCode)
+                    return Results.Json(new { state = "unreachable" });
+
+                using var doc = await System.Text.Json.JsonDocument.ParseAsync(
+                    await resp.Content.ReadAsStreamAsync(cts.Token), cancellationToken: cts.Token);
+                var root = doc.RootElement;
+                var setupRequired = root.TryGetProperty("setupRequired", out var sr) && sr.ValueKind == System.Text.Json.JsonValueKind.True;
+                if (setupRequired) return Results.Json(new { state = "not-set-up" });
+                var signedIn = root.TryGetProperty("signedIn", out var si) && si.ValueKind == System.Text.Json.JsonValueKind.True;
+                return Results.Json(new { state = signedIn ? "connected" : "key-rejected" });
+            }
+            catch
+            {
+                return Results.Json(new { state = "unreachable" });
+            }
+        });
+
+        app.MapGet("/api/portal/cdr/settings", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+            return Results.Json(new { cdrBaseUrl = services.Settings.Current.CdrBaseUrl });
+        });
+
+        app.MapPut("/api/portal/cdr/settings", async (HttpContext context) =>
+        {
+            var gate = await EnterAsync(context);
+            if (!gate.Decision.Allowed) return ApiRefuse(gate);
+            if (BadHeader(context) is { } bad) return bad;
+            if (!context.Request.HasJsonContentType()) return Error(StatusCodes.Status415UnsupportedMediaType, "Send JSON.");
+
+            using var doc = await System.Text.Json.JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            var url = doc.RootElement.TryGetProperty("cdrBaseUrl", out var u) ? u.GetString() : null;
+
+            if (PortalSettingsStore.ValidateCdrBaseUrl(url, out var normalized) is string err)
+                return Error(StatusCodes.Status400BadRequest, err);
+
+            var oldUrl = services.Settings.Current.CdrBaseUrl;
+            services.Settings.Update(s => s.CdrBaseUrl = normalized!);
+            services.Audit.CdrSettingsChanged(gate.Context.UserName, gate.Decision.Kind, AddressesFor(context).Remote, oldUrl, normalized!);
+
+            return Results.Json(new { cdrBaseUrl = normalized });
         });
     }
 }
