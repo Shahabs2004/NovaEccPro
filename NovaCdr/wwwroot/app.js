@@ -347,6 +347,21 @@ $("connection-form").addEventListener("submit", async (ev) => {
   } catch (e) { handleError(e); }
 });
 
+$("password-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const current = $("current-password").value;
+  const next = $("new-password").value;
+  const repeat = $("repeat-password").value;
+  if (next !== repeat) { say("The new passwords do not match.", true); return; }
+  try {
+    await api("api/password", { body: { currentPassword: current, newPassword: next } });
+    $("current-password").value = "";
+    $("new-password").value = "";
+    $("repeat-password").value = "";
+    say("Password changed.");
+  } catch (e) { say(e.message, true); }
+});
+
 const KINDS = ["person", "shortcut", "site", "mobile", "system", "other"];
 let extPage = 1;
 let extPages = 1;

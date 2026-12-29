@@ -265,6 +265,20 @@
         <button type="button" id="portal-key-clear">Clear</button>
       </form>
       <p class="hint" id="portal-key-note"></p>
+      <h3>Change password</h3>
+      <form id="password-form">
+        <label>Current password
+          <input type="password" id="current-password" autocomplete="current-password" required>
+        </label>
+        <label>New password
+          <input type="password" id="new-password" autocomplete="new-password" minlength="8" maxlength="200" required>
+        </label>
+        <label>Repeat new password
+          <input type="password" id="repeat-password" autocomplete="new-password" minlength="8" maxlength="200" required>
+        </label>
+        <button type="submit" id="password-save">Save</button>
+      </form>
+      <p class="hint" id="password-note"></p>
       <h3>Database connection</h3>
       <form id="connection-form">
         <label>New SQL Server connection string (replaces the stored one)

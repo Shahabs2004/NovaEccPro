@@ -206,6 +206,11 @@ public class CdrProxyTests
     [InlineData("/cdr-ui/api/connection", "POST")]
     [InlineData("/cdr-ui/api/connection", "PUT")]
     [InlineData("/cdr-ui/api/connection", "GET")]
+    [InlineData("/cdr-ui/api/password", "GET")]
+    [InlineData("/cdr-ui/api/password", "POST")]
+    [InlineData("/cdr-ui/api/password", "PUT")]
+    [InlineData("/cdr-ui/api/password", "DELETE")]
+    [InlineData("/cdr-ui/api/password", "PATCH")]
     public async Task DeniedPathsNeverReachUpstream(string path, string method)
     {
         var (cdr, host) = await StartAsync();
