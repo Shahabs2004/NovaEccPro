@@ -23,6 +23,7 @@ public sealed record AppServices(
 public sealed record SetupRequest(string? Password, string? ConnectionString);
 public sealed record LoginRequest(string? Password);
 public sealed record ConnectionRequest(string? ConnectionString);
+public sealed record PortalKeyRequest(string? Key);
 
 public sealed record CallRow(
     string Time, string Calling, string OriginalCalled, string FinalCalled, string LastRedirect,
@@ -42,6 +43,7 @@ public static class Api
         builder.Services.AddSingleton(services);
         builder.Services.AddSingleton(new SessionStore(services.Clock));
         builder.Services.AddSingleton(new LoginLimiter(services.Clock));
+        builder.Services.AddSingleton<PortalKeyGate>();
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
@@ -54,6 +56,7 @@ public static class Api
         var services = app.Services.GetRequiredService<AppServices>();
         var sessions = app.Services.GetRequiredService<SessionStore>();
         var limiter = app.Services.GetRequiredService<LoginLimiter>();
+        var keyGate = app.Services.GetRequiredService<PortalKeyGate>();
         var log = app.Logger;
 
         app.UseExceptionHandler(handler => handler.Run(async ctx =>
@@ -81,11 +84,22 @@ public static class Api
 
         IPAddress? Remote(HttpContext ctx) => services.RemoteAddress?.Invoke(ctx) ?? ctx.Connection.RemoteIpAddress;
 
+        bool PortalKeyAllowed(HttpContext ctx)
+        {
+            var provided = ctx.Request.Headers.TryGetValue(PortalKeyGate.HeaderName, out var value)
+                ? value.ToString()
+                : null;
+            return keyGate.IsPortalAuthenticated(provided, services.Settings.Current.Security.PortalKeyHash, Remote(ctx));
+        }
+
         // Returns the answer to send instead when the request may not go on, or null when it may.
+        // Order: not set up (503), then a valid portal key, then a session cookie.
         IResult? Guard(HttpContext ctx)
         {
             if (!services.Settings.Current.IsSetUp)
                 return Error(503, "Setup has not been run. Open this page on the server itself and choose a password.");
+
+            if (PortalKeyAllowed(ctx)) return null;
 
             return sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName])
                 ? null
@@ -96,10 +110,13 @@ public static class Api
         {
             var settings = services.Settings.Current;
             var clock = ClockFor(settings, out _);
+            // Not set up: no one is signed in, not even the portal.
+            var signedIn = settings.IsSetUp &&
+                (sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName]) || PortalKeyAllowed(ctx));
             return Results.Json(new
             {
-                                setupRequired = !settings.IsSetUp,
-                signedIn = sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName]),
+                setupRequired = !settings.IsSetUp,
+                signedIn,
                 calendar = settings.Calendar.ToString(),
                 timeZone = settings.TimeZoneId,
                 today = clock.Format(services.Clock.GetUtcNow().UtcDateTime)[..10]
@@ -108,6 +125,8 @@ public static class Api
 
         app.MapGet("/api/setup", (HttpContext ctx) =>
         {
+            if (ctx.Request.Headers.ContainsKey(PortalKeyGate.HeaderName))
+                return Error(403, "Setup is only allowed on the server itself (http://localhost).");
             if (!IsLocalRequest(ctx, Remote(ctx)))
                 return Error(403, "Setup is only allowed on the server itself (http://localhost).");
 
@@ -121,6 +140,8 @@ public static class Api
 
         app.MapPost("/api/setup", async (HttpContext ctx) =>
         {
+            if (ctx.Request.Headers.ContainsKey(PortalKeyGate.HeaderName))
+                return Error(403, "Setup is only allowed on the server itself (http://localhost).");
             if (!IsLocalRequest(ctx, Remote(ctx)))
                 return Error(403, "Setup is only allowed on the server itself (http://localhost).");
             if (!ctx.Request.HasJsonContentType()) return Error(415, "Send JSON.");
@@ -181,6 +202,47 @@ public static class Api
             sessions.End(ctx.Request.Cookies[SessionStore.CookieName]);
             ctx.Response.Cookies.Delete(SessionStore.CookieName, new CookieOptions { Path = "/" });
             return Results.NoContent();
+        });
+
+        // The portal key itself can only be read or changed with a real session cookie on this
+        // page. A portal-authenticated request gets 403, so the portal proxy can never change it.
+        IResult? NeedsRealSession(HttpContext ctx) =>
+            sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName])
+                ? null
+                : Error(403, "Sign in on the CDR page to change the portal key.");
+
+        app.MapGet("/api/portal/key", (HttpContext ctx) =>
+        {
+            if (NeedsRealSession(ctx) is { } refused) return refused;
+
+            return Results.Json(new { set = services.Settings.Current.Security.PortalKeyHash.Length > 0 });
+        });
+
+        app.MapPost("/api/portal/key", async (HttpContext ctx) =>
+        {
+            if (NeedsRealSession(ctx) is { } refused) return refused;
+            if (!ctx.Request.HasJsonContentType()) return Error(415, "Send JSON.");
+
+            var body = await ReadBody<PortalKeyRequest>(ctx);
+            if (body is null) return Error(400, "The request is not valid JSON.");
+
+            var key = (body.Key ?? "").Trim();
+            if (key.Length < PortalKeyGate.MinKeyLength || key.Length > PortalKeyGate.MaxKeyLength ||
+                key.Any(char.IsWhiteSpace))
+                return Error(400, $"The portal key must be {PortalKeyGate.MinKeyLength} to {PortalKeyGate.MaxKeyLength} characters, with no whitespace.");
+
+            services.Settings.Update(s => s.Security.PortalKeyHash = PortalKeyGate.HashKey(key));
+            log.LogInformation("Portal key set");
+            return Results.Json(new { ok = true });
+        });
+
+        app.MapDelete("/api/portal/key", (HttpContext ctx) =>
+        {
+            if (NeedsRealSession(ctx) is { } refused) return refused;
+
+            services.Settings.Update(s => s.Security.PortalKeyHash = string.Empty);
+            log.LogInformation("Portal key cleared");
+            return Results.Json(new { ok = true });
         });
 
         app.MapPost("/api/connection", async (HttpContext ctx) =>

@@ -60,6 +60,7 @@ machine only. **Restart the service after editing the file by hand.**
 | `Numbering.OutsidePrefixes` | Digits dialled for an outside line, for example `["0"]`. A search for `0912...` also finds `912...` |
 | `Numbering.SystemNumbers` | Numbers of the phone system itself (voicemail ports, auto-attendant) |
 | `Numbering.SystemDevicePatterns` | Device names of system equipment; end with `*` to match a prefix |
+| `Security.PortalKeyHash` | SHA-256 hash of the portal key. Empty means no portal access. Set it from the **Import status** tab |
 
 System calls that never connected (for example a failed voicemail transfer) are hidden from the list
 unless "Show system attempts" is ticked. Everything starts empty, so set the numbering to match your site.
@@ -192,6 +193,18 @@ Excel allows 1,048,576 rows; a larger result is refused with a message asking fo
 fewer filters. A text value that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab or a line
 break) is stored as text, exactly as the CSV export does. The export uses the same filters as the list:
 a name or department that matches no number gives a file with only the header row.
+
+## Nova Portal access
+
+NOVA ECC Pro's portal can show this page in its CDR tab. Generate the portal key on the Nova Portal
+page, then paste it into the **Import status** tab under **Portal key** and press **Save**. NOVA CDR
+keeps only a SHA-256 hash of the key; the key itself is never shown again. **Clear** removes it and
+stops portal access.
+
+A request that carries the portal key is accepted only from the same computer (loopback), and the
+forwarded headers of a proxy are never read. A portal-key request gets the same pages and API calls
+as a signed-in user, but it cannot run setup (`/api/setup`) and it cannot read, change or clear the
+portal key: those need a real sign-in on this page. The password sign-in works the same as before.
 
 ## Shared suite settings
 

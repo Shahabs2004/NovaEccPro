@@ -190,6 +190,42 @@ public sealed class FakeExtensions : IExtensionSource
             .Distinct().OrderBy(d => d, StringComparer.Ordinal).ToList());
 }
 
+/// <summary>Collects every log line the test host writes, so tests can check what is logged.</summary>
+public sealed class ListLogSink : ILoggerProvider
+{
+    private readonly List<string> _messages;
+    private readonly object _gate = new();
+
+    public ListLogSink(List<string> messages) => _messages = messages;
+
+    public ILogger CreateLogger(string categoryName) => new SinkLogger(_messages, _gate);
+
+    public void Dispose() { }
+
+    private sealed class SinkLogger : ILogger
+    {
+        private readonly List<string> _messages;
+        private readonly object _gate;
+
+        public SinkLogger(List<string> messages, object gate)
+        {
+            _messages = messages;
+            _gate = gate;
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var text = formatter(state, exception);
+            lock (_gate) _messages.Add(text);
+        }
+    }
+}
+
 /// <summary>The real web app on a real local port, with storage replaced by <see cref="FakeCalls"/>.</summary>
 public sealed class TestHost : IAsyncDisposable
 {
@@ -210,6 +246,7 @@ public sealed class TestHost : IAsyncDisposable
     public ManualClock Clock { get; }
     public ImportStatus Import { get; }
     public Uri Address { get; }
+    public List<string> Logs { get; }
 
     /// <summary>The address the server believes the next request came from.</summary>
     public IPAddress? Remote
@@ -219,7 +256,7 @@ public sealed class TestHost : IAsyncDisposable
     }
 
     private TestHost(WebApplication app, SettingsStore settings, string folder, Uri address,
-        FakeCalls calls, FakeExtensions extensions, FakeAxl axl, DirectorySync sync, ManualClock clock, ImportStatus import, RemoteBox remote)
+        FakeCalls calls, FakeExtensions extensions, FakeAxl axl, DirectorySync sync, ManualClock clock, ImportStatus import, RemoteBox remote, List<string> logs)
     {
         _app = app;
         Settings = settings;
@@ -232,6 +269,7 @@ public sealed class TestHost : IAsyncDisposable
         Clock = clock;
         Import = import;
         _remote = remote;
+        Logs = logs;
     }
 
     public static async Task<TestHost> StartAsync(bool setUp = false, Action<AppSettings>? configure = null,
@@ -248,7 +286,9 @@ public sealed class TestHost : IAsyncDisposable
             });
 
         var builder = WebApplication.CreateBuilder();
+        var logs = new List<string>();
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new ListLogSink(logs));
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
         var calls = new FakeCalls();
@@ -264,7 +304,7 @@ public sealed class TestHost : IAsyncDisposable
         Api.Map(app);
         await app.StartAsync();
 
-        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, extensions, axl, sync, clock, import, remote);
+        return new TestHost(app, settings, folder, new Uri(app.Urls.First()), calls, extensions, axl, sync, clock, import, remote, logs);
     }
 
     public HttpClient NewClient()
