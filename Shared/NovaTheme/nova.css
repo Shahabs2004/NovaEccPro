@@ -87,6 +87,7 @@ html[data-theme="light"] {
     --shadow: 0 20px 40px -32px rgba(23, 43, 84, .45);
     --shadow-savebar: 0 16px 34px -26px rgba(23, 43, 84, .4);
     --shadow-toast: 0 18px 38px -24px rgba(23, 43, 84, .38);
+    --radius: 16px;
 }
 
 * { box-sizing: border-box; }
