@@ -17,6 +17,11 @@
     <!-- The pages are served from memory, so they work whatever folder the service starts in. -->
     <Content Remove="wwwroot\**" />
     <EmbeddedResource Include="wwwroot\**" LogicalName="Nova.Portal.wwwroot.%(Filename)%(Extension)" />
+    <!-- Shared NOVA theme (single source of truth). -->
+    <EmbeddedResource Include="..\Shared\NovaTheme\nova.css" Link="wwwroot\nova.css" LogicalName="Nova.Portal.wwwroot.nova.css" />
+    <EmbeddedResource Include="..\Shared\NovaTheme\nova-theme.js" Link="wwwroot\theme.js" LogicalName="Nova.Portal.wwwroot.theme.js" />
+    <!-- Reuse the ECC logo as the include source (read-only). -->
+    <EmbeddedResource Include="..\NovaEccPro\wwwroot\logo.png" Link="wwwroot\logo.png" LogicalName="Nova.Portal.wwwroot.logo.png" />
   </ItemGroup>
 
   <ItemGroup>
