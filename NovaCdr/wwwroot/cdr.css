@@ -5,7 +5,7 @@
 /* Keep the existing party-name look, now using shared tokens. */
 .party-name {
     font-size: .75rem;
-    color: var(--muted, #666);
+    color: var(--muted);
     unicode-bidi: plaintext;
     direction: rtl;
     text-align: start;
@@ -14,17 +14,79 @@
 /* Direction toggle button (existing behaviour, restyled to the shared tab look). */
 #direction-toggle { cursor: pointer; }
 
-/* Tables: keep sticky/nowrap behaviour from the old CDR sheet. */
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; inline-size: 100%; }
-th, td { text-align: start; padding: .3rem .5rem; border-block-end: 1px solid var(--line); white-space: nowrap; }
+/* Page sections stack their cards with one gap, in both LTR and RTL. */
+main > section { display: flex; flex-direction: column; gap: 18px; }
+main > section.card { gap: 14px; }
+.card { display: flex; flex-direction: column; gap: 12px; }
+main { padding-block-end: 24px; }
+.card > h2:first-child, .card > h3:first-child { margin-block-start: 0; }
+.card h2 { margin-block: 0; font-size: 19px; font-weight: 700; letter-spacing: -.2px; }
+.card h3 { margin-block: 0; }
+
+/* Sign-in card sits alone in the middle of the page. */
+#login.login-card { inline-size: 100%; max-inline-size: 420px; margin-inline: auto; }
+#login-form { display: flex; flex-direction: column; gap: 12px; }
+#login-form .btn-block { margin-block-start: 0; }
+
+/* Filter and form grids use logical properties so RTL works. */
+.filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+    gap: 12px 14px;
+    align-items: end;
+}
+.filter-grid .field { min-inline-size: 0; position: relative; }
+.filter-grid .field.checkbox { padding-block: 8px; }
+/* Keep the saved-password note below the input without moving the input up. */
+#a-password-hint { position: absolute; inset-block-start: calc(100% + 2px); inset-inline-start: 0; font-size: 11px; }
+#a-password-hint:empty { display: none; }
+.filter-grid .field small { color: var(--muted-2); }
+.card form { margin: 0; }
+
+/* Tables: keep sticky/nowrap behaviour from the old CDR sheet, with shared tokens. */
+.scroll { overflow-x: auto; max-inline-size: 100%; }
+.table-wrap { border: 1px solid var(--line-soft); border-radius: 12px; }
+.table { border-collapse: collapse; inline-size: 100%; }
+.table th, .table td { text-align: start; white-space: nowrap; }
 td.num { unicode-bidi: plaintext; direction: ltr; text-align: start; }
-tr.alt { background: #8881; }
+tr.alt { background: var(--inset-soft); }
 tr.system { opacity: .6; }
-.tag { display: inline-block; padding: 0 .35rem; margin-inline-end: .25rem; border: 1px solid var(--line); border-radius: 3px; font-size: .75rem; }
-.hint { opacity: .65; }
-#message { min-block-size: 1.4rem; margin: 0 0 .6rem; }
-#message.error { color: #c0392b; }
-#pager { display: flex; gap: .8rem; align-items: center; margin-block: .8rem; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
-dt { opacity: .7; } dd { margin: 0; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.tag {
+    display: inline-block;
+    padding: 0 .35rem;
+    margin-inline-end: .25rem;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font-size: .75rem;
+    color: var(--muted);
+}
+.hint { opacity: .8; }
+
+/* Message lines (page status and AXL status). */
+.message { min-block-size: 1.4rem; margin-block: 0; font-size: 13px; color: var(--muted); }
+.message.error { color: var(--err-text); }
+
+/* Pagers: reuse nova.css .pager, with CDR spacing. */
+#pager, #ext-pager { flex-wrap: wrap; margin-block: 0; }
+#pager .btn, #ext-pager .btn { flex: 0 0 auto; }
+
+/* Status lists in the Import status card. */
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+ul { margin: 0; padding-inline-start: 1.2rem; }
+li { margin-block: .15rem; }
+
+/* The file picker needs auto width to sit next to its button. */
+input.input[type="file"] { max-inline-size: 260px; padding-block: 5px; }
+input.input[type="file"]::file-selector-button {
+    margin-inline-end: 10px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--btn-bg);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
