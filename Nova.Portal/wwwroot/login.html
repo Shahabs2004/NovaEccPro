@@ -4,15 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NOVA Portal - Sign in</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/nova.css">
   <link rel="stylesheet" href="/portal.css">
+  <script src="/theme.js"></script>
 </head>
-<body>
-  <main class="card">
-    <h1>NOVA Portal</h1>
-    <p>Sign in is automatic with your Windows account.</p>
-    <p>Open the portal address from a computer on the network. Your Windows account is used to sign you in.</p>
-    <p>On the server itself, a member of the local Administrators group can sign in and set the first allowed group.</p>
-    <p><a href="/">Go to the portal</a></p>
+<body class="login">
+  <main class="login-shell">
+    <section class="card login-card">
+      <img src="/logo.png" alt="NOVA Portal" class="logo">
+      <h1>NOVA <span>Portal</span></h1>
+      <p class="sub">Sign in is automatic with your Windows account.</p>
+      <p class="hint">Open the portal address from a computer on the network. Your Windows account is used to sign you in.</p>
+      <p class="hint">On the server itself, a member of the local Administrators group can sign in and set the first allowed group.</p>
+      <a class="btn btn-primary btn-block" href="/">Go to the portal</a>
+    </section>
   </main>
 </body>
 </html>

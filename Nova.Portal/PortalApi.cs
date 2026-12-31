@@ -134,7 +134,9 @@ public static class PortalApi
                 ? "text/css; charset=utf-8"
                 : name.EndsWith(".js", StringComparison.Ordinal)
                     ? "text/javascript; charset=utf-8"
-                    : "text/html; charset=utf-8";
+                    : name.EndsWith(".png", StringComparison.Ordinal)
+                        ? "image/png"
+                        : "text/html; charset=utf-8";
             await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
             return true;
         }
@@ -211,6 +213,9 @@ public static class PortalApi
         app.MapGet("/denied.html", (HttpContext context) => PublicPageAsync(context, "denied.html"));
         app.MapGet("/portal.css", (HttpContext context) => PublicPageAsync(context, "portal.css"));
         app.MapGet("/portal.js", (HttpContext context) => PublicPageAsync(context, "portal.js"));
+        app.MapGet("/nova.css", (HttpContext context) => PublicPageAsync(context, "nova.css"));
+        app.MapGet("/theme.js", (HttpContext context) => PublicPageAsync(context, "theme.js"));
+        app.MapGet("/logo.png", (HttpContext context) => PublicPageAsync(context, "logo.png"));
         app.MapGet("/", (HttpContext context) => ProtectedPageAsync(context));
         app.MapGet("/index.html", (HttpContext context) => ProtectedPageAsync(context));
 

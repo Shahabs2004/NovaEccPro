@@ -4,22 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NOVA Portal</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/nova.css">
   <link rel="stylesheet" href="/portal.css">
+  <script src="/theme.js"></script>
 </head>
 <body>
-  <header>
-    <nav>
-      <span class="brand">NOVA</span>
-      <a href="#ecc" data-route="ecc">ECC</a>
-      <a href="#cdr" data-route="cdr">CDR</a>
-      <a href="#ivr" data-route="ivr" class="disabled" aria-disabled="true">IVR (coming soon)</a>
-      <a href="#settings" data-route="settings" class="active">Global Settings</a>
-    </nav>
-    <div class="who">
-      <span id="who">-</span>
-      <button id="logout" type="button">Sign out</button>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/logo.png" alt="NOVA Portal" class="logo">
+      <div class="brand-text">
+        <h1>NOVA <span>Portal</span></h1>
+        <p>Unified access to ECC, CDR and settings</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="theme-icon" id="themeToggle" title="Switch to day theme" aria-label="Switch to day theme" aria-pressed="false">
+        <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>
+      </button>
+      <span class="author">Signed in <strong id="who">-</strong></span>
+      <button id="logout" type="button" class="signout" title="Sign out of the portal">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6"/></svg>
+        <span>Sign out</span>
+      </button>
     </div>
   </header>
+
+  <nav class="tabs portal-tabs">
+    <a class="tab" href="#ecc" data-route="ecc">ECC</a>
+    <a class="tab" href="#cdr" data-route="cdr">CDR</a>
+    <a class="tab disabled" href="#ivr" data-route="ivr" aria-disabled="true">IVR (coming soon)</a>
+    <a class="tab active" href="#settings" data-route="settings">Global Settings</a>
+  </nav>
 
   <main>
     <section class="view" id="view-ecc" hidden>
@@ -31,75 +48,101 @@
     </section>
 
     <section class="view" id="view-ivr" hidden>
-      <div class="card"><h1>IVR</h1><p>Coming soon.</p></div>
+      <div class="card"><h3>IVR</h3><p class="muted">Coming soon.</p></div>
     </section>
 
-    <section class="view" id="view-settings" >
-    <section class="card">
-      <h2>Access</h2>
-      <p>Only members of these Windows groups can open the portal from the network. The SID is saved with each name.</p>
-      <table>
-        <thead>
-          <tr><th>Group</th><th>SID</th></tr>
-        </thead>
-        <tbody id="groups"></tbody>
-      </table>
-      <p id="no-groups" class="muted">No allowed group yet. While the list is empty, a local administrator can set it from the server itself.</p>
+    <section class="view" id="view-settings">
+      <section class="card">
+        <div class="card-head">
+          <h3>Access</h3>
+        </div>
+        <p class="hint">Only members of these Windows groups can open the portal from the network. The SID is saved with each name.</p>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr><th>Group</th><th>SID</th><th></th></tr>
+            </thead>
+            <tbody id="groups"></tbody>
+          </table>
+        </div>
+        <p id="no-groups" class="muted">No allowed group yet. While the list is empty, a local administrator can set it from the server itself.</p>
 
-      <form id="add" class="row">
-        <input id="new-group" type="text" placeholder="DOMAIN\NovaAdmins" autocomplete="off" required>
-        <button type="submit">Add group</button>
-      </form>
+        <form id="add" class="row">
+          <input id="new-group" class="input" type="text" placeholder="DOMAIN\NovaAdmins" autocomplete="off" required>
+          <button class="btn btn-ghost" type="submit">Add group</button>
+        </form>
 
-      <h3>Emergency group</h3>
-      <p>A local group on this server. Its members can sign in from the server itself when the domain is down.</p>
-      <div class="row">
-        <input id="emergency-name" type="text" placeholder="NovaPortalAdmins" autocomplete="off">
-        <button id="save-emergency" type="button">Save emergency group</button>
-      </div>
-      <p id="emergency-status" class="muted" role="status"></p>
+        <div class="card-head top-gap">
+          <h3>Emergency group</h3>
+        </div>
+        <p class="hint">A local group on this server. Its members can sign in from the server itself when the domain is down.</p>
+        <div class="row align-end">
+          <label class="field" for="emergency-name">Emergency group name
+            <input id="emergency-name" class="input" type="text" placeholder="NovaPortalAdmins" autocomplete="off">
+          </label>
+          <button id="save-emergency" class="btn btn-ghost" type="button">Save emergency group</button>
+        </div>
+        <p id="emergency-status" class="muted" role="status"></p>
 
-      <p id="message" class="muted" role="status"></p>
-      <button id="save" type="button" class="primary">Save changes</button>
-    </section>
+        <p id="message" class="muted" role="status"></p>
+        <button id="save" type="button" class="btn btn-primary">Save changes</button>
+      </section>
 
-    <section class="card">
-      <h2>ECC connection</h2>
-      <p>Status: <strong id="ecc-status">unknown</strong> <button id="ecc-status-refresh" type="button">Refresh</button></p>
-      <div class="row">
-        <label>ECC base URL <input id="ecc-url" type="text" placeholder="http://127.0.0.1:8080"></label>
-        <button id="ecc-url-save" type="button">Save</button>
-      </div>
-      <div class="row">
-        <button id="ecc-generate-key" type="button">Generate key</button>
-      </div>
-      <div id="ecc-key-box" hidden>
-        <p>One-time key (copy now, clears when you leave):</p>
-        <input id="ecc-key-value" type="text" readonly>
-        <button id="ecc-key-copy" type="button">Copy</button>
-      </div>
-      <p class="muted">Open ECC at its own address, Settings tab, Portal key, paste, Save.</p>
-      <p id="ecc-note" class="muted" role="status"></p>
-    </section>
+      <section class="card">
+        <div class="card-head">
+          <h3>ECC connection</h3>
+          <div class="toolbar">
+            <span class="chip" id="ecc-status">unknown</span>
+            <button id="ecc-status-refresh" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="row align-end">
+          <label class="field" for="ecc-url">ECC base URL
+            <input id="ecc-url" class="input" type="text" placeholder="127.0.0.1:8080">
+          </label>
+          <button id="ecc-url-save" class="btn" type="button">Save</button>
+        </div>
+        <div class="row">
+          <button id="ecc-generate-key" class="btn btn-ghost" type="button">Generate key</button>
+        </div>
+        <div id="ecc-key-box" class="result-box" hidden>
+          <p>One-time key (copy now, clears when you leave):</p>
+          <div class="row">
+            <input id="ecc-key-value" class="input" type="text" readonly>
+            <button id="ecc-key-copy" class="btn" type="button">Copy</button>
+          </div>
+        </div>
+        <p class="hint">Open ECC at its own address, Settings tab, Portal key, paste, Save.</p>
+        <p id="ecc-note" class="muted" role="status"></p>
+      </section>
 
-    <section class="card">
-      <h2>CDR connection</h2>
-      <p>Status: <strong id="cdr-status">unknown</strong> <button id="cdr-status-refresh" type="button">Refresh</button></p>
-      <div class="row">
-        <label>CDR base URL <input id="cdr-url" type="text" placeholder="http://127.0.0.1:8090"></label>
-        <button id="cdr-url-save" type="button">Save</button>
-      </div>
-      <div class="row">
-        <button id="cdr-generate-key" type="button">Generate key</button>
-      </div>
-      <div id="cdr-key-box" hidden>
-        <p>One-time key (copy now, clears when you leave):</p>
-        <input id="cdr-key-value" type="text" readonly>
-        <button id="cdr-key-copy" type="button">Copy</button>
-      </div>
-      <p class="muted">Open CDR at its own address, Import status tab, Portal key, paste, Save.</p>
-      <p id="cdr-note" class="muted" role="status"></p>
-    </section>
+      <section class="card">
+        <div class="card-head">
+          <h3>CDR connection</h3>
+          <div class="toolbar">
+            <span class="chip" id="cdr-status">unknown</span>
+            <button id="cdr-status-refresh" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="row align-end">
+          <label class="field" for="cdr-url">CDR base URL
+            <input id="cdr-url" class="input" type="text" placeholder="127.0.0.1:8090">
+          </label>
+          <button id="cdr-url-save" class="btn" type="button">Save</button>
+        </div>
+        <div class="row">
+          <button id="cdr-generate-key" class="btn btn-ghost" type="button">Generate key</button>
+        </div>
+        <div id="cdr-key-box" class="result-box" hidden>
+          <p>One-time key (copy now, clears when you leave):</p>
+          <div class="row">
+            <input id="cdr-key-value" class="input" type="text" readonly>
+            <button id="cdr-key-copy" class="btn" type="button">Copy</button>
+          </div>
+        </div>
+        <p class="hint">Open CDR at its own address, Import status tab, Portal key, paste, Save.</p>
+        <p id="cdr-note" class="muted" role="status"></p>
+      </section>
     </section>
   </main>
 
