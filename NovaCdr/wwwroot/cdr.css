@@ -11,9 +11,6 @@
     text-align: start;
 }
 
-/* Direction toggle button (existing behaviour, restyled to the shared tab look). */
-#direction-toggle { cursor: pointer; }
-
 /* Page sections stack their cards with one gap, in both LTR and RTL. */
 main > section { display: flex; flex-direction: column; gap: 18px; }
 main > section.card { gap: 14px; }

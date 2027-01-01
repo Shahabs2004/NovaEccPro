@@ -667,15 +667,4 @@ $("logout").addEventListener("click", async () => {
   await refreshState();
 });
 
-$("direction-toggle").addEventListener("click", () => {
-  const next = document.documentElement.dir === "rtl" ? "ltr" : "rtl";
-  document.documentElement.dir = next;
-  try { localStorage.setItem("novacdr.dir", next); } catch (e) { /* not available */ }
-});
-
-try {
-  const saved = localStorage.getItem("novacdr.dir");
-  if (saved === "rtl" || saved === "ltr") document.documentElement.dir = saved;
-} catch (e) { /* not available */ }
-
 refreshState().catch((e) => say(e.message, true));
