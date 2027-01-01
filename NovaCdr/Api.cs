@@ -112,12 +112,14 @@ public static class Api
             var settings = services.Settings.Current;
             var clock = ClockFor(settings, out _);
             // Not set up: no one is signed in, not even the portal.
-            var signedIn = settings.IsSetUp &&
-                (sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName]) || PortalKeyAllowed(ctx));
+            var sessionValid = sessions.IsValid(ctx.Request.Cookies[SessionStore.CookieName]);
+            var portalKeyValid = settings.IsSetUp && PortalKeyAllowed(ctx);
+            var signedIn = settings.IsSetUp && (sessionValid || portalKeyValid);
             return Results.Json(new
             {
                 setupRequired = !settings.IsSetUp,
                 signedIn,
+                viaPortal = portalKeyValid && !sessionValid,
                 calendar = settings.Calendar.ToString(),
                 timeZone = settings.TimeZoneId,
                 today = clock.Format(services.Clock.GetUtcNow().UtcDateTime)[..10]

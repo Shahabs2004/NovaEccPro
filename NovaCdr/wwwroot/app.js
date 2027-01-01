@@ -3,7 +3,7 @@
 // The page can be shown under a sub-path (the Nova Portal CDR tab), so every URL is relative.
 const API_BASE = location.pathname.replace(/[^/]*$/, "");
 const $ = (id) => document.getElementById(id);
-let state = { setupRequired: false, signedIn: false, calendar: "Gregorian", today: "" };
+let state = { setupRequired: false, signedIn: false, viaPortal: false, calendar: "Gregorian", today: "" };
 let currentPage = 1;
 let lastTotal = 0;
 let lastPageSize = 100;
@@ -59,8 +59,16 @@ async function prefillSetupConnection() {
   } catch (e) { /* keep the current value */ }
 }
 
+const portalCards = ["portal-key-card", "password-card", "connection-card"];
+
+function applyPortalMode() {
+  for (const id of portalCards) $(id).hidden = state.viaPortal;
+  $("portal-only-note").hidden = !state.viaPortal;
+}
+
 async function refreshState() {
   state = await api("api/state");
+  applyPortalMode();
   $("date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
   $("rank-date-hint").textContent = "(" + state.calendar + ", e.g. " + state.today + ")";
   if (!$("f-from").value) {

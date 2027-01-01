@@ -306,7 +306,9 @@
         <ul id="warnings"></ul>
       </div>
 
-      <div class="card">
+      <p id="portal-only-note" class="hint" hidden>Opened through the portal. The Portal key, Change password and Database connection cards are only available on the CDR page itself. Use the CDR page directly on the server for these.</p>
+
+      <div class="card" id="portal-key-card">
         <h3>Portal key</h3>
         <p class="hint">Paste the key shown once on the Nova Portal page. NOVA CDR keeps only a hash. It can only be changed from this page with a real sign-in.</p>
         <p>Status: <strong id="portal-key-status">Not set</strong></p>
@@ -324,7 +326,7 @@
         <p class="hint" id="portal-key-note"></p>
       </div>
 
-      <div class="card">
+      <div class="card" id="password-card">
         <h3>Change password</h3>
         <form id="password-form">
           <div class="filter-grid">
@@ -345,7 +347,7 @@
         <p class="hint" id="password-note"></p>
       </div>
 
-      <div class="card">
+      <div class="card" id="connection-card">
         <h3>Database connection</h3>
         <form id="connection-form">
           <div class="filter-grid">
