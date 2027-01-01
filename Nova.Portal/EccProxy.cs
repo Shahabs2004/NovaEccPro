@@ -19,6 +19,10 @@ public static class EccProxy
     public static readonly IReadOnlyList<(string Path, string[] Methods)> DenyList = new[]
     {
         ("/api/portal/key", new[] { "*" }),
+        ("/api/settings", new[] { "*" }),
+        ("/api/settings/test", new[] { "*" }),
+        ("/api/cucm/axl/test", new[] { "*" }),
+        ("/api/cucm/uds/test", new[] { "*" }),
         ("/api/service/install", new[] { "POST", "DELETE" }),
         ("/api/service/uninstall", new[] { "POST", "DELETE" }),
     };
