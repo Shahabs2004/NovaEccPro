@@ -39,56 +39,58 @@
   </nav>
 
   <main>
-    <p id="message" role="status"></p>
+    <p id="message" class="message" role="status"></p>
 
-    <section id="setup" hidden>
+    <section id="setup" class="card" hidden>
       <h2>First-time setup</h2>
-      <p>Choose the admin password. This can only be done on the server itself.</p>
-      <form id="setup-form">
-        <label>Password (at least 8 characters)
-          <input type="password" id="setup-password" autocomplete="new-password" minlength="8" required>
+      <p class="hint">Choose the admin password. This can only be done on the server itself.</p>
+      <form id="setup-form" class="form-grid">
+        <label class="field">Password (at least 8 characters)
+          <input type="password" id="setup-password" class="input" autocomplete="new-password" minlength="8" required>
         </label>
-        <label>SQL Server connection string
-          <input type="text" id="setup-connection" autocomplete="off" spellcheck="false"
+        <label class="field">SQL Server connection string
+          <input type="text" id="setup-connection" class="input" autocomplete="off" spellcheck="false"
                  placeholder="Server=SQLHOST;Database=NovaCdr;Integrated Security=True;Encrypt=True">
         </label>
-        <button type="submit">Save</button>
+        <div class="toolbar top-gap">
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
       </form>
     </section>
 
-    <section id="login" hidden>
+    <section id="login" class="card login-card" hidden>
       <h2>Sign in</h2>
       <form id="login-form">
-        <label>Password
-          <input type="password" id="login-password" autocomplete="current-password" required>
+        <label class="field">Password
+          <input type="password" id="login-password" class="input" autocomplete="current-password" required>
         </label>
-        <button type="submit">Sign in</button>
+        <button type="submit" class="btn btn-primary btn-block">Sign in</button>
       </form>
     </section>
 
-    <section id="calls" hidden>
+    <section id="calls" class="card" hidden>
       <form id="filter-form">
-        <div class="grid">
-          <label>From date <span class="hint" id="date-hint"></span>
-            <input type="text" id="f-from" inputmode="numeric" dir="ltr" required>
+        <div class="filter-grid">
+          <label class="field">From date <span class="hint" id="date-hint"></span>
+            <input type="text" id="f-from" class="input" inputmode="numeric" dir="ltr" required>
           </label>
-          <label>To date
-            <input type="text" id="f-to" inputmode="numeric" dir="ltr">
+          <label class="field">To date
+            <input type="text" id="f-to" class="input" inputmode="numeric" dir="ltr">
           </label>
-          <label>Number(s)
-            <input type="text" id="f-number" inputmode="numeric" dir="ltr" placeholder="e.g. 400, 8400">
+          <label class="field">Number(s)
+            <input type="text" id="f-number" class="input" inputmode="numeric" dir="ltr" placeholder="e.g. 400, 8400">
           </label>
-          <label>Name
-            <input type="text" id="f-name" placeholder="part of a name">
+          <label class="field">Name
+            <input type="text" id="f-name" class="input" placeholder="part of a name">
           </label>
-          <label>Department
-            <select id="f-department"><option value="">All</option></select>
+          <label class="field">Department
+            <select id="f-department" class="input"><option value="">All</option></select>
           </label>
-          <label>Other party
-            <input type="text" id="f-other" inputmode="numeric" dir="ltr">
+          <label class="field">Other party
+            <input type="text" id="f-other" class="input" inputmode="numeric" dir="ltr">
           </label>
-          <label>Direction
-            <select id="f-direction">
+          <label class="field">Direction
+            <select id="f-direction" class="input">
               <option value="">All</option>
               <option value="Incoming">Incoming</option>
               <option value="Outgoing">Outgoing</option>
@@ -96,38 +98,40 @@
               <option value="Other">Other</option>
             </select>
           </label>
-          <label>Answered
-            <select id="f-answered">
+          <label class="field">Answered
+            <select id="f-answered" class="input">
               <option value="">All</option>
               <option value="true">Answered</option>
               <option value="false">Not answered</option>
             </select>
           </label>
-          <label>Min seconds
-            <input type="number" id="f-min" min="0" dir="ltr">
+          <label class="field">Min seconds
+            <input type="number" id="f-min" class="input" min="0" dir="ltr">
           </label>
-          <label>Max seconds
-            <input type="number" id="f-max" min="0" dir="ltr">
+          <label class="field">Max seconds
+            <input type="number" id="f-max" class="input" min="0" dir="ltr">
           </label>
-          <label>Rows per page
-            <select id="f-size">
+          <label class="field">Rows per page
+            <select id="f-size" class="input">
               <option>50</option>
               <option selected>100</option>
               <option>250</option>
               <option>500</option>
             </select>
           </label>
-          <label class="check">
-            <input type="checkbox" id="f-system"> Show system attempts
+          <label class="field checkbox">
+            <input type="checkbox" id="f-system"><span>Show system attempts</span>
           </label>
         </div>
-        <button type="submit">Search</button>
-        <button type="button" id="f-export">Download Excel</button>
+        <div class="toolbar top-gap">
+          <button type="submit" class="btn btn-primary">Search</button>
+          <button type="button" id="f-export" class="btn btn-ghost">Download Excel</button>
+        </div>
       </form>
 
-      <p id="summary"></p>
-      <div class="scroll">
-        <table id="result" hidden>
+      <p id="summary" class="hint"></p>
+      <div class="scroll table-wrap">
+        <table id="result" class="table" hidden>
           <thead>
             <tr>
               <th>Time</th><th>From</th><th>Dialled</th><th>Final</th><th>Redirected by</th>
@@ -137,45 +141,45 @@
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <div id="pager" hidden>
-        <button type="button" id="prev">Previous</button>
-        <span id="page-label"></span>
-        <button type="button" id="next">Next</button>
+      <div id="pager" class="pager" hidden>
+        <span id="page-label" class="muted"></span>
+        <button type="button" id="prev" class="btn btn-ghost btn-sm">Previous</button>
+        <button type="button" id="next" class="btn btn-ghost btn-sm">Next</button>
       </div>
     </section>
 
-    <section id="rankings" hidden>
+    <section id="rankings" class="card" hidden>
       <h2>Rankings</h2>
       <form id="rank-form">
-        <div class="grid">
-          <label>From date <span class="hint" id="rank-date-hint"></span>
-            <input type="text" id="r-from" inputmode="numeric" dir="ltr" required>
+        <div class="filter-grid">
+          <label class="field">From date <span class="hint" id="rank-date-hint"></span>
+            <input type="text" id="r-from" class="input" inputmode="numeric" dir="ltr" required>
           </label>
-          <label>To date
-            <input type="text" id="r-to" inputmode="numeric" dir="ltr">
+          <label class="field">To date
+            <input type="text" id="r-to" class="input" inputmode="numeric" dir="ltr">
           </label>
-          <label>Rank by
-            <select id="r-by">
+          <label class="field">Rank by
+            <select id="r-by" class="input">
               <option value="callers">Callers</option>
               <option value="called">Called numbers</option>
               <option value="longest">Longest calls</option>
             </select>
           </label>
-          <label id="r-group-label">Group by
-            <select id="r-group">
+          <label id="r-group-label" class="field">Group by
+            <select id="r-group" class="input">
               <option value="extension">Extension</option>
               <option value="person">Person</option>
               <option value="department">Department</option>
             </select>
           </label>
-          <label id="r-metric-label">Order by
-            <select id="r-metric">
+          <label id="r-metric-label" class="field">Order by
+            <select id="r-metric" class="input">
               <option value="calls">Number of calls</option>
               <option value="seconds">Talk time</option>
             </select>
           </label>
-          <label>Direction
-            <select id="r-direction">
+          <label class="field">Direction
+            <select id="r-direction" class="input">
               <option value="">All</option>
               <option value="Incoming">Incoming</option>
               <option value="Outgoing">Outgoing</option>
@@ -183,8 +187,8 @@
               <option value="Other">Other</option>
             </select>
           </label>
-          <label>Show top
-            <select id="r-top">
+          <label class="field">Show top
+            <select id="r-top" class="input">
               <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
@@ -192,12 +196,14 @@
             </select>
           </label>
         </div>
-        <button type="submit">Show</button>
+        <div class="toolbar top-gap">
+          <button type="submit" class="btn btn-primary">Show</button>
+        </div>
       </form>
 
-      <p id="rank-summary"></p>
-      <div class="scroll">
-        <table id="rank-table" hidden>
+      <p id="rank-summary" class="hint"></p>
+      <div class="scroll table-wrap">
+        <table id="rank-table" class="table" hidden>
           <thead>
             <tr id="rank-head"></tr>
           </thead>
@@ -207,104 +213,152 @@
     </section>
 
     <section id="extensions" hidden>
-      <h2>Extensions</h2>
-      <form id="ext-filter-form">
-        <label>Search <input type="text" id="x-text" placeholder="number, name or label"></label>
-        <label>Department <select id="x-department"><option value="">All</option></select></label>
-        <label>Kind
-          <select id="x-kind"><option value="">All</option></select>
-        </label>
-        <button type="submit">Search</button>
-      </form>
-      <p id="ext-summary"></p>
-      <table id="ext-table" hidden>
-        <thead><tr><th>Number</th><th>Name</th><th>Department</th><th>Kind</th><th>Label</th><th>Destination</th><th>Source</th><th></th></tr></thead>
-        <tbody id="ext-rows"></tbody>
-      </table>
-      <div id="ext-pager" hidden>
-        <button type="button" id="ext-prev">Previous</button>
-        <span id="ext-page-label"></span>
-        <button type="button" id="ext-next">Next</button>
+      <div class="card">
+        <h2>Extensions</h2>
+        <form id="ext-filter-form">
+          <div class="filter-grid">
+            <label class="field">Search <input type="text" id="x-text" class="input" placeholder="number, name or label"></label>
+            <label class="field">Department <select id="x-department" class="input"><option value="">All</option></select></label>
+            <label class="field">Kind
+              <select id="x-kind" class="input"><option value="">All</option></select>
+            </label>
+          </div>
+          <div class="toolbar top-gap">
+            <button type="submit" class="btn btn-primary">Search</button>
+          </div>
+        </form>
+        <p id="ext-summary" class="hint"></p>
+        <div class="scroll table-wrap">
+          <table id="ext-table" class="table" hidden>
+            <thead><tr><th>Number</th><th>Name</th><th>Department</th><th>Kind</th><th>Label</th><th>Destination</th><th>Source</th><th></th></tr></thead>
+            <tbody id="ext-rows"></tbody>
+          </table>
+        </div>
+        <div id="ext-pager" class="pager" hidden>
+          <span id="ext-page-label" class="muted"></span>
+          <button type="button" id="ext-prev" class="btn btn-ghost btn-sm">Previous</button>
+          <button type="button" id="ext-next" class="btn btn-ghost btn-sm">Next</button>
+        </div>
       </div>
-      <h3>Add or change a number</h3>
-      <form id="ext-form">
-        <label>Number <input type="text" id="e-dn" dir="ltr" maxlength="64" required></label>
-        <label>Name <input type="text" id="e-name" maxlength="200"></label>
-        <label>Department <input type="text" id="e-department" maxlength="100"></label>
-        <label>Kind <select id="e-kind"></select></label>
-        <label>Label <input type="text" id="e-label" maxlength="200"></label>
-        <label>Destination <input type="text" id="e-destination" dir="ltr" maxlength="64"></label>
-        <button type="submit">Save</button>
-      </form>
-      <h3>CSV</h3>
-      <p class="hint">Columns: dn, name, department, kind, label, destination. UTF-8 only, up to 5 MB.
-        A CSV import never overwrites a number you saved by hand on this page.</p>
-      <p>
-        <a id="ext-export" href="api/extensions.csv" download="extensions.csv">Download all as CSV</a>
-        <input type="file" id="ext-file" accept=".csv,text/csv">
-        <button type="button" id="ext-import">Import CSV</button>
-      </p>
-      <h3>Names from CUCM</h3>
-      <p class="hint">Reads the directory over AXL. Numbers you saved by hand or imported from CSV are never overwritten.</p>
-      <form id="axl-form">
-        <label>Host <input type="text" id="a-host" dir="ltr" maxlength="255" autocomplete="off"></label>
-        <label>Port <input type="number" id="a-port" min="1" max="65535" dir="ltr" value="8443"></label>
-        <label>AXL version <input type="text" id="a-version" dir="ltr" value="15.0"></label>
-        <label>User <input type="text" id="a-user" maxlength="128" autocomplete="off"></label>
-        <label>Password <input type="password" id="a-password" autocomplete="new-password" maxlength="256">
-          <span class="hint" id="a-password-hint"></span></label>
-        <label>Certificate thumbprint (SHA-1, optional)
-          <input type="text" id="a-thumbprint" dir="ltr" maxlength="100" spellcheck="false"></label>
-        <label>Sync every (minutes, 0 = only on request)
-          <input type="number" id="a-minutes" min="0" max="1440" dir="ltr" value="0"></label>
-        <button type="button" id="axl-test">Test</button>
-        <button type="submit">Save</button>
-        <button type="button" id="axl-sync">Sync now</button>
-      </form>
-      <p id="axl-status" role="status"></p>
+
+      <div class="card">
+        <h3>Add or change a number</h3>
+        <form id="ext-form">
+          <div class="filter-grid">
+            <label class="field">Number <input type="text" id="e-dn" class="input" dir="ltr" maxlength="64" required></label>
+            <label class="field">Name <input type="text" id="e-name" class="input" maxlength="200"></label>
+            <label class="field">Department <input type="text" id="e-department" class="input" maxlength="100"></label>
+            <label class="field">Kind <select id="e-kind" class="input"></select></label>
+            <label class="field">Label <input type="text" id="e-label" class="input" maxlength="200"></label>
+            <label class="field">Destination <input type="text" id="e-destination" class="input" dir="ltr" maxlength="64"></label>
+          </div>
+          <div class="toolbar top-gap">
+            <button type="submit" class="btn btn-primary">Save</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>CSV</h3>
+        <p class="hint">Columns: dn, name, department, kind, label, destination. UTF-8 only, up to 5 MB.
+          A CSV import never overwrites a number you saved by hand on this page.</p>
+        <div class="toolbar">
+          <a id="ext-export" class="btn btn-ghost btn-sm" href="api/extensions.csv" download="extensions.csv">Download all as CSV</a>
+          <input type="file" id="ext-file" class="input input-sm" accept=".csv,text/csv">
+          <button type="button" id="ext-import" class="btn btn-ghost">Import CSV</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Names from CUCM</h3>
+        <p class="hint">Reads the directory over AXL. Numbers you saved by hand or imported from CSV are never overwritten.</p>
+        <form id="axl-form">
+          <div class="filter-grid">
+            <label class="field">Host <input type="text" id="a-host" class="input" dir="ltr" maxlength="255" autocomplete="off"></label>
+            <label class="field">Port <input type="number" id="a-port" class="input" min="1" max="65535" dir="ltr" value="8443"></label>
+            <label class="field">AXL version <input type="text" id="a-version" class="input" dir="ltr" value="15.0"></label>
+            <label class="field">User <input type="text" id="a-user" class="input" maxlength="128" autocomplete="off"></label>
+            <label class="field">Password <input type="password" id="a-password" class="input" autocomplete="new-password" maxlength="256">
+              <span class="hint" id="a-password-hint"></span></label>
+            <label class="field">Certificate thumbprint (SHA-1, optional)
+              <input type="text" id="a-thumbprint" class="input" dir="ltr" maxlength="100" spellcheck="false"></label>
+            <label class="field">Sync every (minutes, 0 = only on request)
+              <input type="number" id="a-minutes" class="input" min="0" max="1440" dir="ltr" value="0"></label>
+          </div>
+          <div class="toolbar top-gap">
+            <button type="button" id="axl-test" class="btn btn-ghost">Test</button>
+            <button type="submit" class="btn btn-primary">Save</button>
+            <button type="button" id="axl-sync" class="btn btn-ghost">Sync now</button>
+          </div>
+        </form>
+        <p id="axl-status" class="message" role="status"></p>
+      </div>
     </section>
 
     <section id="status" hidden>
-      <h2>Import status</h2>
-      <dl id="status-list"></dl>
-      <h3>Recent failed files</h3>
-      <ul id="failed"></ul>
-      <h3>Files waiting more than 10 minutes</h3>
-      <ul id="stuck"></ul>
-      <h3>Warnings</h3>
-      <ul id="warnings"></ul>
-      <h3>Portal key</h3>
-      <p class="hint">Paste the key shown once on the Nova Portal page. NOVA CDR keeps only a hash. It can only be changed from this page with a real sign-in.</p>
-      <p>Status: <strong id="portal-key-status">Not set</strong></p>
-      <form id="portal-key-form">
-        <label>Portal key
-          <input type="password" id="portal-key-input" autocomplete="off" placeholder="Paste key (min 32 characters)">
-        </label>
-        <button type="submit" id="portal-key-save">Save</button>
-        <button type="button" id="portal-key-clear">Clear</button>
-      </form>
-      <p class="hint" id="portal-key-note"></p>
-      <h3>Change password</h3>
-      <form id="password-form">
-        <label>Current password
-          <input type="password" id="current-password" autocomplete="current-password" required>
-        </label>
-        <label>New password
-          <input type="password" id="new-password" autocomplete="new-password" minlength="8" maxlength="200" required>
-        </label>
-        <label>Repeat new password
-          <input type="password" id="repeat-password" autocomplete="new-password" minlength="8" maxlength="200" required>
-        </label>
-        <button type="submit" id="password-save">Save</button>
-      </form>
-      <p class="hint" id="password-note"></p>
-      <h3>Database connection</h3>
-      <form id="connection-form">
-        <label>New SQL Server connection string (replaces the stored one)
-          <input type="text" id="new-connection" autocomplete="off" spellcheck="false" required>
-        </label>
-        <button type="submit">Save connection</button>
-      </form>
+      <div class="card">
+        <h2>Import status</h2>
+        <dl id="status-list"></dl>
+        <h3>Recent failed files</h3>
+        <ul id="failed"></ul>
+        <h3>Files waiting more than 10 minutes</h3>
+        <ul id="stuck"></ul>
+        <h3>Warnings</h3>
+        <ul id="warnings"></ul>
+      </div>
+
+      <div class="card">
+        <h3>Portal key</h3>
+        <p class="hint">Paste the key shown once on the Nova Portal page. NOVA CDR keeps only a hash. It can only be changed from this page with a real sign-in.</p>
+        <p>Status: <strong id="portal-key-status">Not set</strong></p>
+        <form id="portal-key-form">
+          <div class="filter-grid">
+            <label class="field">Portal key
+              <input type="password" id="portal-key-input" class="input" autocomplete="off" placeholder="Paste key (min 32 characters)">
+            </label>
+          </div>
+          <div class="toolbar top-gap">
+            <button type="submit" id="portal-key-save" class="btn btn-primary">Save</button>
+            <button type="button" id="portal-key-clear" class="btn btn-danger">Clear</button>
+          </div>
+        </form>
+        <p class="hint" id="portal-key-note"></p>
+      </div>
+
+      <div class="card">
+        <h3>Change password</h3>
+        <form id="password-form">
+          <div class="filter-grid">
+            <label class="field">Current password
+              <input type="password" id="current-password" class="input" autocomplete="current-password" required>
+            </label>
+            <label class="field">New password
+              <input type="password" id="new-password" class="input" autocomplete="new-password" minlength="8" maxlength="200" required>
+            </label>
+            <label class="field">Repeat new password
+              <input type="password" id="repeat-password" class="input" autocomplete="new-password" minlength="8" maxlength="200" required>
+            </label>
+          </div>
+          <div class="toolbar top-gap">
+            <button type="submit" id="password-save" class="btn btn-primary">Save</button>
+          </div>
+        </form>
+        <p class="hint" id="password-note"></p>
+      </div>
+
+      <div class="card">
+        <h3>Database connection</h3>
+        <form id="connection-form">
+          <div class="filter-grid">
+            <label class="field">New SQL Server connection string (replaces the stored one)
+              <input type="text" id="new-connection" class="input" autocomplete="off" spellcheck="false" required>
+            </label>
+          </div>
+          <div class="toolbar top-gap">
+            <button type="submit" class="btn btn-primary">Save connection</button>
+          </div>
+        </form>
+      </div>
     </section>
   </main>
 

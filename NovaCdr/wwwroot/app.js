@@ -11,7 +11,7 @@ let lastPageSize = 100;
 function say(text, isError) {
   const m = $("message");
   m.textContent = text || "";
-  m.className = isError ? "error" : "";
+  m.className = isError ? "message error" : "message";
 }
 
 async function api(path, options) {
@@ -396,12 +396,15 @@ async function loadExtensions(page) {
       cell(tr, r.destination, "num");
       cell(tr, r.source);
       const actions = document.createElement("td");
+      actions.className = "actions";
       const edit = document.createElement("button");
       edit.type = "button";
+      edit.className = "btn btn-ghost btn-sm";
       edit.textContent = "Edit";
       edit.addEventListener("click", () => editExtension(r));
       const del = document.createElement("button");
       del.type = "button";
+      del.className = "btn btn-danger btn-sm";
       del.textContent = "Delete";
       del.addEventListener("click", () => deleteExtension(r));
       actions.append(edit, del);
